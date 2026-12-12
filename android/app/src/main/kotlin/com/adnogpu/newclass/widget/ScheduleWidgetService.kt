@@ -42,17 +42,14 @@ private class ScheduleViewsFactory(
         val accent = WidgetRenderer.courseAccents[
             position % WidgetRenderer.courseAccents.size
         ]
-        views.setTextViewText(
-            R.id.widget_schedule_item_section,
-            course.section,
-        )
         val start = WidgetRenderer.formatTime(course.startTime)
         val end = WidgetRenderer.formatTime(course.endTime)
-        views.setTextViewText(R.id.widget_schedule_item_start, start)
+        views.setTextViewText(R.id.widget_schedule_item_start, start.ifEmpty { course.section })
         views.setTextViewText(R.id.widget_schedule_item_end, end)
-        views.setViewVisibility(
-            R.id.widget_schedule_item_start,
-            if (start.isEmpty()) View.GONE else View.VISIBLE,
+        views.setContentDescription(
+            R.id.widget_schedule_item_card,
+            listOf(course.name, course.section, start, end, course.room)
+                .filter { it.isNotBlank() }.joinToString("，"),
         )
         views.setViewVisibility(
             R.id.widget_schedule_item_end,
@@ -68,15 +65,6 @@ private class ScheduleViewsFactory(
             R.id.widget_schedule_item_accent,
             "setBackgroundResource",
             accent,
-        )
-        views.setInt(
-            R.id.widget_schedule_item_icon_bg,
-            "setBackgroundResource",
-            WidgetRenderer.courseIconBg(position),
-        )
-        views.setImageViewResource(
-            R.id.widget_schedule_item_icon,
-            WidgetRenderer.courseIcon(position),
         )
         views.setOnClickFillInIntent(R.id.widget_schedule_item_card, Intent())
         return views

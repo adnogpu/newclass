@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="widget_paper">#FFF7EB</color>
-    <color name="widget_text">#382A1C</color>
-    <color name="widget_muted">#675744</color>
-    <color name="widget_accent">#765512</color>
-    <color name="widget_divider">#E9DCC6</color>
-    <color name="widget_icon_bg">#EBD7A5</color>
+    <color name="widget_paper">#FFFCF3</color>
+    <color name="widget_text">#412C20</color>
+    <color name="widget_muted">#745C47</color>
+    <color name="widget_accent">#994617</color>
+    <color name="widget_divider">#F0E7D9</color>
+    <color name="widget_icon_bg">#FCECCF</color>
     <color name="widget_on_pill">#412C08</color>
     <color name="widget_course_card">#FFFDF6</color>
     <color name="widget_reading_bg">#FCBDC4</color>
@@ -14,9 +14,13 @@
     <color name="widget_course_pink">#923854</color>
     <color name="widget_course_green">#116B56</color>
     <color name="widget_course_amber">@color/widget_accent</color>
-    <color name="widget_course_blue_bg">#E5EBF5</color>
-    <color name="widget_course_pink_bg">#F8DEE2</color>
-    <color name="widget_course_green_bg">#DDF3E9</color>
-    <color name="widget_course_amber_bg">#F3E5C4</color>
+    <color name="widget_course_blue_bg">#6F8FC7</color>
+    <color name="widget_course_pink_bg">#DE7A6F</color>
+    <color name="widget_course_green_bg">#5E9C75</color>
+    <color name="widget_course_amber_bg">#EE8E2C</color>
     <color name="ic_launcher_background">#FDF0D4</color>
+    <color name="widget_header">#FFDC97</color>
+    <color name="widget_header_end">#FFEAC0</color>
+    <color name="widget_power_end">#FFF0CB</color>
+    <color name="widget_power_wave">#FFDE9F</color>
 </resources>

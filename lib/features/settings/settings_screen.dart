@@ -1,5 +1,5 @@
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -541,10 +541,8 @@ class _WidgetTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final color = schedule ? scheme.primary : scheme.tertiary;
-    final background = schedule
-        ? scheme.surfaceContainerLow
-        : scheme.tertiaryContainer;
+    final color = scheme.primary;
+    final background = scheme.surfaceContainerLow;
     final name = schedule ? '今日课表' : '寝室电费';
     return Semantics(
       label: '添加$name组件',
@@ -560,12 +558,8 @@ class _WidgetTile extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Ink(
+                SizedBox(
                   height: 78,
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerLowest.withValues(alpha: .45),
-                    borderRadius: BorderRadius.circular(13),
-                  ),
                   child: FittedBox(
                     child: CustomPaint(
                       size: const Size(124, 80),
@@ -611,50 +605,191 @@ class _WidgetPreview extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final accent = schedule ? scheme.primary : scheme.tertiary;
-    final paper = scheme.surfaceContainerLowest;
-    final pen = Paint()..strokeCap = StrokeCap.round;
-    void block(
+    final dark = scheme.brightness == Brightness.dark;
+    Color pair(int day, int night) => Color(dark ? night : day);
+    final paper = pair(0xFFFFFCF3, 0xFF31291F);
+    final ink = pair(0xFF412C20, 0xFFFFF3DF);
+    final sub = pair(0xFF745C47, 0xFFD0BCA6);
+    final accent = pair(0xFF994617, 0xFFFFB559);
+    final bounds = Offset.zero & size;
+    final gradient = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: schedule
+          ? [pair(0xFFFFE1A2, 0xFF543D25), pair(0xFFFFF6DC, 0xFF34291F)]
+          : [paper, pair(0xFFFFF2D1, 0xFF382D1E)],
+    );
+    canvas.save();
+    canvas.clipRRect(
+      RRect.fromRectAndRadius(bounds, const Radius.circular(12)),
+    );
+    canvas.drawRect(bounds, Paint()..shader = gradient.createShader(bounds));
+    final wave = schedule
+        ? (Path()
+            ..moveTo(0, 24)
+            ..cubicTo(32, 19, 69, 34, 124, 20))
+        : (Path()
+            ..moveTo(0, 55)
+            ..cubicTo(33, 43, 53, 59, 85, 51)
+            ..quadraticBezierTo(108, 44, 124, 49));
+    canvas.drawPath(
+      wave
+        ..lineTo(124, 80)
+        ..lineTo(0, 80)
+        ..close(),
+      Paint()..color = schedule ? paper : pair(0xFFFFE3AB, 0xFF503923),
+    );
+
+    void label(
+      String value,
       double x,
       double y,
-      double w,
-      double h,
-      double radius,
-      Color color,
-    ) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(x, y, w, h),
-          Radius.circular(radius),
+      double fontSize,
+      Color color, {
+      bool bold = false,
+    }) {
+      final text = TextPainter(
+        text: TextSpan(
+          text: value,
+          style: TextStyle(
+            color: color,
+            fontSize: fontSize,
+            height: 1,
+            fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+          ),
         ),
-        pen..color = color,
-      );
+        textDirection: TextDirection.ltr,
+      )..layout();
+      text.paint(canvas, Offset(x, y - text.height / 2));
+      text.dispose();
     }
 
-    block(12, 12, 100, 62, 13, accent.withValues(alpha: .18));
-    block(12, 8, 100, 62, 13, paper);
-    block(20, 15, 17, 13, 5, scheme.primaryContainer);
-    block(41, 16, 33, 4, 2, scheme.onSurface);
-    block(41, 23, 22, 3, 1.5, scheme.outline);
-    block(87, 15, 17, 13, 6, scheme.tertiaryContainer);
     if (schedule) {
-      for (final (y, fill, ink) in [
-        (33.0, scheme.primaryContainer, scheme.onPrimaryContainer),
-        (50.0, scheme.secondaryContainer, scheme.onSecondaryContainer),
+      label('今日课表', 9, 8, 9, ink, bold: true);
+      label('5月18日 周一', 9, 18, 6.5, sub);
+      label('余3节', 54, 18, 6.5, accent, bold: true);
+      _cat(canvas, const Offset(97, 2), 1);
+      final bar = Paint()
+        ..strokeWidth = 2.5
+        ..strokeCap = StrokeCap.round;
+      for (final (y, start, end, course, room, color) in const [
+        (34.0, '08:00', '09:35', '高等数学', '明理楼 A302', 0xFFF7A44E),
+        (51.0, '10:05', '11:40', '大学英语', '文科楼 B205', 0xFF77AC87),
+        (68.0, '14:00', '15:35', '计算机网络', '实验楼 C408', 0xFFE88A7F),
       ]) {
-        block(20, y + 2, 13, 3, 1.5, accent);
-        block(20, y + 8, 10, 2, 1, scheme.outline);
-        block(39, y, 65, 15, 5, fill);
-        block(45, y + 3, 44, 3, 1.5, ink);
-        block(45, y + 9, 20, 2, 1, ink.withValues(alpha: .62));
+        label(start, 9, y - 3, 7, ink, bold: true);
+        label(end, 9, y + 4, 6, sub);
+        canvas.drawLine(
+          Offset(33, y - 5),
+          Offset(33, y + 5),
+          bar..color = Color(color),
+        );
+        label(course, 39, y, 7.5, ink, bold: true);
+        label(room, 82, y, 6, sub);
       }
     } else {
-      block(20, 32, 84, 24, 7, scheme.tertiaryContainer);
-      block(28, 39, 32, 9, 4, scheme.onTertiaryContainer);
-      block(64, 43, 7, 5, 2, scheme.onTertiaryContainer);
-      block(21, 61, 27, 3, 1.5, scheme.outline);
-      block(72, 61, 31, 3, 1.5, accent.withValues(alpha: .66));
+      _bolt(canvas, const Offset(13, 10));
+      label('宿舍电量', 21, 10, 9, ink, bold: true);
+      canvas.drawCircle(
+        const Offset(109, 11),
+        7,
+        Paint()..color = pair(0xFFFCECCF, 0xFF53422F),
+      );
+      label('↻', 104.5, 11, 11, accent, bold: true);
+      label('188.78', 8, 30, 21, ink, bold: true);
+      label('度', 78, 33, 9, accent, bold: true);
+      label('07:42 更新', 10, 45, 6.5, sub);
+      label('杏园 3 栋', 10, 61, 8, ink, bold: true);
+      label('2 层 · 206 室', 10, 71, 6.5, sub);
+      _cat(canvas, const Offset(96, 41), 1.65);
     }
+    canvas.restore();
+  }
+
+  void _bolt(Canvas canvas, Offset center) {
+    final bolt =
+        (Path()
+              ..moveTo(2, -5)
+              ..lineTo(-4, 1)
+              ..lineTo(-1, 1)
+              ..lineTo(-2, 5)
+              ..lineTo(4, -1)
+              ..lineTo(1, -1)
+              ..close())
+            .shift(center);
+    canvas.drawPath(
+      bolt,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = 1.4
+        ..color = const Color(0xFFFFF9E5),
+    );
+    canvas.drawPath(bolt, Paint()..color = const Color(0xFFFFAC14));
+  }
+
+  // Both cats share a face and paws. The origin is between the ears.
+  void _cat(Canvas canvas, Offset origin, double scale) {
+    canvas.save();
+    canvas.translate(origin.dx, origin.dy);
+    canvas.scale(scale);
+    final fur = Paint()..color = const Color(0xFFFFA548);
+    final cream = Paint()..color = const Color(0xFFFFF0CE);
+    final brown = Paint()..color = const Color(0xFF593221);
+    final sparkle = Path()
+      ..moveTo(0, -3)
+      ..quadraticBezierTo(.5, -.5, 2.5, 0)
+      ..quadraticBezierTo(.5, .5, 0, 3)
+      ..quadraticBezierTo(-.5, .5, -2.5, 0)
+      ..quadraticBezierTo(-.5, -.5, 0, -3);
+    canvas.drawPath(sparkle.shift(const Offset(-15, 6)), fur);
+    canvas.drawPath(sparkle.shift(const Offset(13, 12)), cream);
+    if (!schedule) {
+      canvas.drawOval(const Rect.fromLTRB(-9, 11, 9, 30), fur);
+      canvas.drawOval(const Rect.fromLTRB(-6, 14, 6, 29), cream);
+    }
+    canvas.drawPath(
+      Path()
+        ..moveTo(-10, 7)
+        ..lineTo(-9, 1)
+        ..quadraticBezierTo(-9, -1, -5, 3)
+        ..quadraticBezierTo(0, 1, 5, 3)
+        ..quadraticBezierTo(9, -1, 9, 1)
+        ..lineTo(10, 7)
+        ..cubicTo(15, 19, -15, 19, -10, 7)
+        ..close(),
+      fur,
+    );
+    canvas.drawOval(const Rect.fromLTRB(-4, 9, 4, 14), cream);
+    for (final x in [-4.0, 4.0]) {
+      canvas.drawCircle(Offset(x, 8.5), 1.1, brown);
+    }
+    canvas.drawCircle(const Offset(0, 10.5), .9, brown);
+    if (schedule) {
+      final book = Paint()..color = const Color(0xFF68875D);
+      for (final side in [-1.0, 1.0]) {
+        canvas.drawPath(
+          Path()
+            ..moveTo(0, 17)
+            ..quadraticBezierTo(side * 4, 14, side * 10, 15)
+            ..lineTo(side * 9, 21)
+            ..lineTo(0, 23)
+            ..close(),
+          book,
+        );
+      }
+      canvas.drawLine(
+        const Offset(0, 17),
+        const Offset(0, 23),
+        cream..strokeWidth = .8,
+      );
+    } else {
+      _bolt(canvas, const Offset(0, 18));
+    }
+    for (final side in [-1.0, 1.0]) {
+      canvas.drawCircle(Offset(side * (schedule ? 7 : 4.5), 17), 2, cream);
+    }
+    canvas.restore();
   }
 
   @override

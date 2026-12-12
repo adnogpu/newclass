@@ -44,27 +44,11 @@ object WidgetRenderer {
     private val displayTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
     val courseAccents = intArrayOf(
-        R.color.widget_course_blue,
-        R.color.widget_course_pink,
-        R.color.widget_course_green,
-        R.color.widget_course_amber,
-    )
-    private val courseIconBgs = intArrayOf(
-        R.drawable.widget_course_icon_blue,
-        R.drawable.widget_course_icon_pink,
-        R.drawable.widget_course_icon_green,
         R.drawable.widget_course_icon_amber,
+        R.drawable.widget_course_icon_green,
+        R.drawable.widget_course_icon_pink,
+        R.drawable.widget_course_icon_blue,
     )
-    private val courseIcons = intArrayOf(
-        R.drawable.ic_widget_code,
-        R.drawable.ic_widget_book,
-        R.drawable.ic_widget_science,
-        R.drawable.ic_widget_calc,
-    )
-
-    fun courseIcon(index: Int): Int = courseIcons[index % courseIcons.size]
-
-    fun courseIconBg(index: Int): Int = courseIconBgs[index % courseIconBgs.size]
 
     fun formatTime(time: LocalTime?): String =
         time?.format(displayTimeFormatter).orEmpty()
@@ -234,14 +218,8 @@ object WidgetRenderer {
             R.id.widget_electricity_build,
             build.ifEmpty { "—" },
         )
-        views.setTextViewText(
-            R.id.widget_electricity_floor,
-            floor.ifEmpty { "—" },
-        )
-        views.setTextViewText(
-            R.id.widget_electricity_room,
-            roomName.ifEmpty { "—" },
-        )
+        val location = listOf(floor, roomName).filter { it.isNotBlank() }.joinToString(" · ")
+        views.setTextViewText(R.id.widget_electricity_room, location.ifEmpty { placeholder })
         views.setTextViewText(R.id.widget_electricity_updated, updated)
         views.setOnClickPendingIntent(
             R.id.widget_electricity_root,
