@@ -363,7 +363,16 @@ void main() {
           await tapMain('today');
           expect(find.text(_longName), findsOneWidget);
           await capture('today');
-          await tapText(_longName);
+          // Narrow layouts can place the third lesson below the fold.
+          final lesson = find.text(_longName);
+          await tester.ensureVisible(lesson);
+          await tester.pumpAndSettle();
+          await tap(lesson);
+          expect(
+            find.byType(CloseButton),
+            findsOneWidget,
+            reason: 'course details should open for $_longName',
+          );
           await capture('details');
           await tester.tap(find.byType(CloseButton));
           await tester.pumpAndSettle();
