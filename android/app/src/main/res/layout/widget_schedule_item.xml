@@ -5,36 +5,39 @@
     android:layout_height="wrap_content"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingBottom="6dp">
+    android:paddingBottom="3dp">
 
     <LinearLayout
-        android:layout_width="37dp"
+        android:layout_width="33dp"
         android:layout_height="wrap_content"
-        android:layout_marginEnd="4dp"
-        android:gravity="center_horizontal"
+        android:layout_marginEnd="3dp"
         android:orientation="vertical">
 
         <TextView
             android:id="@+id/widget_schedule_item_start"
             android:layout_width="match_parent"
-            android:layout_height="15dp"
-            android:autoSizeMaxTextSize="12sp"
-            android:autoSizeMinTextSize="9sp"
+            android:layout_height="13dp"
+            android:autoSizeMaxTextSize="11sp"
+            android:autoSizeMinTextSize="8sp"
+            android:autoSizeStepGranularity="0.5sp"
             android:autoSizeTextType="uniform"
-            android:gravity="center"
+            android:fontFeatureSettings="tnum"
+            android:gravity="center_vertical"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:textColor="@color/widget_text"
+            android:textColor="@color/widget_accent"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_schedule_item_end"
             android:layout_width="match_parent"
-            android:layout_height="13dp"
-            android:autoSizeMaxTextSize="10sp"
+            android:layout_height="11dp"
+            android:autoSizeMaxTextSize="9sp"
             android:autoSizeMinTextSize="8sp"
+            android:autoSizeStepGranularity="0.5sp"
             android:autoSizeTextType="uniform"
-            android:gravity="center"
+            android:fontFeatureSettings="tnum"
+            android:gravity="center_vertical"
             android:includeFontPadding="false"
             android:maxLines="1"
             android:textColor="@color/widget_muted" />
@@ -42,36 +45,36 @@
         <TextView
             android:id="@+id/widget_schedule_item_section"
             android:layout_width="match_parent"
-            android:layout_height="13dp"
-            android:autoSizeMaxTextSize="10sp"
+            android:layout_height="10dp"
+            android:autoSizeMaxTextSize="8sp"
             android:autoSizeMinTextSize="7sp"
+            android:autoSizeStepGranularity="0.5sp"
             android:autoSizeTextType="uniform"
             android:ellipsize="end"
-            android:gravity="center"
+            android:gravity="center_vertical"
             android:includeFontPadding="false"
             android:maxLines="1"
             android:textColor="@color/widget_muted" />
     </LinearLayout>
 
     <LinearLayout
-        android:id="@+id/widget_schedule_item_icon_bg"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:background="@drawable/widget_course_icon_blue"
+        android:background="@drawable/widget_row_bg"
         android:gravity="center_vertical"
-        android:minHeight="52dp"
+        android:minHeight="36dp"
         android:orientation="horizontal"
-        android:paddingStart="6dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="6dp"
-        android:paddingBottom="6dp">
+        android:paddingStart="4dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="5dp"
+        android:paddingBottom="4dp">
 
         <TextView
             android:id="@+id/widget_schedule_item_accent"
             android:layout_width="2dp"
-            android:layout_height="24dp"
-            android:layout_marginEnd="5dp"
+            android:layout_height="19dp"
+            android:layout_marginEnd="3dp"
             android:background="@color/widget_course_blue" />
 
         <LinearLayout
@@ -88,13 +91,13 @@
                 android:includeFontPadding="false"
                 android:maxLines="2"
                 android:textColor="@color/widget_text"
-                android:textSize="13sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="1dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -102,20 +105,29 @@
                     android:id="@+id/widget_schedule_item_room"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="2dp"
                     android:layout_weight="1"
                     android:ellipsize="end"
                     android:includeFontPadding="false"
                     android:maxLines="1"
                     android:textColor="@color/widget_muted"
-                    android:textSize="10sp"
+                    android:textSize="9sp"
                     android:visibility="gone" />
 
-                <ImageView
-                    android:id="@+id/widget_schedule_item_icon"
-                    android:layout_width="14dp"
-                    android:layout_height="14dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_widget_code" />
+                <FrameLayout
+                    android:id="@+id/widget_schedule_item_icon_bg"
+                    android:layout_width="11dp"
+                    android:layout_height="11dp"
+                    android:background="@drawable/widget_course_icon_blue">
+
+                    <ImageView
+                        android:id="@+id/widget_schedule_item_icon"
+                        android:layout_width="8dp"
+                        android:layout_height="8dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_widget_code" />
+                </FrameLayout>
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>

@@ -1,6 +1,7 @@
 package com.adnogpu.newclass
 
 import android.app.AlarmManager
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -16,6 +17,13 @@ import java.util.ArrayDeque
 class MainActivity : FlutterActivity() {
     private val permissionIntents = ArrayDeque<Intent>()
     private val permissionRequestCode = 2001
+
+    override fun onNewIntent(intent: Intent) {
+        // The widget stream may still be starting when Android restores a task.
+        setIntent(intent)
+        super.onNewIntent(intent)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "newclass/native")
@@ -63,6 +71,10 @@ class MainActivity : FlutterActivity() {
                             result.error("version_failed", error.message, null)
                         }
                     }
+                    "openCampusIdentity" -> {
+                        val args = call.arguments as? Map<*, *>
+                        openCampusIdentity(args?.get("target") as? String, result)
+                    }
                     "openAppSettings" -> {
                         try {
                             val intent = Intent(
@@ -82,6 +94,31 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun openCampusIdentity(target: String?, result: MethodChannel.Result) {
+        val (targetPackage, uri) = when (target) {
+            "pinduoduo" ->
+                "com.xunmeng.pinduoduo" to "pinduoduo://com.xunmeng.pinduoduo/mdkd/package?tab=ID_CODE"
+            "taobao" ->
+                "com.taobao.taobao" to
+                    ("taobao://m.taobao.com/tbopen/index.html?h5Url=" +
+                        "https%3A%2F%2Fpages-fast.m.taobao.com%2Fwow%2Fz%2Funiapp%2F1011717" +
+                        "%2Flast-mile-fe%2Fend-collect-platform%2Fidentity-code%3Fx-ssr%3Dtrue")
+            else -> {
+                result.error("bad_args", "invalid campus identity target", null)
+                return
+            }
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(targetPackage)
+            startActivity(intent)
+            result.success(true)
+        } catch (_: ActivityNotFoundException) {
+            result.error("activity_not_found", "identity activity unavailable", null)
+        } catch (_: SecurityException) {
+            result.error("security_error", "identity activity blocked", null)
+        }
     }
 
     private fun requestStartupPermissions() {

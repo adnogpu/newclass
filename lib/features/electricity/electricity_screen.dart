@@ -10,7 +10,14 @@ import '../../data/electricity_service.dart';
 import 'widgets/electricity_summary_card.dart';
 
 class ElectricityScreen extends StatefulWidget {
-  const ElectricityScreen({super.key});
+  const ElectricityScreen({
+    super.key,
+    this.embedded = false,
+    this.active = true,
+  });
+
+  final bool embedded;
+  final bool active;
 
   @override
   State<ElectricityScreen> createState() => _ElectricityScreenState();
@@ -22,6 +29,8 @@ class _ElectricityScreenState extends State<ElectricityScreen>
   late final ElectricityService _service;
   bool _loading = false;
   bool _refreshPending = false;
+  bool _buildingChoiceDeferred = false;
+  ModalRoute<RoomRef>? _buildingSheet;
   String? _error;
   late String _lastRoomNo;
 
@@ -35,6 +44,24 @@ class _ElectricityScreenState extends State<ElectricityScreen>
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _refresh();
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant ElectricityScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active == oldWidget.active) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (widget.active) {
+        if (_buildingChoiceDeferred) _refresh();
+      } else {
+        final sheet = _buildingSheet;
+        if (sheet != null && sheet.isActive) {
+          _buildingChoiceDeferred = true;
+          sheet.navigator?.removeRoute(sheet);
+        }
+      }
     });
   }
 
@@ -68,6 +95,7 @@ class _ElectricityScreenState extends State<ElectricityScreen>
       _refreshPending = true;
       return;
     }
+    _buildingChoiceDeferred = false;
     setState(() {
       _loading = true;
       _error = null;
@@ -95,9 +123,14 @@ class _ElectricityScreenState extends State<ElectricityScreen>
 
   Future<void> _chooseBuilding(AmbiguousRoomException error) async {
     if (!mounted) return;
+    if (!widget.active) {
+      _buildingChoiceDeferred = true;
+      return;
+    }
     final selected = await showModalBottomSheet<RoomRef>(
       context: context,
       builder: (sheetContext) {
+        _buildingSheet = ModalRoute.of<RoomRef>(sheetContext);
         return SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
@@ -138,7 +171,8 @@ class _ElectricityScreenState extends State<ElectricityScreen>
         );
       },
     );
-    if (selected == null || !mounted) return;
+    _buildingSheet = null;
+    if (selected == null || !mounted || !widget.active) return;
     try {
       await _service.selectRoom(selected);
     } on ElectricityException catch (error) {
@@ -158,30 +192,21 @@ class _ElectricityScreenState extends State<ElectricityScreen>
     return Material(
       color: scheme.surface,
       child: SafeArea(
+        top: !widget.embedded,
+        left: !widget.embedded,
+        right: !widget.embedded,
         bottom: false,
         child: RefreshIndicator(
           onRefresh: _refresh,
           child: ListView(
+            primary: widget.embedded ? false : null,
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+            padding: EdgeInsets.fromLTRB(20, widget.embedded ? 12 : 24, 20, 24),
             children: [
-              PageHeader(
-                title: '寝室电费',
-                actions: [
-                  IconButton(
-                    tooltip: '刷新',
-                    color: scheme.primary,
-                    onPressed: _loading ? null : _refresh,
-                    icon: _loading
-                        ? const SizedBox.square(
-                            dimension: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.refresh_rounded),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
+              if (!widget.embedded) ...[
+                const PageHeader(title: '寝室电费'),
+                const SizedBox(height: 20),
+              ],
               ElectricitySummaryCard(
                 balance: balance,
                 room: balance?.room ?? _store.resolvedRoom,
@@ -191,26 +216,41 @@ class _ElectricityScreenState extends State<ElectricityScreen>
                 updatedLabel: fetchedAt == null
                     ? ''
                     : '${_error != null || _loading ? '上次记录' : '更新于'} ${DateFormat(timeFormat).format(fetchedAt)}',
+                loading: _loading,
+                onRefresh: _refresh,
               ),
               if (_error != null) ...[
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Icon(
-                      Icons.error_outline_rounded,
-                      size: 18,
-                      color: scheme.error,
+                const SizedBox(height: 12),
+                Material(
+                  color: scheme.errorContainer,
+                  borderRadius: BorderRadius.circular(18),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.error_outline_rounded,
+                          size: 18,
+                          color: scheme.onErrorContainer,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _error!,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(color: scheme.onErrorContainer),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _refresh,
+                          style: TextButton.styleFrom(
+                            foregroundColor: scheme.onErrorContainer,
+                          ),
+                          child: const Text('重试'),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _error!,
-                        style: Theme.of(context).textTheme.bodyMedium
-                            ?.copyWith(color: scheme.error),
-                      ),
-                    ),
-                    TextButton(onPressed: _refresh, child: const Text('重试')),
-                  ],
+                  ),
                 ),
               ],
             ],

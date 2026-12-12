@@ -12,13 +12,14 @@ import 'core/widgets/widget_data.dart';
 import 'data/electricity_service.dart';
 import 'data/schedule_service.dart';
 import 'data/update_service.dart';
-import 'features/electricity/electricity_screen.dart';
-import 'features/pickup/pickup_screen.dart';
+import 'features/campus/campus_screen.dart';
 import 'features/schedule/schedule_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/setup/setup_screen.dart';
 import 'features/update/update_dialog.dart';
 import 'theme/app_theme.dart';
+
+part 'main_shell.dart';
 
 class NewClassApp extends StatefulWidget {
   const NewClassApp({
@@ -40,8 +41,15 @@ class NewClassApp extends StatefulWidget {
   State<NewClassApp> createState() => _NewClassAppState();
 }
 
+enum _MainTab { today, week, campus, settings }
+
+typedef _Destination = ({_MainTab main, CampusTab campus});
+
 class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
-  final ValueNotifier<int> _tabIndex = ValueNotifier<int>(0);
+  final _destination = ValueNotifier<_Destination>((
+    main: _MainTab.today,
+    campus: CampusTab.overview,
+  ));
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   StreamSubscription<Uri?>? _widgetClickSubscription;
 
@@ -57,9 +65,15 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   Future<void> _initPlatform() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     try {
+      var receivedClick = false;
+      _widgetClickSubscription = widgetClickStream().listen((uri) {
+        if (!mounted || uri == null) return;
+        receivedClick = true;
+        _applyWidgetUri(uri);
+      });
       final initial = await initialWidgetLaunch();
-      _applyWidgetUri(initial);
-      _widgetClickSubscription = widgetClickStream().listen(_applyWidgetUri);
+      if (!mounted) return;
+      if (!receivedClick) _applyWidgetUri(initial);
     } catch (_) {}
     try {
       await initBackgroundRefresh();
@@ -112,21 +126,21 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   }
 
   void _applyWidgetUri(Uri? uri) {
-    if (uri == null) return;
-    if (uri.host == 'electricity') {
-      _tabIndex.value = 1;
-    } else if (uri.host == 'schedule') {
-      _tabIndex.value = 0;
-    } else if (uri.host == 'settings') {
-      _tabIndex.value = 3;
-    }
+    if (uri?.scheme != 'newclass') return;
+    final previous = _destination.value;
+    _destination.value = switch (uri!.host) {
+      'electricity' => (main: _MainTab.campus, campus: CampusTab.electricity),
+      'schedule' => (main: _MainTab.today, campus: previous.campus),
+      'settings' => (main: _MainTab.settings, campus: previous.campus),
+      _ => previous,
+    };
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _widgetClickSubscription?.cancel();
-    _tabIndex.dispose();
+    _destination.dispose();
     super.dispose();
   }
 
@@ -149,16 +163,16 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
         locale: const Locale('zh', 'CN'),
         supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: _RootGate(tabIndex: _tabIndex),
+        home: _RootGate(destination: _destination),
       ),
     );
   }
 }
 
 class _RootGate extends StatelessWidget {
-  const _RootGate({required this.tabIndex});
+  const _RootGate({required this.destination});
 
-  final ValueNotifier<int> tabIndex;
+  final ValueNotifier<_Destination> destination;
 
   @override
   Widget build(BuildContext context) {
@@ -170,184 +184,13 @@ class _RootGate extends StatelessWidget {
           switchInCurve: Curves.easeOutCubic,
           switchOutCurve: Curves.easeInCubic,
           child: configured
-              ? MainShell(key: const ValueKey('main'), tabIndex: tabIndex)
+              ? _MainShell(
+                  key: const ValueKey('main'),
+                  destination: destination,
+                )
               : const SetupScreen(key: ValueKey('setup')),
         );
       },
-    );
-  }
-}
-
-class MainShell extends StatefulWidget {
-  const MainShell({super.key, required this.tabIndex});
-
-  final ValueNotifier<int> tabIndex;
-
-  @override
-  State<MainShell> createState() => _MainShellState();
-}
-
-class _MainShellState extends State<MainShell> {
-  final List<bool> _loaded = [true, false, false, false];
-
-  @override
-  void initState() {
-    super.initState();
-    final initial = widget.tabIndex.value.clamp(0, 3);
-    _loaded[initial] = true;
-    widget.tabIndex.addListener(_onTabChanged);
-    StartupPermissions.requestOnce();
-  }
-
-  void _onTabChanged() {
-    final index = widget.tabIndex.value;
-    if (index >= 0 && index < _loaded.length && !_loaded[index]) {
-      setState(() => _loaded[index] = true);
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.tabIndex.removeListener(_onTabChanged);
-    super.dispose();
-  }
-
-  static const _tabs = [
-    (
-      label: '课表',
-      icon: Icons.calendar_today_outlined,
-      active: Icons.calendar_today_rounded,
-    ),
-    (label: '电费', icon: Icons.bolt_outlined, active: Icons.bolt_rounded),
-    (
-      label: '外卖柜',
-      icon: Icons.inventory_2_outlined,
-      active: Icons.inventory_2_rounded,
-    ),
-    (
-      label: '设置',
-      icon: Icons.settings_outlined,
-      active: Icons.settings_rounded,
-    ),
-  ];
-
-  void _select(int index) => widget.tabIndex.value = index;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final wide = MediaQuery.sizeOf(context).width >= 840;
-    return ValueListenableBuilder<int>(
-      valueListenable: widget.tabIndex,
-      builder: (context, index, _) => Scaffold(
-        body: Row(
-          children: [
-            if (wide) ...[
-              NavigationRail(
-                extended: MediaQuery.sizeOf(context).width >= 1100,
-                labelType: MediaQuery.sizeOf(context).width >= 1100
-                    ? NavigationRailLabelType.none
-                    : NavigationRailLabelType.all,
-                minExtendedWidth: 186,
-                scrollable: true,
-                backgroundColor: colors.surfaceContainerLowest,
-                selectedIndex: index,
-                onDestinationSelected: _select,
-                leading: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 24),
-                  child: Icon(
-                    Icons.auto_stories_rounded,
-                    size: 32,
-                    color: colors.primary,
-                  ),
-                ),
-                destinations: [
-                  for (final tab in _tabs)
-                    NavigationRailDestination(
-                      icon: Icon(tab.icon),
-                      selectedIcon: Icon(tab.active),
-                      label: Text(tab.label),
-                    ),
-                ],
-              ),
-              const VerticalDivider(width: 1),
-            ],
-            Expanded(
-              key: const ValueKey('pages'),
-              child: IndexedStack(
-                index: index,
-                sizing: StackFit.expand,
-                children: [
-                  for (final (i, screen) in const <Widget>[
-                    ScheduleScreen(),
-                    ElectricityScreen(),
-                    PickupScreen(),
-                    SettingsScreen(),
-                  ].indexed)
-                    if (_loaded[i])
-                      Align(
-                        alignment: Alignment.topCenter,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxWidth: i == 0 ? 1160 : 680,
-                          ),
-                          child: screen,
-                        ),
-                      )
-                    else
-                      const SizedBox.shrink(),
-                ],
-              ),
-            ),
-          ],
-        ),
-        bottomNavigationBar: wide
-            ? null
-            : Stack(
-                children: [
-                  NavigationBar(
-                    selectedIndex: index,
-                    onDestinationSelected: _select,
-                    destinations: [
-                      for (final tab in _tabs)
-                        NavigationDestination(
-                          icon: Icon(tab.icon),
-                          selectedIcon: Icon(tab.active),
-                          label: tab.label,
-                        ),
-                    ],
-                  ),
-                  const Divider(),
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: 3,
-                    child: AnimatedAlign(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      alignment: Alignment(
-                        index * 2 / (_tabs.length - 1) - 1,
-                        -1,
-                      ),
-                      child: FractionallySizedBox(
-                        widthFactor: 1 / _tabs.length,
-                        child: Center(
-                          child: Container(
-                            width: 32,
-                            height: 3,
-                            decoration: BoxDecoration(
-                              color: colors.primary,
-                              borderRadius: BorderRadius.circular(3),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-      ),
     );
   }
 }

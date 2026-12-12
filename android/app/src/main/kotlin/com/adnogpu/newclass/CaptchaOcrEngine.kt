@@ -97,15 +97,13 @@ object CaptchaOcrEngine {
         val chars = charset ?: throw IllegalStateException("captcha charset missing")
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             ?: throw IllegalArgumentException("captcha image decode failed")
-        val scaled = try {
-            val width = max(
-                8,
-                (bitmap.width * TARGET_HEIGHT.toDouble() / bitmap.height).roundToInt(),
-            )
-            Bitmap.createScaledBitmap(bitmap, width, TARGET_HEIGHT, true)
-        } finally {
-            bitmap.recycle()
-        }
+        val targetWidth = max(
+            8,
+            (bitmap.width * TARGET_HEIGHT.toDouble() / bitmap.height).roundToInt(),
+        )
+        val scaled = Bitmap.createScaledBitmap(bitmap, targetWidth, TARGET_HEIGHT, true)
+        // Android may reuse the input when it already has the target dimensions.
+        if (scaled !== bitmap) bitmap.recycle()
 
         try {
             val width = scaled.width

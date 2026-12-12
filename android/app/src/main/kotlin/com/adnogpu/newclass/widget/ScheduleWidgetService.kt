@@ -2,13 +2,10 @@ package com.adnogpu.newclass.widget
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
-import com.adnogpu.newclass.MainActivity
 import com.adnogpu.newclass.R
-import es.antonborri.home_widget.HomeWidgetLaunchIntent
 
 class ScheduleWidgetService : RemoteViewsService() {
     override fun onGetViewFactory(intent: Intent): RemoteViewsFactory =
@@ -81,14 +78,7 @@ private class ScheduleViewsFactory(
             R.id.widget_schedule_item_icon,
             WidgetRenderer.courseIcon(position),
         )
-        views.setOnClickPendingIntent(
-            R.id.widget_schedule_item_card,
-            HomeWidgetLaunchIntent.getActivity(
-                context,
-                MainActivity::class.java,
-                Uri.parse("newclass://schedule"),
-            ),
-        )
+        views.setOnClickFillInIntent(R.id.widget_schedule_item_card, Intent())
         return views
     }
 

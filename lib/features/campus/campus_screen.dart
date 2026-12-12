@@ -1,0 +1,562 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/storage/settings_store.dart';
+import '../../data/pickup_history.dart';
+import '../electricity/electricity_screen.dart';
+import '../pickup/pickup_screen.dart';
+
+enum CampusTab {
+  overview('总览'),
+  electricity('宿舍电费'),
+  identity('快递身份码'),
+  pickup('外卖查询');
+
+  const CampusTab(this.label);
+
+  final String label;
+}
+
+class CampusScreen extends StatefulWidget {
+  const CampusScreen({
+    super.key,
+    required this.tab,
+    required this.onSelected,
+    required this.active,
+  });
+
+  final CampusTab tab;
+  final ValueChanged<CampusTab> onSelected;
+  final bool active;
+
+  @override
+  State<CampusScreen> createState() => _CampusScreenState();
+}
+
+class _CampusScreenState extends State<CampusScreen> {
+  final _visited = <CampusTab>{};
+  final _tabPositions = {for (final tab in CampusTab.values) tab: GlobalKey()};
+  final _historyStore = PickupHistoryStore();
+  Future<List<PickupHistoryEntry>>? _pickupHistory;
+
+  @override
+  void initState() {
+    super.initState();
+    _visitTab();
+  }
+
+  @override
+  void didUpdateWidget(covariant CampusScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.tab != oldWidget.tab || (widget.active && !oldWidget.active)) {
+      _visitTab();
+    }
+  }
+
+  void _visitTab() {
+    if (!widget.active) return;
+    final tab = widget.tab;
+    _visited.add(tab);
+    if (tab == CampusTab.overview) _pickupHistory ??= _historyStore.load();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.active || widget.tab != tab) return;
+      final tabContext = _tabPositions[tab]?.currentContext;
+      if (tabContext != null) {
+        Scrollable.ensureVisible(tabContext, alignment: .5);
+      }
+    });
+  }
+
+  void _refreshPickupHistory() {
+    if (_pickupHistory == null) return;
+    setState(() => _pickupHistory = _historyStore.load());
+  }
+
+  Widget _buildPage(CampusTab tab) => switch (tab) {
+    CampusTab.overview => _CampusOverview(
+      pickupHistory: _pickupHistory!,
+      onSelected: widget.onSelected,
+    ),
+    CampusTab.electricity => ElectricityScreen(
+      embedded: true,
+      active: widget.active && widget.tab == tab,
+    ),
+    CampusTab.identity => const _CampusIdentity(),
+    CampusTab.pickup => PickupScreen(
+      embedded: true,
+      onHistoryChanged: _refreshPickupHistory,
+    ),
+  };
+
+  Widget _buildTab(CampusTab tab, ThemeData theme) {
+    final selected = widget.tab == tab;
+    final colors = theme.colorScheme;
+    return Semantics(
+      key: _tabPositions[tab],
+      button: true,
+      selected: selected,
+      child: Material(
+        color: selected ? colors.primary : Colors.transparent,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: ValueKey('campus-${tab.name}'),
+          onTap: () => widget.onSelected(tab),
+          child: Container(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 44),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 8),
+            child: Text(
+              tab.label,
+              maxLines: 1,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: selected ? colors.onPrimary : colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Material(
+      color: colors.surface,
+      child: SafeArea(
+        bottom: false,
+        child: ExcludeFocus(
+          excluding: !widget.active,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                child: Material(
+                  color: colors.surfaceContainerLow,
+                  shape: StadiumBorder(
+                    side: BorderSide(color: colors.outlineVariant),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) => SingleChildScrollView(
+                        primary: false,
+                        scrollDirection: Axis.horizontal,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minWidth: constraints.maxWidth,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              for (final tab in CampusTab.values)
+                                _buildTab(tab, theme),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: IndexedStack(
+                  index: widget.tab.index,
+                  sizing: StackFit.expand,
+                  children: [
+                    for (final tab in CampusTab.values)
+                      TickerMode(
+                        key: ValueKey(tab),
+                        enabled: widget.active && widget.tab == tab,
+                        child: _visited.contains(tab)
+                            ? _buildPage(tab)
+                            : const SizedBox.shrink(),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CampusOverview extends StatelessWidget {
+  const _CampusOverview({
+    required this.pickupHistory,
+    required this.onSelected,
+  });
+
+  final Future<List<PickupHistoryEntry>> pickupHistory;
+  final ValueChanged<CampusTab> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final balance = context.select((SettingsStore store) => store.balance);
+    final degree = balance?.displayDegree ?? '';
+    final type = Theme.of(context).textTheme;
+    final format = DateFormat('yyyy-MM-dd HH:mm');
+    return ListView(
+      primary: false,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      children: [
+        _CampusSummary(
+          tone: _CampusTone.yellow,
+          title: '剩余电量',
+          icon: Icons.bolt_rounded,
+          onTap: () => onSelected(CampusTab.electricity),
+          details: [
+            if (balance == null)
+              const Text('暂无电量记录')
+            else ...[
+              Text(
+                '${degree.isEmpty ? '—' : degree} 度',
+                style: type.headlineSmall?.copyWith(
+                  color: _CampusTone.yellow.of(context).ink,
+                ),
+              ),
+              Text('上次记录 ${format.format(balance.fetchedAt.toLocal())}'),
+            ],
+          ],
+        ),
+        const SizedBox(height: 12),
+        const _CampusPanel(
+          tone: _CampusTone.neutral,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _CampusPanelTitle(
+                tone: _CampusTone.neutral,
+                icon: Icons.qr_code_rounded,
+                title: '快递取件',
+              ),
+              SizedBox(height: 12),
+              _IdentityButtons(compact: true),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        FutureBuilder<List<PickupHistoryEntry>>(
+          future: pickupHistory,
+          builder: (context, snapshot) {
+            final latest = snapshot.data?.firstOrNull;
+            final loading = snapshot.connectionState == ConnectionState.waiting;
+            return _CampusSummary(
+              tone: _CampusTone.pink,
+              title: '外卖柜查询',
+              icon: Icons.inventory_2_outlined,
+              onTap: () => onSelected(CampusTab.pickup),
+              details: [
+                if (latest == null)
+                  Text(loading ? '正在读取查询记录…' : '暂无查询记录')
+                else ...[
+                  Text(
+                    '最近查询 · ${latest.statusLabel}',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  Text(format.format(latest.queriedAt.toLocal())),
+                ],
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _CampusIdentity extends StatelessWidget {
+  const _CampusIdentity();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      primary: false,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      children: const [
+        _CampusSummary(
+          tone: _CampusTone.cream,
+          title: '打开应用查看身份码',
+          icon: Icons.qr_code_rounded,
+          details: [Text('需安装对应的 Android 应用')],
+        ),
+        SizedBox(height: 16),
+        _IdentityButtons(),
+      ],
+    );
+  }
+}
+
+enum _CampusTone {
+  cream,
+  yellow,
+  neutral,
+  pink,
+  peach;
+
+  ({Color panel, Color badge, Color ink}) of(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    Color pair(int light, int night) => Color(dark ? night : light);
+    return switch (this) {
+      cream => (
+        panel: pair(0xFFFFFCF4, 0xFF31281E),
+        badge: pair(0xFFF4E8CF, 0xFF4C3926),
+        ink: pair(0xFF624B2E, 0xFFFFE5BD),
+      ),
+      yellow => (
+        panel: pair(0xFFFFEDB7, 0xFF443618),
+        badge: pair(0xFFFFDA79, 0xFF604A21),
+        ink: pair(0xFF543806, 0xFFFFE5A0),
+      ),
+      neutral => (
+        panel: pair(0xFFF3F0EC, 0xFF322E2A),
+        badge: pair(0xFFE7E1DA, 0xFF484039),
+        ink: pair(0xFF4B433C, 0xFFF0E7DF),
+      ),
+      pink => (
+        panel: pair(0xFFFCBDC4, 0xFF4B2A32),
+        badge: pair(0xFFFFDEE2, 0xFF653845),
+        ink: pair(0xFF652737, 0xFFFFD9E1),
+      ),
+      peach => (
+        panel: pair(0xFFFFE4CE, 0xFF453024),
+        badge: pair(0xFFFBD1AE, 0xFF643E29),
+        ink: pair(0xFF69371B, 0xFFFFDFC7),
+      ),
+    };
+  }
+}
+
+class _CampusPanel extends StatelessWidget {
+  const _CampusPanel({required this.tone, required this.child, this.onTap});
+
+  final _CampusTone tone;
+  final Widget child;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final content = Padding(padding: const EdgeInsets.all(16), child: child);
+    return Material(
+      color: tone.of(context).panel,
+      borderRadius: BorderRadius.circular(24),
+      clipBehavior: Clip.antiAlias,
+      child: onTap == null ? content : InkWell(onTap: onTap, child: content),
+    );
+  }
+}
+
+class _CampusSummary extends StatelessWidget {
+  const _CampusSummary({
+    required this.tone,
+    required this.title,
+    required this.icon,
+    required this.details,
+    this.onTap,
+  });
+
+  final _CampusTone tone;
+  final String title;
+  final IconData icon;
+  final List<Widget> details;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final type = Theme.of(context).textTheme;
+    final ink = tone.of(context).ink;
+    return _CampusPanel(
+      tone: tone,
+      onTap: onTap,
+      child: Row(
+        children: [
+          _CampusBadge(tone: tone, icon: icon),
+          const SizedBox(width: 12),
+          Expanded(
+            child: DefaultTextStyle.merge(
+              style: type.bodyMedium?.copyWith(color: ink),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 4,
+                children: [
+                  Text(title, style: type.titleMedium?.copyWith(color: ink)),
+                  ...details,
+                ],
+              ),
+            ),
+          ),
+          if (onTap != null) ...[
+            const SizedBox(width: 6),
+            Icon(Icons.chevron_right_rounded, color: ink),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CampusPanelTitle extends StatelessWidget {
+  const _CampusPanelTitle({
+    required this.tone,
+    required this.icon,
+    required this.title,
+  });
+
+  final _CampusTone tone;
+  final IconData icon;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        _CampusBadge(tone: tone, icon: icon, size: 36),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            title,
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(color: tone.of(context).ink),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CampusBadge extends StatelessWidget {
+  const _CampusBadge({required this.tone, required this.icon, this.size = 48});
+
+  final _CampusTone tone;
+  final IconData icon;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = tone.of(context);
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: colors.badge,
+        borderRadius: BorderRadius.circular(size * .32),
+      ),
+      child: Icon(icon, color: colors.ink, size: size * .55),
+    );
+  }
+}
+
+enum _IdentityTarget {
+  pinduoduo('拼多多', Icons.shopping_bag_rounded, _CampusTone.pink),
+  taobao('淘宝', Icons.shopping_cart_rounded, _CampusTone.peach);
+
+  const _IdentityTarget(this.label, this.icon, this.tone);
+
+  final String label;
+  final IconData icon;
+  final _CampusTone tone;
+}
+
+class _IdentityButtons extends StatelessWidget {
+  const _IdentityButtons({this.compact = false});
+
+  final bool compact;
+
+  static const _channel = MethodChannel('newclass/native');
+
+  Future<void> _open(BuildContext context, _IdentityTarget target) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      _showMessage(context, '快递身份码仅支持在 Android 上打开');
+      return;
+    }
+    try {
+      final opened = await _channel.invokeMethod<bool>('openCampusIdentity', {
+        'target': target.name,
+      });
+      if (opened != true && context.mounted) {
+        _showMessage(context, '无法打开${target.label}身份码');
+      }
+    } on PlatformException catch (error) {
+      if (!context.mounted) return;
+      final message = switch (error.code) {
+        'activity_not_found' => '未找到可打开身份码的${target.label}应用',
+        'security_error' => '系统限制打开${target.label}',
+        _ => '无法打开${target.label}身份码',
+      };
+      _showMessage(context, message);
+    } on MissingPluginException {
+      if (context.mounted) _showMessage(context, '无法打开${target.label}身份码');
+    }
+  }
+
+  void _showMessage(BuildContext context, String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Widget _sourceCard(BuildContext context, _IdentityTarget target) {
+    final colors = target.tone.of(context);
+    final type = Theme.of(context).textTheme;
+    return FilledButton.tonal(
+      key: ValueKey('identity-${target.name}'),
+      onPressed: () => _open(context, target),
+      style: FilledButton.styleFrom(
+        backgroundColor: colors.panel,
+        foregroundColor: colors.ink,
+        textStyle: compact ? type.labelLarge : type.titleLarge,
+        padding: compact
+            ? const EdgeInsets.symmetric(horizontal: 10, vertical: 10)
+            : const EdgeInsets.all(18),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(compact ? 16 : 24),
+        ),
+      ),
+      child: Row(
+        children: [
+          _CampusBadge(
+            tone: target.tone,
+            icon: target.icon,
+            size: compact ? 32 : 52,
+          ),
+          SizedBox(width: compact ? 7 : 14),
+          Expanded(child: Text(target.label)),
+          const SizedBox(width: 4),
+          Icon(Icons.arrow_outward_rounded, size: compact ? 16 : 22),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 8.0;
+        final minCardWidth =
+            79 + 3 * MediaQuery.textScalerOf(context).scale(15);
+        final sideBySide =
+            compact && constraints.maxWidth >= 2 * minCardWidth + gap;
+        final width = sideBySide
+            ? (constraints.maxWidth - gap) / 2
+            : constraints.maxWidth;
+        return Wrap(
+          spacing: gap,
+          runSpacing: compact ? gap : 12,
+          children: [
+            for (final target in _IdentityTarget.values)
+              SizedBox(width: width, child: _sourceCard(context, target)),
+          ],
+        );
+      },
+    );
+  }
+}

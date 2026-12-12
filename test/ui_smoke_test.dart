@@ -198,14 +198,7 @@ void main() {
           tester.binding.platformDispatcher.clearTextScaleFactorTestValue();
         });
         final frame = GlobalKey();
-        Future<void> capture(String name) async {
-          if (name == 'building') {
-            await tester.pump(const Duration(milliseconds: 500));
-          } else {
-            await tester.pumpAndSettle();
-          }
-          expect(tester.takeException(), isNull, reason: name);
-          if (!_review) return;
+        Future<void> capturePng(String name) async {
           final boundary =
               frame.currentContext!.findRenderObject()!
                   as RenderRepaintBoundary;
@@ -215,15 +208,36 @@ void main() {
             );
             final data = await image.toByteData(format: ui.ImageByteFormat.png);
             image.dispose();
-            final file = File('build/ui-review/$id/$name.png');
+            final output =
+                Platform.environment['REVIEW_OUTPUT'] ?? 'build/ui-review';
+            final file = File('$output/$id/$name.png');
             await file.parent.create(recursive: true);
             await file.writeAsBytes(data!.buffer.asUint8List());
           });
         }
 
-        Future<void> tap(String label) async {
-          await tester.tap(find.text(label));
+        Future<void> capture(String name) async {
+          if (name == 'building') {
+            await tester.pump(const Duration(milliseconds: 500));
+          } else {
+            await tester.pumpAndSettle();
+          }
+          expect(tester.takeException(), isNull, reason: name);
+          if (_review) await capturePng(name);
+        }
+
+        Future<void> tap(Finder finder) async {
+          await tester.tap(finder);
           await tester.pumpAndSettle();
+        }
+
+        Future<void> tapText(String label) => tap(find.text(label));
+        Future<void> tapMain(String name) =>
+            tap(find.byKey(ValueKey('main-$name')));
+        Future<void> tapCampus(String name) async {
+          final tab = find.byKey(ValueKey('campus-$name'));
+          await tester.ensureVisible(tab);
+          await tap(tab);
         }
 
         const channel = MethodChannel('newclass/native');
@@ -243,8 +257,10 @@ void main() {
         final widgets = WidgetPublisher(enabled: false);
         final power = _Power();
         addTearDown(power.close);
+        final pickupRequests = <String>[];
         final client = MockClient((request) async {
           final sn = jsonDecode(request.body)['sn'] as String;
+          pickupRequests.add(sn);
           return http.Response.bytes(
             utf8.encode(
               jsonEncode({
@@ -296,13 +312,14 @@ void main() {
           await capture('keyboard');
           tester.view.resetViewInsets();
           await tester.pumpAndSettle();
-          await tap('开始使用');
+          await tapText('开始使用');
           expect(find.text('同步课表'), findsOneWidget);
           await capture('unsynced');
           await store.saveSchedule(_sample(now));
           await store.setSemesterStart(now.subtract(const Duration(days: 91)));
+          await tapMain('week');
           await capture('week');
-          await tap('第 14 周');
+          await tapText('第 14 周');
           await capture('weeks');
           await tester.tap(
             find.descendant(
@@ -341,12 +358,12 @@ void main() {
             expect(offset('week-days'), greaterThan(0));
             expect(offset('week-days'), offset('week-dates'));
           }
-          await tester.tap(find.byTooltip('下一周'));
-          await tester.pumpAndSettle();
-          await tap('今日');
+          await tap(find.byTooltip('下一周'));
+          expect(find.text('第 14 周'), findsOneWidget);
+          await tapMain('today');
           expect(find.text(_longName), findsOneWidget);
           await capture('today');
-          await tap(_longName);
+          await tapText(_longName);
           await capture('details');
           await tester.tap(find.byType(CloseButton));
           await tester.pumpAndSettle();
@@ -356,31 +373,66 @@ void main() {
           await capture('free');
           expect(find.text('今天没有课程'), findsOneWidget);
           await store.saveSchedule(_sample(now));
+          await tapMain('campus');
+          await capture('campus-overview');
+          await tapCampus('identity');
+          expect(
+            find.byKey(const ValueKey('identity-pinduoduo')),
+            findsOneWidget,
+          );
+          expect(find.byKey(const ValueKey('identity-taobao')), findsOneWidget);
+          await capture('campus-identity');
+
           power.choose = true;
-          await tester.tap(find.text('电费'));
+          await tester.tap(find.byKey(const ValueKey('campus-electricity')));
           await tester.pump();
           await tester.pump();
           await capture('building');
-          await tap(_room.buildName);
+          await tapText(_room.buildName);
           expect(find.text('76.38'), findsOneWidget);
           await capture('electricity');
           power.offline = true;
           await tester.tap(find.byTooltip('刷新'));
           await capture('offline');
           expect(find.text('重试'), findsOneWidget);
+          await tapCampus('overview');
+          await tapCampus('electricity');
+          expect(find.text('76.38'), findsOneWidget);
+          expect(find.text('网络连接失败'), findsOneWidget);
           power.offline = false;
-          await tap('重试');
-          await tap('外卖柜');
+          await tapText('重试');
+
+          await tapCampus('pickup');
           await capture('pickup-empty');
-          for (final sn in ['20261212000001', '20261212000002']) {
-            await tester.enterText(find.byType(TextField), sn);
-            await tap('查询');
-            await capture(sn.endsWith('1') ? 'collected' : 'pickup');
+          const orders = ['20261212000001', '20261212000002'];
+          final orderField = find.byType(TextField);
+          for (final (index, order) in orders.indexed) {
+            await tester.enterText(orderField, order);
+            await tapText('查询');
+            await capture(index == 0 ? 'collected' : 'pickup');
           }
-          expect(find.byTooltip('复制取件码'), findsOneWidget);
-          await tap('设置');
+          void expectPickupResult() {
+            expect(
+              tester.widget<TextField>(orderField).controller!.text,
+              orders.last,
+            );
+            expect(find.text('309618'), findsOneWidget);
+            expect(find.byTooltip('复制取件码'), findsOneWidget);
+            expect(pickupRequests, orders);
+          }
+
+          expectPickupResult();
+          await tapCampus('electricity');
+          expect(find.text('76.38'), findsOneWidget);
+          await tapCampus('pickup');
+          expectPickupResult();
+          await tapCampus('overview');
+          expect(find.text('76.38 度'), findsOneWidget);
+          expect(find.textContaining('最近查询 · 在柜中'), findsOneWidget);
+          await capture('campus-populated');
+          await tapMain('settings');
           await capture('settings');
-          await tap('宿舍房间号');
+          await tapText('宿舍房间号');
           await capture('edit');
           Navigator.of(tester.element(find.byType(SettingsScreen))).pop();
           await tester.pumpAndSettle();
@@ -399,7 +451,7 @@ void main() {
           );
           await capture('update');
           expect(find.textContaining(RegExp(r'^发布时间 ')), findsOneWidget);
-          await tap('稍后');
+          await tapText('稍后');
           if (_review) {
             final bytes = await tester.runAsync(() async {
               final recorder = ui.PictureRecorder();
@@ -439,6 +491,33 @@ void main() {
               );
             });
             await capture('captcha');
+            Navigator.of(tester.element(find.byType(SettingsScreen))).pop();
+            await tester.pumpAndSettle();
+          }
+          await tapMain('campus');
+          await tapCampus('pickup');
+          expectPickupResult();
+          if (_review && id == '390-light') {
+            await tapCampus('overview');
+            await tapMain('today');
+            var frameIndex = 0;
+            Future<void> captureNavFrame() async {
+              final index = (frameIndex++).toString().padLeft(2, '0');
+              final name = 'nav/nav-frame-$index';
+              expect(tester.takeException(), isNull, reason: name);
+              await capturePng(name);
+            }
+
+            await captureNavFrame();
+            for (final destination in ['campus', 'settings']) {
+              await tester.tap(find.byKey(ValueKey('main-$destination')));
+              await tester.pump();
+              await captureNavFrame();
+              for (var step = 0; step < 4; step++) {
+                await tester.pump(const Duration(milliseconds: 70));
+                await captureNavFrame();
+              }
+            }
           }
           await tester.pumpWidget(const SizedBox.shrink());
         }, () => client);

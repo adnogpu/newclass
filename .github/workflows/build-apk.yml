@@ -84,6 +84,7 @@ jobs:
           for attempt in 1 2 3; do
             echo "build attempt $attempt"
             if flutter build apk --release \
+              --split-debug-info=build/symbols \
               --build-name="${{ steps.version.outputs.name }}" \
               --build-number="${{ github.run_number }}"; then
               exit 0
@@ -92,13 +93,26 @@ jobs:
           done
           exit 1
 
+      - name: Compress and verify universal APK
+        run: |
+          mkdir -p build/release
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          output=build/release/newclass.apk
+          # Without a configured key, keep Gradle's existing development signature.
+          if [ ! -f android/app/key.properties ]; then
+            cp "$apk" "$output"
+            exit 0
+          fi
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/zipalign" -z -f 4 "$apk" build/aligned.apk
+          java -cp "$tools/lib/apksigner.jar" tool/SignCompactApk.java "$apk" build/aligned.apk "$output"
+          "$tools/zipalign" -c 4 "$output"
+
       - name: Prepare release assets
         env:
           VERSION_NAME: ${{ steps.version.outputs.name }}
           BUILD_NUMBER: ${{ github.run_number }}
         run: |
-          mkdir -p build/release
-          cp build/app/outputs/flutter-apk/app-release.apk build/release/newclass.apk
           SHA256=$(sha256sum build/release/newclass.apk | awk '{print $1}')
           SIZE=$(stat -c%s build/release/newclass.apk)
           export SHA256 SIZE
@@ -130,6 +144,14 @@ jobs:
               json.dump(data, f, ensure_ascii=False, indent=2)
               f.write(chr(10))
           PY
+
+      - name: Archive Dart symbols separately
+        uses: actions/upload-artifact@v4
+        with:
+          name: newclass-symbols-${{ github.run_number }}
+          path: build/symbols/*.symbols
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

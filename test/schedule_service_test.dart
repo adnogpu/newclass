@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:newclass/core/models/schedule_data.dart';
 import 'package:newclass/core/storage/settings_store.dart';
@@ -45,8 +46,71 @@ class _FakeScheduleApi extends ScheduleApi {
   void close() {}
 }
 
+class _LoginApi extends _FakeScheduleApi {
+  _LoginApi(super.data);
+
+  int challenges = 0;
+  final submissions = <(String, String)>[];
+
+  @override
+  bool get hasCookies => false;
+
+  @override
+  Future<CaptchaChallenge> fetchCaptcha() async {
+    challenges++;
+    return CaptchaChallenge(
+      uid: 'sample-$challenges',
+      imageBytes: Uint8List.fromList([challenges]),
+    );
+  }
+
+  @override
+  Future<void> login({
+    required String username,
+    required String password,
+    required String captchaUid,
+    required String answer,
+  }) async {
+    submissions.add((captchaUid, answer));
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('silent sync skips an OCR result with a missing operator', () async {
+    const channel = MethodChannel('newclass/native');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'ocrCaptcha');
+      final image = call.arguments['bytes'] as Uint8List;
+      return [image.single == 1 ? '94=' : '3+5='];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final store = SettingsStore(prefs, FakeCredentialStore());
+    await store.load();
+    await store.saveSetup(
+      account: 'testuser',
+      password: 'sample',
+      roomNo: '0000',
+    );
+    final now = DateTime(2026, 12, 12);
+    final api = _LoginApi(_schedule(now));
+    final service = ScheduleService(
+      store: store,
+      widgets: WidgetPublisher(enabled: false),
+      apiFactory: () => api,
+    );
+
+    expect(await service.maybeDailySilentSync(now: now), isTrue);
+    expect(api.challenges, 2);
+    expect(api.submissions, [('sample-2', '8')]);
+    expect(store.schedule?.fetchedAt, now);
+  });
 
   test(
     'daily silent sync refreshes once and then throttles for 24 hours',

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/electricity_balance.dart';
 import '../../../core/models/room_ref.dart';
+import '../../../core/ui/app_ui.dart';
 
 class ElectricitySummaryCard extends StatelessWidget {
   const ElectricitySummaryCard({
@@ -10,88 +11,176 @@ class ElectricitySummaryCard extends StatelessWidget {
     required this.room,
     required this.roomLabel,
     required this.updatedLabel,
+    required this.loading,
+    required this.onRefresh,
   });
 
   final ElectricityBalance? balance;
   final RoomRef? room;
   final String roomLabel;
   final String updatedLabel;
+  final bool loading;
+  final VoidCallback onRefresh;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final light = scheme.brightness == Brightness.light;
+    final paper = light ? const Color(0xFFFCBDC4) : scheme.tertiaryContainer;
+    final ink = light ? const Color(0xFF492630) : scheme.onTertiaryContainer;
     final degree = balance?.displayDegree ?? '';
     final roomName = room?.displayName ?? '';
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Icon(Icons.apartment_rounded, size: 20, color: scheme.primary),
-            const SizedBox(width: 9),
-            Expanded(
-              child: Text(
-                roomName.isEmpty ? roomLabel : roomName,
-                style: theme.textTheme.titleMedium,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Divider(height: 1, thickness: 1, color: scheme.outlineVariant),
-        const SizedBox(height: 44),
-        Text(
-          '剩余电量',
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: scheme.onSurfaceVariant,
-            letterSpacing: 1.5,
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerLowest,
+            border: Border.all(color: scheme.outlineVariant),
+            borderRadius: BorderRadius.circular(22),
           ),
-        ),
-        const SizedBox(height: 8),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Text(
-                degree.isEmpty ? '—' : degree,
-                style: TextStyle(
-                  color: scheme.primary,
-                  fontSize: 76,
-                  height: 1.15,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -2,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                const IconBadge(icon: Icons.apartment_rounded),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '用电房间',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        roomName.isEmpty ? roomLabel : roomName,
+                        style: theme.textTheme.titleMedium,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Text('度', style: theme.textTheme.titleLarge),
-            ],
-          ),
-        ),
-        if (updatedLabel.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Text(
-            updatedLabel,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-              fontFeatures: const [FontFeature.tabularFigures()],
+              ],
             ),
           ),
-        ],
-        const SizedBox(height: 32),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480),
-          child: AspectRatio(
-            aspectRatio: 340 / 146,
-            child: CustomPaint(
-              painter: _CampusPainter(
-                ink: scheme.primary,
-                paper: scheme.surface,
-              ),
+        ),
+        const SizedBox(height: 12),
+        Material(
+          color: paper,
+          borderRadius: BorderRadius.circular(26),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 14, 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.bolt_rounded, size: 23, color: ink),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '剩余电量',
+                        style: theme.textTheme.titleSmall?.copyWith(color: ink),
+                      ),
+                    ),
+                    IconButton.filledTonal(
+                      tooltip: '刷新',
+                      onPressed: loading ? null : onRefresh,
+                      style: IconButton.styleFrom(
+                        backgroundColor: ink.withValues(alpha: .09),
+                        foregroundColor: ink,
+                      ),
+                      icon: loading
+                          ? SizedBox.square(
+                              dimension: 19,
+                              child: CircularProgressIndicator(
+                                color: ink,
+                                strokeWidth: 2,
+                              ),
+                            )
+                          : const Icon(Icons.refresh_rounded),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      flex: 6,
+                      child: FittedBox(
+                        alignment: AlignmentDirectional.centerStart,
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Text(
+                              degree.isEmpty ? '—' : degree,
+                              style: TextStyle(
+                                color: ink,
+                                fontSize: 68,
+                                height: 1.08,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -2,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '度',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                color: ink,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 4,
+                      child: Align(
+                        alignment: AlignmentDirectional.bottomEnd,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 180),
+                          child: AspectRatio(
+                            aspectRatio: 340 / 146,
+                            child: CustomPaint(
+                              painter: _CampusPainter(ink: ink, paper: paper),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (updatedLabel.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Icon(Icons.schedule_rounded, size: 15, color: ink),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          updatedLabel,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: ink,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
             ),
           ),
         ),
@@ -114,8 +203,8 @@ class _CampusPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
-      ..strokeWidth = 1.2
-      ..color = ink.withValues(alpha: .42);
+      ..strokeWidth = 2.1
+      ..color = ink.withValues(alpha: .52);
     final fill = Paint()..color = paper;
     void line(double x, double y, double endX, double endY) =>
         canvas.drawLine(Offset(x, y), Offset(endX, endY), pen);

@@ -1,5 +1,146 @@
 part of 'schedule_screen.dart';
 
+int? _minutes(String text) {
+  final match = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(text.trim());
+  if (match == null) return null;
+  return int.parse(match[1]!) * 60 + int.parse(match[2]!);
+}
+
+enum _CourseStatus { unknown, upcoming, active, ended }
+
+_CourseStatus _courseStatus(
+  DateTime now, {
+  required int? start,
+  required int? end,
+}) {
+  final clock = now.hour * 60 + now.minute;
+  if (end != null && end <= clock) return _CourseStatus.ended;
+  if (start != null && end != null && clock >= start) {
+    return _CourseStatus.active;
+  }
+  if (start != null && clock < start) return _CourseStatus.upcoming;
+  return _CourseStatus.unknown;
+}
+
+class _TodayHeader extends StatelessWidget {
+  const _TodayHeader({
+    required this.now,
+    required this.week,
+    required this.courses,
+    required this.sync,
+    required this.hasSchedule,
+  });
+
+  final DateTime now;
+  final int week;
+  final List<Course> courses;
+  final Widget sync;
+  final bool hasSchedule;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final counts = <_CourseStatus, int>{};
+    for (final course in courses) {
+      final times = course.timeRange.split('-');
+      if (times.length != 2) continue;
+      final status = _courseStatus(
+        now,
+        start: _minutes(times.first),
+        end: _minutes(times.last),
+      );
+      counts.update(status, (count) => count + 1, ifAbsent: () => 1);
+    }
+    return Container(
+      margin: const EdgeInsets.fromLTRB(20, 12, 20, 6),
+      decoration: BoxDecoration(
+        color: colors.primaryContainer.withValues(alpha: .55),
+        borderRadius: BorderRadius.circular(28),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(28),
+        child: Stack(
+          children: [
+            const PositionedDirectional(
+              end: -9,
+              bottom: -5,
+              width: 148,
+              child: ExcludeSemantics(
+                child: Opacity(opacity: .23, child: CampusDrawing()),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 8, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '今日课表',
+                          style: theme.textTheme.headlineSmall,
+                        ),
+                      ),
+                      sync,
+                    ],
+                  ),
+                  Text(
+                    '${DateFormat('M月d日').format(now)} 周${_days[now.weekday - 1]}'
+                    '${hasSchedule ? ' · 第 $week 周' : ''}',
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  if (hasSchedule && courses.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        StatusBadge(
+                          label: '${courses.length} 节课',
+                          background: colors.surfaceContainerLowest,
+                          foreground: colors.onSurface,
+                        ),
+                        for (final (status, label, surface, ink) in [
+                          (
+                            _CourseStatus.active,
+                            '进行中',
+                            colors.tertiaryContainer,
+                            colors.onTertiaryContainer,
+                          ),
+                          (
+                            _CourseStatus.upcoming,
+                            '未开始',
+                            colors.secondaryContainer,
+                            colors.onSecondaryContainer,
+                          ),
+                          (
+                            _CourseStatus.ended,
+                            '已结束',
+                            colors.surfaceContainerHighest,
+                            colors.onSurfaceVariant,
+                          ),
+                        ])
+                          if (counts[status] case final int count)
+                            StatusBadge(
+                              label: '$label $count',
+                              background: surface,
+                              foreground: ink,
+                            ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _DayAgenda extends StatelessWidget {
   const _DayAgenda({
     required this.now,
@@ -38,11 +179,6 @@ class _AgendaEntry extends StatelessWidget {
   final bool last;
   final VoidCallback onTap;
 
-  int? _minutes(String text) {
-    final m = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(text.trim());
-    return m == null ? null : int.parse(m[1]!) * 60 + int.parse(m[2]!);
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -51,10 +187,9 @@ class _AgendaEntry extends StatelessWidget {
     final times = course.timeRange.split('-');
     final start = times.length == 2 ? _minutes(times.first) : null;
     final end = times.length == 2 ? _minutes(times.last) : null;
-    final clock = now.hour * 60 + now.minute;
-    final ended = end != null && end <= clock;
-    final active =
-        start != null && end != null && clock >= start && clock < end;
+    final state = _courseStatus(now, start: start, end: end);
+    final ended = state == _CourseStatus.ended;
+    final active = state == _CourseStatus.active;
     final muted = theme.textTheme.bodySmall?.copyWith(
       color: c.onSurfaceVariant,
     );
@@ -121,16 +256,21 @@ class _AgendaEntry extends StatelessWidget {
                 Expanded(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
-                      color: active ? tone.paper : null,
-                      borderRadius: BorderRadius.circular(14),
+                      color: active
+                          ? tone.paper
+                          : Color.alphaBlend(
+                              tone.paper.withValues(alpha: ended ? .19 : .48),
+                              c.surfaceContainerLowest,
+                            ),
+                      border: Border.all(
+                        color: active
+                            ? tone.ink.withValues(alpha: .14)
+                            : c.outlineVariant,
+                      ),
+                      borderRadius: BorderRadius.circular(24),
                     ),
                     child: Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        active ? 14 : 2,
-                        active ? 12 : 6,
-                        8,
-                        16,
-                      ),
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [

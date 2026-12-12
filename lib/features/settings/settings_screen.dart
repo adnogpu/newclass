@@ -26,92 +26,122 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final store = context.watch<SettingsStore>();
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
     final start = store.semesterStart;
-    final schedule = store.schedule;
     const separator = Divider(indent: 58, endIndent: 14);
     return Material(
       color: scheme.surface,
       child: SafeArea(
         bottom: false,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
           children: [
-            const PageHeader(title: '设置'),
-            const SizedBox(height: 16),
             _Paper(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _SettingsRow(
-                    icon: Icons.badge_outlined,
-                    label: '教务账号',
-                    value: store.account,
-                    onTap: () => _editAccount(context, store),
-                  ),
-                  separator,
-                  _SettingsRow(
-                    icon: Icons.lock_outline_rounded,
-                    label: '密码',
-                    value: store.password.isEmpty ? '' : '••••••••',
-                    onTap: () => _editPassword(context, store),
-                  ),
-                  separator,
-                  _SettingsRow(
-                    icon: Icons.meeting_room_outlined,
-                    accent: scheme.tertiary,
-                    label: '宿舍房间号',
-                    value: store.roomNo,
-                    onTap: () => _editRoom(context, store),
-                  ),
-                  separator,
-                  _SettingsRow(
-                    icon: Icons.calendar_today_outlined,
-                    accent: scheme.secondary,
-                    label: '开学日期',
-                    value: start == null
-                        ? ''
-                        : DateFormat('yyyy.MM.dd').format(start),
-                    onTap: () => _pickSemesterStart(context, store),
-                  ),
-                  _SemesterInfo(schedule: schedule),
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
-            const SectionLabel(text: '桌面组件'),
-            const SizedBox(height: 10),
-            IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: _WidgetTile(
-                      schedule: true,
-                      onTap: () => _pinWidget(context, schedule: true),
+              color: scheme.surfaceContainerLowest,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const PageHeader(title: '设置'),
+                          const SizedBox(height: 2),
+                          Text(
+                            '学期首日所在周为课表第 1 周',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _WidgetTile(
-                      schedule: false,
-                      onTap: () => _pinWidget(context, schedule: false),
+                    const SizedBox(width: 12),
+                    const IconBadge(
+                      icon: Icons.tune_rounded,
+                      size: 46,
+                      radius: 16,
+                      iconSize: 23,
                     ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
-            _Paper(
-              child: FutureBuilder<String>(
-                future: _versionLabel,
-                builder: (context, snapshot) => _SettingsRow(
-                  icon: Icons.system_update_alt_rounded,
-                  label: '检查更新',
-                  value: snapshot.data ?? 'newclass',
-                  onTap: () => _checkUpdate(context),
+                  ],
                 ),
               ),
+            ),
+            const SizedBox(height: 12),
+            _SettingsPanel(
+              title: '教务登录',
+              color: dark ? scheme.surfaceContainer : const Color(0xFFF5F3EE),
+              children: [
+                _SettingsRow(
+                  icon: Icons.badge_outlined,
+                  label: '教务账号',
+                  value: store.account,
+                  onTap: () => _editAccount(context, store),
+                ),
+                separator,
+                _SettingsRow(
+                  icon: Icons.lock_outline_rounded,
+                  label: '密码',
+                  value: store.password.isEmpty ? '' : '••••••••',
+                  onTap: () => _editPassword(context, store),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            _SettingsPanel(
+              title: '住宿与学期',
+              color: dark
+                  ? scheme.surfaceContainerHigh
+                  : const Color(0xFFFFEEC3),
+              children: [
+                _SettingsRow(
+                  icon: Icons.meeting_room_outlined,
+                  accent: scheme.tertiary,
+                  label: '宿舍房间号',
+                  value: store.roomNo,
+                  onTap: () => _editRoom(context, store),
+                ),
+                separator,
+                _SettingsRow(
+                  icon: Icons.calendar_today_outlined,
+                  accent: scheme.secondary,
+                  label: '开学日期',
+                  value: start == null
+                      ? ''
+                      : DateFormat('yyyy.MM.dd').format(start),
+                  onTap: () => _pickSemesterStart(context, store),
+                ),
+                _SemesterInfo(schedule: store.schedule),
+              ],
+            ),
+            const SizedBox(height: 14),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 4),
+              child: SectionLabel(text: '桌面组件'),
+            ),
+            const SizedBox(height: 8),
+            _WidgetPreviews(
+              onScheduleTap: () => _pinWidget(context, schedule: true),
+              onElectricityTap: () => _pinWidget(context, schedule: false),
+            ),
+            const SizedBox(height: 10),
+            _SettingsPanel(
+              title: '应用版本',
+              color: scheme.surfaceContainerLowest,
+              children: [
+                FutureBuilder<String>(
+                  future: _versionLabel,
+                  builder: (context, snapshot) => _SettingsRow(
+                    icon: Icons.system_update_alt_rounded,
+                    label: '检查更新',
+                    value: snapshot.data ?? 'newclass',
+                    onTap: () => _checkUpdate(context),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -295,21 +325,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
 }
 
 class _Paper extends StatelessWidget {
-  const _Paper({required this.child});
+  const _Paper({required this.color, required this.child});
 
+  final Color color;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Material(
-      color: scheme.surfaceContainerLowest,
+      color: color,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
-        side: BorderSide(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: scheme.onSurface.withValues(alpha: 0.10)),
       ),
       child: child,
+    );
+  }
+}
+
+class _SettingsPanel extends StatelessWidget {
+  const _SettingsPanel({
+    required this.title,
+    required this.color,
+    required this.children,
+  });
+
+  final String title;
+  final Color color;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return _Paper(
+      color: color,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 9, 14, 1),
+            child: SectionLabel(text: title),
+          ),
+          ...children,
+        ],
+      ),
     );
   }
 }
@@ -385,10 +445,14 @@ class _SemesterInfo extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final data = schedule;
-    return ColoredBox(
-      color: scheme.surfaceContainerLow,
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLowest.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(12),
+      ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         child: DefaultTextStyle(
           style: theme.textTheme.bodySmall!.copyWith(
             color: scheme.onSurfaceVariant,
@@ -426,6 +490,47 @@ class _SemesterInfo extends StatelessWidget {
   }
 }
 
+class _WidgetPreviews extends StatelessWidget {
+  const _WidgetPreviews({
+    required this.onScheduleTap,
+    required this.onElectricityTap,
+  });
+
+  final VoidCallback onScheduleTap;
+  final VoidCallback onElectricityTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final schedule = _WidgetTile(schedule: true, onTap: onScheduleTap);
+    final electricity = _WidgetTile(schedule: false, onTap: onElectricityTap);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final titleSize =
+            Theme.of(context).textTheme.titleSmall?.fontSize ?? 14;
+        final labelSize = MediaQuery.textScalerOf(context).scale(titleSize);
+        // Reserve room for the four-character title, padding, and add button.
+        final minTileWidth = 60 + 4 * labelSize;
+        if (constraints.maxWidth < 2 * minTileWidth + 10) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [schedule, const SizedBox(height: 10), electricity],
+          );
+        }
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: schedule),
+              const SizedBox(width: 10),
+              Expanded(child: electricity),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _WidgetTile extends StatelessWidget {
   const _WidgetTile({required this.schedule, required this.onTap});
 
@@ -436,7 +541,10 @@ class _WidgetTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final color = schedule ? scheme.primary : scheme.secondary;
+    final color = schedule ? scheme.primary : scheme.tertiary;
+    final background = schedule
+        ? scheme.surfaceContainerLow
+        : scheme.tertiaryContainer;
     final name = schedule ? '今日课表' : '寝室电费';
     return Semantics(
       label: '添加$name组件',
@@ -444,6 +552,7 @@ class _WidgetTile extends StatelessWidget {
       onTap: onTap,
       excludeSemantics: true,
       child: _Paper(
+        color: background,
         child: InkWell(
           onTap: onTap,
           child: Padding(
@@ -452,10 +561,10 @@ class _WidgetTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Ink(
-                  height: 80,
+                  height: 78,
                   decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(11),
+                    color: scheme.surfaceContainerLowest.withValues(alpha: .45),
+                    borderRadius: BorderRadius.circular(13),
                   ),
                   child: FittedBox(
                     child: CustomPaint(
@@ -502,7 +611,7 @@ class _WidgetPreview extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final accent = schedule ? scheme.primary : scheme.secondary;
+    final accent = schedule ? scheme.primary : scheme.tertiary;
     final paper = scheme.surfaceContainerLowest;
     final pen = Paint()..strokeCap = StrokeCap.round;
     void block(
@@ -522,59 +631,29 @@ class _WidgetPreview extends CustomPainter {
       );
     }
 
-    block(12, 14, 100, 56, 11, accent.withValues(alpha: 0.15));
-    block(12, 11, 100, 56, 11, paper);
+    block(12, 12, 100, 62, 13, accent.withValues(alpha: .18));
+    block(12, 8, 100, 62, 13, paper);
+    block(20, 15, 17, 13, 5, scheme.primaryContainer);
+    block(41, 16, 33, 4, 2, scheme.onSurface);
+    block(41, 23, 22, 3, 1.5, scheme.outline);
+    block(87, 15, 17, 13, 6, scheme.tertiaryContainer);
     if (schedule) {
-      // Bound calendar page and two course markers.
-      block(21, 23, 32, 34, 6, accent.withValues(alpha: 0.12));
-      block(21, 23, 32, 9, 4, accent);
-      block(21, 28, 32, 4, 0, accent);
-      for (final x in [27.0, 44.0]) {
-        block(x, 19, 3, 8, 1.5, scheme.onSurface);
-      }
-      for (var i = 0; i < 6; i++) {
-        canvas.drawCircle(
-          Offset(28.0 + i % 3 * 9, i < 3 ? 40 : 49),
-          i == 4 ? 3.5 : 2,
-          pen
-            ..color = i == 4 ? scheme.tertiary : accent.withValues(alpha: 0.55),
-        );
-      }
-      for (final y in [24.0, 43.0]) {
-        block(62, y, 3, 13, 1.5, y == 24 ? accent : scheme.tertiary);
-        block(
-          69,
-          y,
-          y == 24 ? 32 : 26,
-          4,
-          2,
-          scheme.onSurface.withValues(alpha: 0.6),
-        );
-        block(69, y + 9, y == 24 ? 21 : 29, 3, 1.5, scheme.outlineVariant);
+      for (final (y, fill, ink) in [
+        (33.0, scheme.primaryContainer, scheme.onPrimaryContainer),
+        (50.0, scheme.secondaryContainer, scheme.onSecondaryContainer),
+      ]) {
+        block(20, y + 2, 13, 3, 1.5, accent);
+        block(20, y + 8, 10, 2, 1, scheme.outline);
+        block(39, y, 65, 15, 5, fill);
+        block(45, y + 3, 44, 3, 1.5, ink);
+        block(45, y + 9, 20, 2, 1, ink.withValues(alpha: .62));
       }
     } else {
-      // Lightning cutout instead of an invented charge reading.
-      block(20, 25, 38, 25, 6, accent);
-      block(22, 27, 34, 21, 4, paper);
-      block(60, 33, 3, 9, 1.5, accent);
-      block(25, 30, 28, 15, 2, accent.withValues(alpha: 0.15));
-      final bolt = Path()
-        ..moveTo(42, 29)
-        ..lineTo(32, 39)
-        ..lineTo(38, 39)
-        ..lineTo(36, 46)
-        ..lineTo(46, 35)
-        ..lineTo(40, 35)
-        ..close();
-      canvas.drawPath(bolt, pen..color = accent);
-      block(71, 25, 20, 4, 2, scheme.outline);
-      block(71, 35, 31, 7, 3.5, accent);
-      block(71, 48, 24, 3, 1.5, scheme.outlineVariant);
-      pen
-        ..color = scheme.tertiary
-        ..strokeWidth = 2;
-      canvas.drawLine(const Offset(95, 22), const Offset(96, 18), pen);
-      canvas.drawLine(const Offset(100, 25), const Offset(104, 22), pen);
+      block(20, 32, 84, 24, 7, scheme.tertiaryContainer);
+      block(28, 39, 32, 9, 4, scheme.onTertiaryContainer);
+      block(64, 43, 7, 5, 2, scheme.onTertiaryContainer);
+      block(21, 61, 27, 3, 1.5, scheme.outline);
+      block(72, 61, 31, 3, 1.5, accent.withValues(alpha: .66));
     }
   }
 

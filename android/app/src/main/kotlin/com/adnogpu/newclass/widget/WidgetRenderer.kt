@@ -151,13 +151,23 @@ object WidgetRenderer {
     fun renderSchedule(context: Context, views: RemoteViews): Long? {
         val snapshot = loadSchedule(context)
         val today = LocalDate.now()
-        var header =
-            "${today.monthValue}/${today.dayOfMonth} " +
-                weekdayLabels[today.dayOfWeek.value - 1]
-        if (snapshot.synced && snapshot.upcoming.isNotEmpty()) {
-            header += " · ${snapshot.upcoming.size}节"
-        }
-        views.setTextViewText(R.id.widget_schedule_date, header)
+        views.setTextViewText(
+            R.id.widget_schedule_date,
+            context.getString(
+                R.string.widget_schedule_date,
+                today.monthValue,
+                today.dayOfMonth,
+                weekdayLabels[today.dayOfWeek.value - 1],
+            ),
+        )
+        views.setTextViewText(
+            R.id.widget_schedule_remaining,
+            context.getString(R.string.widget_schedule_remaining, snapshot.upcoming.size),
+        )
+        views.setViewVisibility(
+            R.id.widget_schedule_remaining,
+            if (snapshot.synced) View.VISIBLE else View.GONE,
+        )
 
         val emptyMessage = when {
             !snapshot.synced -> context.getString(R.string.widget_schedule_unsynced)
@@ -172,21 +182,21 @@ object WidgetRenderer {
             views.setViewVisibility(R.id.widget_schedule_empty, View.GONE)
         }
 
-        views.setOnClickPendingIntent(
-            R.id.widget_schedule_root,
-            HomeWidgetLaunchIntent.getActivity(
-                context,
-                MainActivity::class.java,
-                Uri.parse("newclass://schedule"),
-            ),
+        val openSchedule = HomeWidgetLaunchIntent.getActivity(
+            context,
+            MainActivity::class.java,
+            Uri.parse("newclass://schedule"),
         )
+        views.setOnClickPendingIntent(R.id.widget_schedule_root, openSchedule)
+        views.setPendingIntentTemplate(android.R.id.list, openSchedule)
         return snapshot.nextRefresh
     }
 
     fun renderElectricity(context: Context, views: RemoteViews) {
         val prefs = HomeWidgetPlugin.getData(context)
         val raw = prefs.getString(ELECTRICITY_KEY, null)
-        var degree = context.getString(R.string.widget_value_placeholder)
+        val placeholder = context.getString(R.string.widget_value_placeholder)
+        var degree = placeholder
         var build = ""
         var floor = ""
         var roomName = ""
@@ -196,7 +206,7 @@ object WidgetRenderer {
             runCatching {
                 val data = JSONObject(raw)
                 if (data.optString("state") == "ok") {
-                    degree = data.optString("degree", degree)
+                    degree = data.optString("degree").ifBlank { placeholder }
                     val combined = data.optString("room")
                     val parts = combined.split("·").map { it.trim() }
                     build = data.optString("build")

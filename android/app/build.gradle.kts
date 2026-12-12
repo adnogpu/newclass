@@ -50,6 +50,11 @@ android {
         versionName = flutter.versionName
     }
 
+    // Keep all three ABIs in one APK. Android extracts the device's libraries at install time.
+    packaging {
+        jniLibs.useLegacyPackaging = true
+    }
+
     buildTypes {
         release {
             signingConfig = if (hasReleaseKeystore) {

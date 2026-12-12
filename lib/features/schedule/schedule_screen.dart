@@ -27,7 +27,9 @@ double scheduleCourseLeft({
 }) => (day - 1) * dayWidth + column * (dayWidth / columns) + 2;
 
 class ScheduleScreen extends StatefulWidget {
-  const ScheduleScreen({super.key});
+  const ScheduleScreen({super.key, this.showToday = false});
+
+  final bool showToday;
 
   @override
   State<ScheduleScreen> createState() => _ScheduleScreenState();
@@ -47,7 +49,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   Timer? _clock;
   int _week = 1;
   bool _syncing = false;
-  bool _showToday = false;
+  bool get _showToday => widget.showToday;
 
   DateTime? _lastStart;
   ScheduleData? _lastSchedule;
@@ -226,6 +228,61 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     builder: (_) => _CourseDetails(course: course),
   );
 
+  Widget _emptySchedule(BuildContext context, {required bool today}) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 18),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerLowest,
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(color: colors.outlineVariant),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              IconBadge(
+                icon: today
+                    ? Icons.event_available_rounded
+                    : Icons.event_note_rounded,
+                size: 46,
+                radius: 17,
+                color: colors.onTertiaryContainer,
+                background: colors.tertiaryContainer,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      today
+                          ? '今天没有课程'
+                          : _syncing
+                          ? '正在同步课表…'
+                          : '尚未同步课表',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    if (!today && !_syncing) ...[
+                      const SizedBox(height: 8),
+                      FilledButton.tonal(
+                        onPressed: _sync,
+                        child: const Text('同步课表'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
@@ -237,55 +294,74 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     final hasData = schedule != null;
     final first = _weekStart;
     final date = DateFormat('M月d日');
-    final compact =
-        MediaQuery.sizeOf(context).width < 380 ||
-        MediaQuery.textScalerOf(context).scale(14) > 17;
+    final sync = _syncing
+        ? const SizedBox.square(
+            dimension: 48,
+            child: Center(
+              child: SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          )
+        : IconButton(
+            tooltip: '同步课表',
+            onPressed: _sync,
+            icon: const Icon(Icons.sync_rounded, size: 22),
+          );
     return SafeArea(
       bottom: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(compact ? 6 : 12, 12, 8, 10),
-            child: Row(
-              children: [
-                if (!_showToday && hasData)
-                  Expanded(
-                    child: Row(
-                      children: [
+          if (_showToday) ...[
+            _TodayHeader(
+              now: now,
+              week: current,
+              courses: today,
+              sync: sync,
+              hasSchedule: hasData,
+            ),
+            if (today.isNotEmpty)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 8, 20, 0),
+                child: SectionLabel(text: '今日日程'),
+              ),
+          ] else
+            Container(
+              margin: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (hasData) ...[
                         IconButton(
                           tooltip: '上一周',
                           onPressed: _week > 1 ? () => _shiftWeek(-1) : null,
                           icon: const Icon(Icons.chevron_left_rounded),
                         ),
-                        Flexible(
-                          fit: FlexFit.loose,
-                          child: InkWell(
-                            onTap: _pickWeek,
-                            borderRadius: BorderRadius.circular(8),
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 48),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Flexible(
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Text(
-                                        '第 $_week 周',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleLarge,
-                                      ),
-                                    ),
-                                  ),
-                                  Icon(
-                                    Icons.expand_more_rounded,
-                                    size: 18,
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                                ],
-                              ),
+                        Expanded(
+                          child: TextButton.icon(
+                            onPressed: _pickWeek,
+                            iconAlignment: IconAlignment.end,
+                            icon: const Icon(
+                              Icons.expand_more_rounded,
+                              size: 18,
+                            ),
+                            label: Text('第 $_week 周'),
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(0, 48),
+                              textStyle: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium,
+                              foregroundColor: colors.onPrimaryContainer,
+                              backgroundColor: colors.primaryContainer,
                             ),
                           ),
                         ),
@@ -296,120 +372,69 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                               : null,
                           icon: const Icon(Icons.chevron_right_rounded),
                         ),
-                      ],
-                    ),
-                  )
-                else
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 10),
-                      child: Text(
-                        _showToday ? '今日课程' : '我的课表',
-                        style: Theme.of(context).textTheme.headlineSmall,
-                      ),
-                    ),
-                  ),
-
-                if (!_showToday && hasData) const SizedBox(width: 4),
-                TextButton(
-                  onPressed: () => setState(() => _showToday = !_showToday),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (!compact) ...[
-                        Icon(
-                          _showToday
-                              ? Icons.calendar_view_week_outlined
-                              : Icons.view_agenda_outlined,
-                          size: 18,
+                      ] else
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: Text(
+                              '我的课表',
+                              style: Theme.of(context).textTheme.headlineSmall,
+                            ),
+                          ),
                         ),
-                        const SizedBox(width: 6),
-                      ],
-                      Text(_showToday ? '本周' : '今日'),
+                      sync,
                     ],
                   ),
-                ),
-                if (_syncing)
-                  const SizedBox.square(
-                    dimension: 48,
-                    child: Center(
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        constraints: BoxConstraints.tightFor(
-                          width: 20,
-                          height: 20,
-                        ),
+                  if (schedule != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 5, 8, 2),
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        spacing: 12,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            '${date.format(first)} – ${date.format(first.add(const Duration(days: 6)))}',
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                          Text(
+                            '上次同步 ${DateFormat('M.d HH:mm').format(schedule.fetchedAt)}',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: colors.onSurfaceVariant),
+                          ),
+                        ],
                       ),
                     ),
-                  )
-                else
-                  IconButton(
-                    tooltip: '同步课表',
-                    onPressed: _sync,
-                    icon: const Icon(Icons.sync_rounded, size: 22),
-                  ),
-              ],
-            ),
-          ),
-          if (hasData)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                spacing: 12,
-                runSpacing: 4,
-                children: [
-                  Text(
-                    _showToday
-                        ? '${date.format(now)} 周${_days[now.weekday - 1]}  ·  第 $current 周'
-                        : '${date.format(first)} – ${date.format(first.add(const Duration(days: 6)))}',
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  Text(
-                    _showToday
-                        ? '共 ${today.length} 节课'
-                        : '上次同步 ${DateFormat('M.d HH:mm').format(schedule.fetchedAt)}',
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: colors.onSurfaceVariant),
-                  ),
                 ],
               ),
             ),
           Expanded(
-            child: !hasData || (_showToday && today.isEmpty)
-                ? Center(
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const CampusDrawing(),
-                          const SizedBox(height: 24),
-                          Text(
-                            hasData
-                                ? '今天没有课程'
-                                : _syncing
-                                ? '正在同步课表…'
-                                : '尚未同步课表',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          const SizedBox(height: 20),
-                          if (!hasData && !_syncing)
-                            FilledButton(
-                              onPressed: _sync,
-                              child: const Text('同步课表'),
-                            ),
-                        ],
+            child: !hasData
+                ? _emptySchedule(context, today: false)
+                : IndexedStack(
+                    index: _showToday ? 0 : 1,
+                    sizing: StackFit.expand,
+                    children: [
+                      if (today.isEmpty)
+                        _emptySchedule(context, today: true)
+                      else
+                        _DayAgenda(
+                          now: now,
+                          courses: today,
+                          onOpen: _showCourse,
+                        ),
+                      ColoredBox(
+                        color: colors.surfaceContainerLowest,
+                        child: _WeekGrid(
+                          start: first,
+                          slots: _slots,
+                          courses: _weekCourses,
+                          onOpen: _showCourse,
+                          now: now,
+                        ),
                       ),
-                    ),
-                  )
-                : _showToday
-                ? _DayAgenda(now: now, courses: today, onOpen: _showCourse)
-                : _WeekGrid(
-                    start: first,
-                    slots: _slots,
-                    courses: _weekCourses,
-                    onOpen: _showCourse,
-                    now: now,
+                    ],
                   ),
           ),
         ],

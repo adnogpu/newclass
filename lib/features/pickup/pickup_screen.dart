@@ -8,7 +8,10 @@ import '../../data/pickup_api.dart';
 import '../../data/pickup_history.dart';
 
 class PickupScreen extends StatefulWidget {
-  const PickupScreen({super.key});
+  const PickupScreen({super.key, this.embedded = false, this.onHistoryChanged});
+
+  final bool embedded;
+  final VoidCallback? onHistoryChanged;
 
   @override
   State<PickupScreen> createState() => _PickupScreenState();
@@ -74,7 +77,10 @@ class _PickupScreenState extends State<PickupScreen> {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString(_orderKey, order);
         final history = await _historyStore.add(result);
-        if (mounted) setState(() => _history = history);
+        if (mounted) {
+          setState(() => _history = history);
+          widget.onHistoryChanged?.call();
+        }
       } catch (_) {}
     } on PickupException catch (error) {
       if (mounted) setState(() => _error = error.message);
@@ -96,6 +102,7 @@ class _PickupScreenState extends State<PickupScreen> {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_orderKey);
       await _historyStore.clear();
+      if (mounted) widget.onHistoryChanged?.call();
     } catch (_) {}
     if (!mounted) return;
     setState(() => _history = const []);
@@ -121,128 +128,208 @@ class _PickupScreenState extends State<PickupScreen> {
     return Material(
       color: scheme.surface,
       child: SafeArea(
+        top: !widget.embedded,
+        left: !widget.embedded,
+        right: !widget.embedded,
         bottom: false,
         child: ListView(
+          primary: widget.embedded ? false : null,
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+          padding: EdgeInsets.fromLTRB(20, widget.embedded ? 12 : 24, 20, 24),
           children: [
-            const PageHeader(title: '外卖柜查询'),
-            const SizedBox(height: 24),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _controller,
-                    readOnly: _loading,
-                    keyboardType: TextInputType.number,
-                    textInputAction: TextInputAction.search,
-                    maxLength: 32,
-                    onSubmitted: (_) => _query(),
-                    onChanged: (_) => _resetResult(),
-                    decoration: InputDecoration(
-                      labelText: '订单号',
-                      counterText: '',
-                      filled: false,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 14,
+            if (!widget.embedded) ...[
+              const PageHeader(title: '外卖柜查询'),
+              const SizedBox(height: 24),
+            ],
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerLowest,
+                border: Border.all(color: scheme.outlineVariant),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _controller,
+                            readOnly: _loading,
+                            keyboardType: TextInputType.number,
+                            textInputAction: TextInputAction.search,
+                            maxLength: 32,
+                            onSubmitted: (_) => _query(),
+                            onChanged: (_) => _resetResult(),
+                            decoration: InputDecoration(
+                              labelText: '订单号',
+                              counterText: '',
+                              filled: true,
+                              fillColor: scheme.surfaceContainerLow,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 14,
+                              ),
+                              border: border,
+                              enabledBorder: border,
+                              focusedBorder: border.copyWith(
+                                borderSide: BorderSide(
+                                  color: scheme.primary,
+                                  width: 1.5,
+                                ),
+                              ),
+                              suffixIcon: _controller.text.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      tooltip: '清空',
+                                      onPressed: _loading
+                                          ? null
+                                          : () {
+                                              _controller.clear();
+                                              _resetResult();
+                                            },
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        size: 18,
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: _loading ? null : _query,
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(76, 52),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          child: _loading
+                              ? const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Text('查询'),
+                        ),
+                      ],
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.error_outline_rounded,
+                            size: 18,
+                            color: scheme.error,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _error!,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: scheme.error,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      border: border,
-                      enabledBorder: border,
-                      focusedBorder: border.copyWith(
-                        borderSide: BorderSide(
-                          color: scheme.primary,
-                          width: 1.5,
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            if (_error == null && _result != null) ...[
+              const SizedBox(height: 12),
+              _PickupTicket(result: _result!),
+            ] else if (_error == null && !_loading && _history.isEmpty) ...[
+              const SizedBox(height: 12),
+              const _PickupEmptyCard(),
+            ],
+            if (_history.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Material(
+                color: scheme.surfaceContainerLowest,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(22),
+                  side: BorderSide(color: scheme.outlineVariant),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 2, 6, 0),
+                      child: SectionLabel(
+                        text: '历史订单',
+                        trailing: TextButton(
+                          onPressed: _loading ? null : _clearHistory,
+                          child: const Text('清空'),
                         ),
                       ),
-                      suffixIcon: _controller.text.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: '清空',
-                              onPressed: _loading
-                                  ? null
-                                  : () {
-                                      _controller.clear();
-                                      _resetResult();
-                                    },
-                              icon: const Icon(Icons.close_rounded, size: 18),
-                            ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                FilledButton(
-                  onPressed: _loading ? null : _query,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(82, 52),
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  child: _loading
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('查询'),
-                ),
-              ],
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  Icon(
-                    Icons.error_outline_rounded,
-                    size: 18,
-                    color: scheme.error,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _error!,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: scheme.error,
+                    for (final entry in _history) ...[
+                      const Divider(height: 1, indent: 14, endIndent: 14),
+                      _HistoryTile(
+                        entry: entry,
+                        onTap: _loading ? null : () => _queryHistory(entry),
                       ),
-                    ),
-                  ),
-                ],
-              ),
-            ] else if (_result != null) ...[
-              const SizedBox(height: 24),
-              _PickupTicket(result: _result!),
-            ] else if (!_loading && _history.isEmpty) ...[
-              const SizedBox(height: 64),
-              Center(
-                child: CustomPaint(
-                  size: const Size(180, 128),
-                  painter: _LockerPainter(scheme),
+                    ],
+                  ],
                 ),
               ),
-              const SizedBox(height: 18),
-              Text(
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PickupEmptyCard extends StatelessWidget {
+  const _PickupEmptyCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.brightness == Brightness.light
+            ? const Color(0xFFFFEED5)
+            : scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: [
+            Expanded(
+              flex: 3,
+              child: Text(
                 '输入订单号查询取餐信息',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium?.copyWith(
+                style: theme.textTheme.titleSmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
               ),
-            ],
-            if (_history.isNotEmpty) ...[
-              const SizedBox(height: 24),
-              SectionLabel(
-                text: '历史订单',
-                trailing: TextButton(
-                  onPressed: _loading ? null : _clearHistory,
-                  child: const Text('清空'),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              flex: 2,
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 128),
+                  child: AspectRatio(
+                    aspectRatio: 180 / 128,
+                    child: CustomPaint(painter: _LockerPainter(scheme)),
+                  ),
                 ),
               ),
-              for (final entry in _history) ...[
-                Divider(height: 1, thickness: 1, color: scheme.outlineVariant),
-                _HistoryTile(entry: entry, onTap: () => _queryHistory(entry)),
-              ],
-            ],
+            ),
           ],
         ),
       ),
@@ -254,7 +341,7 @@ class _HistoryTile extends StatelessWidget {
   const _HistoryTile({required this.entry, required this.onTap});
 
   final PickupHistoryEntry entry;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -267,9 +354,16 @@ class _HistoryTile extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 16),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(
           children: [
+            const IconBadge(
+              icon: Icons.receipt_long_rounded,
+              size: 34,
+              iconSize: 17,
+              radius: 11,
+            ),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -370,11 +464,14 @@ class _PickupTicket extends StatelessWidget {
       color: scheme.onSurfaceVariant,
     );
     return Material(
-      color: Color.alphaBlend(
-        scheme.tertiary.withValues(alpha: .075),
-        scheme.surface,
-      ),
-      borderRadius: BorderRadius.circular(14),
+      color: scheme.brightness == Brightness.light
+          ? const Color(0xFFFCE0DC)
+          : Color.alphaBlend(
+              scheme.tertiary.withValues(alpha: .12),
+              scheme.surface,
+            ),
+      borderRadius: BorderRadius.circular(22),
+      clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -519,12 +616,17 @@ class _LockerPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.scale(size.width / 180, size.height / 128);
+    canvas.drawCircle(
+      const Offset(116, 58),
+      48,
+      Paint()..color = scheme.tertiary.withValues(alpha: .1),
+    );
     final pen = Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
-      ..strokeWidth = 1.8
-      ..color = scheme.primary.withValues(alpha: .62);
+      ..strokeWidth = 2.3
+      ..color = scheme.primary.withValues(alpha: .76);
     void line(double x, double y, double endX, double endY) =>
         canvas.drawLine(Offset(x, y), Offset(endX, endY), pen);
     void box(double x, double y, double width, double height, double radius) {
