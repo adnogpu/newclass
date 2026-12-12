@@ -69,7 +69,7 @@ private class ScheduleViewsFactory(
         )
         views.setInt(
             R.id.widget_schedule_item_accent,
-            "setBackgroundColor",
+            "setBackgroundResource",
             accent,
         )
         views.setInt(
@@ -80,11 +80,6 @@ private class ScheduleViewsFactory(
         views.setImageViewResource(
             R.id.widget_schedule_item_icon,
             WidgetRenderer.courseIcon(position),
-        )
-        views.setInt(
-            R.id.widget_schedule_item_icon,
-            "setColorFilter",
-            accent,
         )
         views.setOnClickPendingIntent(
             R.id.widget_schedule_item_card,

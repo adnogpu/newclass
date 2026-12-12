@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/electricity_balance.dart';
 import '../../../core/models/room_ref.dart';
-import '../../../core/ui/app_ui.dart';
 
 class ElectricitySummaryCard extends StatelessWidget {
   const ElectricitySummaryCard({
@@ -20,336 +19,207 @@ class ElectricitySummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return GlassCard(
-      padding: EdgeInsets.zero,
-      gradient: AppGradients.card,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(AppRadius.card),
-        child: Stack(
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final degree = balance?.displayDegree ?? '';
+    final roomName = room?.displayName ?? '';
+    return Column(
+      children: [
+        Row(
           children: [
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 58,
-              child: CustomPaint(
-                painter: _CardWavePainter(
-                  color: scheme.primary.withValues(alpha: 0.10),
-                ),
+            Icon(Icons.apartment_rounded, size: 20, color: scheme.primary),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                roomName.isEmpty ? roomLabel : roomName,
+                style: theme.textTheme.titleMedium,
               ),
             ),
-          Positioned(
-            right: -42,
-            top: -56,
-            child: Container(
-              width: 180,
-              height: 180,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    scheme.primary.withValues(alpha: 0.16),
-                    scheme.primary.withValues(alpha: 0),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            left: -50,
-            bottom: -70,
-            child: Container(
-              width: 190,
-              height: 190,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    const Color(0xFF7CC8FF).withValues(alpha: 0.18),
-                    const Color(0xFF7CC8FF).withValues(alpha: 0),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: AppGradients.primary,
-                        boxShadow: [
-                          BoxShadow(
-                            color: scheme.primary.withValues(alpha: 0.28),
-                            blurRadius: 14,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: const Icon(
-                        Icons.bolt_rounded,
-                        size: 22,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(width: 11),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '寝室电费',
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(fontWeight: FontWeight.w700),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '实时用电情况 · 省电从我做起',
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: scheme.onSurfaceVariant),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 28),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    ShaderMask(
-                      blendMode: BlendMode.srcIn,
-                      shaderCallback: (bounds) =>
-                          AppGradients.primary.createShader(bounds),
-                      child: Text(
-                        balance?.displayDegree ?? '—',
-                        style: const TextStyle(
-                          fontSize: 58,
-                          height: 0.95,
-                          letterSpacing: -2.2,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(left: 7, bottom: 6),
-                      child: Text(
-                        '度',
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(
-                              color: scheme.primary,
-                              fontWeight: FontWeight.w700,
-                            ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                _RoomPill(room: room, roomLabel: roomLabel),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Icon(
-                      Icons.schedule_rounded,
-                      size: 14,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      updatedLabel,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
           ],
         ),
-      ),
+        const SizedBox(height: 16),
+        Divider(height: 1, thickness: 1, color: scheme.outlineVariant),
+        const SizedBox(height: 44),
+        Text(
+          '剩余电量',
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: scheme.onSurfaceVariant,
+            letterSpacing: 1.5,
+          ),
+        ),
+        const SizedBox(height: 8),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                degree.isEmpty ? '—' : degree,
+                style: TextStyle(
+                  color: scheme.primary,
+                  fontSize: 76,
+                  height: 1.15,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -2,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text('度', style: theme.textTheme.titleLarge),
+            ],
+          ),
+        ),
+        if (updatedLabel.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text(
+            updatedLabel,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+        const SizedBox(height: 32),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: AspectRatio(
+            aspectRatio: 340 / 146,
+            child: CustomPaint(
+              painter: _CampusPainter(
+                ink: scheme.primary,
+                paper: scheme.surface,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
 
-class _CardWavePainter extends CustomPainter {
-  const _CardWavePainter({required this.color});
+class _CampusPainter extends CustomPainter {
+  const _CampusPainter({required this.ink, required this.paper});
 
-  final Color color;
+  final Color ink;
+  final Color paper;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = color;
-    final path = Path()
-      ..moveTo(0, size.height * 0.52)
-      ..cubicTo(
-        size.width * 0.18,
-        size.height * 0.18,
-        size.width * 0.38,
-        size.height * 0.86,
-        size.width * 0.58,
-        size.height * 0.52,
-      )
-      ..cubicTo(
-        size.width * 0.76,
-        size.height * 0.24,
-        size.width * 0.9,
-        size.height * 0.62,
-        size.width,
-        size.height * 0.38,
-      )
-      ..lineTo(size.width, size.height)
-      ..lineTo(0, size.height)
-      ..close();
-    canvas.drawPath(path, paint);
-    final second = Paint()..color = color.withValues(alpha: 0.55);
-    final path2 = Path()
-      ..moveTo(0, size.height * 0.72)
-      ..cubicTo(
-        size.width * 0.22,
-        size.height * 0.48,
-        size.width * 0.42,
-        size.height * 0.96,
-        size.width * 0.64,
-        size.height * 0.68,
-      )
-      ..cubicTo(
-        size.width * 0.8,
-        size.height * 0.48,
-        size.width * 0.92,
-        size.height * 0.7,
-        size.width,
-        size.height * 0.58,
-      )
-      ..lineTo(size.width, size.height)
-      ..lineTo(0, size.height)
-      ..close();
-    canvas.drawPath(path2, second);
-  }
+    canvas.save();
+    canvas.scale(size.width / 340, size.height / 146);
+    final pen = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = 1.2
+      ..color = ink.withValues(alpha: .42);
+    final fill = Paint()..color = paper;
+    void line(double x, double y, double endX, double endY) =>
+        canvas.drawLine(Offset(x, y), Offset(endX, endY), pen);
 
-  @override
-  bool shouldRepaint(covariant _CardWavePainter oldDelegate) =>
-      oldDelegate.color != color;
-}
-
-class _RoomPill extends StatelessWidget {
-  const _RoomPill({required this.room, required this.roomLabel});
-
-  final RoomRef? room;
-  final String roomLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final parts = roomLabel
-        .split('·')
-        .map((part) => part.trim())
-        .where((part) => part.isNotEmpty)
-        .toList();
-    final build = room?.buildName.isNotEmpty == true
-        ? room!.buildName
-        : (parts.isNotEmpty ? parts.first : roomLabel);
-    final floor = room?.floorName.isNotEmpty == true
-        ? room!.floorName
-        : (parts.length > 1 ? parts[1] : '');
-    final name = room?.roomName.isNotEmpty == true
-        ? room!.roomName
-        : (parts.length > 2 ? parts[2] : '');
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-      decoration: BoxDecoration(
-        color: scheme.primaryContainer.withValues(alpha: 0.42),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.7)),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            Icons.home_outlined,
-            size: 16,
-            color: scheme.onPrimaryContainer,
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              build.isEmpty ? '未设置房间' : build,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: scheme.onPrimaryContainer,
-                fontWeight: FontWeight.w600,
-                fontSize: 11,
-              ),
-            ),
-          ),
-          if (floor.isNotEmpty) ...[
-            const _Divider(),
-            Icon(
-              Icons.layers_outlined,
-              size: 13,
-              color: scheme.onPrimaryContainer,
-            ),
-            const SizedBox(width: 3),
-            Flexible(
-              child: Text(
-                floor,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: scheme.onPrimaryContainer,
-                  fontSize: 11,
-                ),
-              ),
-            ),
-          ],
-          if (name.isNotEmpty) ...[
-            const _Divider(),
-            Icon(
-              Icons.bed_outlined,
-              size: 13,
-              color: scheme.onPrimaryContainer,
-            ),
-            const SizedBox(width: 3),
-            Flexible(
-              child: Text(
-                name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: scheme.onPrimaryContainer,
-                  fontSize: 11,
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
+    // Sky and distant rooflines.
+    canvas.drawCircle(
+      const Offset(233, 52),
+      19,
+      Paint()..color = ink.withValues(alpha: .07),
     );
-  }
-}
+    canvas.drawPath(
+      Path()
+        ..moveTo(90, 42)
+        ..lineTo(96, 42)
+        ..cubicTo(97, 35, 103, 33, 109, 35)
+        ..cubicTo(112, 21, 133, 23, 134, 37)
+        ..quadraticBezierTo(143, 33, 147, 42)
+        ..lineTo(158, 42)
+        ..moveTo(115, 47)
+        ..lineTo(138, 47),
+      pen,
+    );
+    for (final bird in [const Offset(181, 28), const Offset(197, 19)]) {
+      canvas.drawPath(
+        Path()
+          ..moveTo(bird.dx, bird.dy)
+          ..relativeQuadraticBezierTo(4, 0, 6, 4)
+          ..relativeQuadraticBezierTo(1, -4, 6, -5),
+        pen,
+      );
+    }
+    void dorm(double x, double roof, int bays) {
+      final width = bays * 14.0 + 8;
+      final wall = Rect.fromLTRB(x, roof, x + width, 138);
+      canvas.drawRect(wall, fill);
+      canvas.drawRect(wall, pen);
+      line(x - 3, roof - 3, x + width + 3, roof - 3);
+      line(x + 6, roof - 3, x + 6, roof - 9);
+      line(x + 6, roof - 9, x + 21, roof - 9);
+      line(x + 21, roof - 9, x + 21, roof - 3);
+      for (var y = roof + 7; y < 134; y += 12) {
+        for (var i = 0; i < bays; i++) {
+          final window = Rect.fromLTWH(x + 7 + 14 * i, y, 6, 5);
+          canvas.drawRect(window, pen);
+          if (i.isEven) line(window.center.dx, y, window.center.dx, y + 5);
+        }
+      }
+    }
 
-class _Divider extends StatelessWidget {
-  const _Divider();
+    dorm(115, 105, 4);
+    dorm(191, 79, 6);
+    dorm(266, 93, 3);
+
+    // Small trees in front of the dorms.
+    pen.color = ink.withValues(alpha: .62);
+    for (final x in <double>[20, 86, 102, 176, 190, 257, 315]) {
+      final top = 94 + x % 23;
+      final crown = Rect.fromLTRB(x - 8, top, x + 8, 131);
+      canvas.drawOval(crown, fill);
+      canvas.drawOval(crown, pen);
+      line(x, top + 10, x, 138);
+      line(x, top + 17, x + 4, top + 13);
+    }
+
+    // The two spans meet at the insulators on the crossarms.
+    pen.color = ink.withValues(alpha: .82);
+    for (final dx in <double>[-12, 12]) {
+      canvas.drawPath(
+        Path()
+          ..moveTo(1, dx < 0 ? 28 : 40)
+          ..quadraticBezierTo(23, 31, 53 + dx, 15)
+          ..quadraticBezierTo(142, 87, 289 + dx * .6, 56)
+          ..quadraticBezierTo(321, 51, 339, dx < 0 ? 35 : 44),
+        pen,
+      );
+    }
+    void pole(double x, double scale) {
+      canvas.save();
+      canvas.translate(x, 138);
+      canvas.scale(scale);
+      const shaft = Rect.fromLTWH(-2, -130, 4, 130);
+      canvas.drawRect(shaft, fill);
+      canvas.drawRect(shaft, pen);
+      line(-17, -118, 17, -118);
+      line(-14, -105, 14, -105);
+      for (final side in <double>[-1, 1]) {
+        line(12 * side, -123, 12 * side, -118);
+        line(10 * side, -123, 14 * side, -123);
+        line(14 * side, -118, 2 * side, -105);
+        line(12 * side, -105, 2 * side, -94);
+      }
+      canvas.restore();
+    }
+
+    pole(289, 2 / 3);
+    pole(53, 1);
+    line(4, 138, 336, 138);
+    line(29, 143, 65, 143);
+    line(73, 143, 81, 143);
+    line(268, 143, 304, 143);
+    canvas.restore();
+  }
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 1,
-      height: 12,
-      margin: const EdgeInsets.symmetric(horizontal: 6),
-      color: Theme.of(context).colorScheme.outlineVariant,
-    );
-  }
+  bool shouldRepaint(_CampusPainter oldDelegate) =>
+      ink != oldDelegate.ink || paper != oldDelegate.paper;
 }

@@ -99,7 +99,7 @@ class _ElectricityScreenState extends State<ElectricityScreen>
       context: context,
       builder: (sheetContext) {
         return SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -118,9 +118,16 @@ class _ElectricityScreenState extends State<ElectricityScreen>
                     contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                     title: Text(room.buildName),
                     subtitle: Text(
-                      [room.floorName, room.roomName]
-                          .where((part) => part.isNotEmpty)
-                          .join(' · '),
+                      [
+                        room.floorName,
+                        room.roomName,
+                      ].where((part) => part.isNotEmpty).join(' · '),
+                    ),
+                    leading: CircleAvatar(
+                      backgroundColor: Theme.of(sheetContext)
+                          .colorScheme
+                          .primaryContainer,
+                      child: const Icon(Icons.apartment_rounded),
                     ),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => Navigator.of(sheetContext).pop(room),
@@ -143,87 +150,71 @@ class _ElectricityScreenState extends State<ElectricityScreen>
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final balance = _store.balance;
-    final roomLabel =
-        balance?.room?.displayName ??
-        _store.resolvedRoom?.displayName ??
-        (_store.roomNo.isEmpty ? '' : '房间 ${_store.roomNo}');
-    final updatedLabel = balance == null
-        ? ''
-        : '更新于 ${DateFormat('HH:mm').format(balance.fetchedAt)}';
+    final fetchedAt = balance?.fetchedAt.toLocal();
+    final timeFormat = DateUtils.isSameDay(fetchedAt, DateTime.now())
+        ? 'HH:mm'
+        : 'yyyy-MM-dd HH:mm';
 
-    return SafeArea(
-      bottom: false,
-      child: RefreshIndicator(
-        onRefresh: _refresh,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(18, 8, 18, 110),
-          children: [
-            PageHeader(
-              title: '电费',
-              subtitle: '寝室剩余电量',
-              actions: [
-                if (_loading)
-                  const SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: Center(
-                      child: SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
-                  )
-                else
-                  IconButton.filledTonal(
+    return Material(
+      color: scheme.surface,
+      child: SafeArea(
+        bottom: false,
+        child: RefreshIndicator(
+          onRefresh: _refresh,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+            children: [
+              PageHeader(
+                title: '寝室电费',
+                actions: [
+                  IconButton(
                     tooltip: '刷新',
-                    onPressed: _refresh,
-                    icon: const Icon(Icons.refresh_rounded, size: 20),
+                    color: scheme.primary,
+                    onPressed: _loading ? null : _refresh,
+                    icon: _loading
+                        ? const SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh_rounded),
                   ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            ElectricitySummaryCard(
-              balance: balance,
-              room: balance?.room ?? _store.resolvedRoom,
-              roomLabel: roomLabel,
-              updatedLabel: updatedLabel,
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-                decoration: BoxDecoration(
-                  color: scheme.errorContainer,
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Row(
+                ],
+              ),
+              const SizedBox(height: 20),
+              ElectricitySummaryCard(
+                balance: balance,
+                room: balance?.room ?? _store.resolvedRoom,
+                roomLabel: _store.roomNo.isEmpty
+                    ? '未设置房间'
+                    : '房间 ${_store.roomNo}',
+                updatedLabel: fetchedAt == null
+                    ? ''
+                    : '${_error != null || _loading ? '上次记录' : '更新于'} ${DateFormat(timeFormat).format(fetchedAt)}',
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 16),
+                Row(
                   children: [
                     Icon(
                       Icons.error_outline_rounded,
                       size: 18,
-                      color: scheme.onErrorContainer,
+                      color: scheme.error,
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         _error!,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: scheme.onErrorContainer,
-                        ),
+                        style: Theme.of(context).textTheme.bodyMedium
+                            ?.copyWith(color: scheme.error),
                       ),
                     ),
-                    TextButton(
-                      onPressed: _refresh,
-                      child: const Text('重试'),
-                    ),
+                    TextButton(onPressed: _refresh, child: const Text('重试')),
                   ],
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

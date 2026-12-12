@@ -1,0 +1,156 @@
+part of 'schedule_screen.dart';
+
+class _WeekPicker extends StatelessWidget {
+  const _WeekPicker({
+    required this.week,
+    required this.current,
+    required this.count,
+  });
+  final int week;
+  final int current;
+  final int count;
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            PageHeader(
+              title: '选择周次',
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, current),
+                  child: const Text('回到本周'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                for (var i = 1; i <= count; i++)
+                  Semantics(
+                    selected: i == week,
+                    label: '第 $i 周',
+                    child: Material(
+                      color: i == week ? c.primary : c.surfaceContainer,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        side: i == current
+                            ? BorderSide(color: c.primary)
+                            : BorderSide.none,
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => Navigator.pop(context, i),
+                        child: SizedBox.square(
+                          dimension: 48,
+                          child: Center(
+                            child: Text(
+                              '$i',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: i == week ? c.onPrimary : c.onSurface,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CourseDetails extends StatelessWidget {
+  const _CourseDetails({required this.course});
+  final Course course;
+  String get _weeks {
+    final w = [...course.weeks]..sort();
+    if (w.isEmpty) return '周次未知';
+    if (w.length > 1 && w.last - w.first + 1 == w.length) {
+      return '第 ${w.first}–${w.last} 周';
+    }
+    return '第 ${w.join('、')} 周';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    final tone = _courseColors(context, course);
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(22, 0, 22, 28),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                StatusBadge(
+                  label: '周${_days[course.day - 1]}  ${course.periodLabel}',
+                  background: tone.paper,
+                  foreground: tone.ink,
+                ),
+                if (course.flag == 'P') ...[
+                  const SizedBox(width: 10),
+                  Text('调课', style: TextStyle(color: c.tertiary)),
+                ],
+                const Spacer(),
+                const CloseButton(),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(course.name, style: Theme.of(context).textTheme.headlineSmall),
+            const SizedBox(height: 24),
+            const Divider(),
+            for (final (label, value) in [
+              (
+                '时间',
+                [
+                  course.timeLabel,
+                  course.timeRange,
+                ].where((e) => e.isNotEmpty).join(' · '),
+              ),
+              ('教室', course.room),
+              ('教师', course.teacher),
+              ('周次', _weeks),
+            ])
+              if (value.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 76,
+                        child: Text(
+                          label,
+                          style: TextStyle(color: c.onSurfaceVariant),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          value,
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+}

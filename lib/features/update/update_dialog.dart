@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/ui/app_ui.dart';
 import '../../core/update/apk_installer.dart';
 import '../../data/update_service.dart';
 
@@ -59,144 +60,276 @@ class _UpdateDialogState extends State<_UpdateDialog> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final info = widget.info;
-    final sizeLabel = info.size > 0
-        ? ' · ${info.sizeMb.toStringAsFixed(1)} MB'
-        : '';
-    final publishedAt = info.publishedAt?.toLocal();
-    final publishedLabel = publishedAt == null
-        ? ''
-        : DateFormat('yyyy-MM-dd HH:mm').format(publishedAt);
-    return AlertDialog(
-      title: Text('发现新版本 ${info.versionName}'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '构建 ${info.versionCode}$sizeLabel',
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-            if (publishedLabel.isNotEmpty)
-              Text(
-                '发布时间 $publishedLabel',
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-            const SizedBox(height: 16),
-            Text(
-              '更新内容',
-              style: Theme.of(context).textTheme.titleSmall
-                  ?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 6),
-            ..._noteWidgets(context, info.notes),
-            if (_downloading) ...[
-              const SizedBox(height: 18),
-              LinearProgressIndicator(value: _progress),
-              const SizedBox(height: 8),
-              Text(
-                _progress == null
-                    ? '正在下载…'
-                    : '下载中 ${(_progress! * 100).toStringAsFixed(0)}%',
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-            ],
-            if (_error != null) ...[
-              const SizedBox(height: 14),
-              Text(
-                _error!,
-                style: TextStyle(color: scheme.error, fontSize: 13),
-              ),
-            ],
-          ],
+    return Dialog(
+      constraints: const BoxConstraints(maxWidth: 460),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
+      backgroundColor: scheme.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final height = bounds.maxHeight;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Flexible(
+                  child: SingleChildScrollView(
+                    primary: false,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _ReleaseHeader(info: widget.info),
+                        const SizedBox(height: 18),
+                        const SectionLabel(text: '更新内容'),
+                        const SizedBox(height: 8),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: (height * 0.5).clamp(112.0, 380.0),
+                          ),
+                          child: _ReleaseNotes(notes: widget.info.notes),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                // Keep the log reachable even when an error wraps above stacked buttons.
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: height * 0.6),
+                  child: SingleChildScrollView(
+                    primary: false,
+                    child: _actions(context),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: _downloading ? null : () => Navigator.of(context).pop(),
-          child: const Text('稍后'),
-        ),
-        FilledButton(
-          onPressed: _downloading ? null : _install,
-          child: Text(_downloading ? '下载中' : '下载并安装'),
+    );
+  }
+
+  Widget _actions(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_downloading) ...[
+          const SizedBox(height: 16),
+          LinearProgressIndicator(
+            value: _progress,
+            borderRadius: BorderRadius.circular(4),
+            backgroundColor: scheme.surfaceContainerHighest,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _progress == null
+                ? '正在下载…'
+                : '下载中 ${(_progress! * 100).toStringAsFixed(0)}%',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ] else if (_error != null) ...[
+          const SizedBox(height: 14),
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              _error!,
+              style: theme.textTheme.bodyMedium?.copyWith(color: scheme.error),
+            ),
+          ),
+        ],
+        const SizedBox(height: 16),
+        OverflowBar(
+          alignment: MainAxisAlignment.end,
+          overflowAlignment: OverflowBarAlignment.end,
+          spacing: 12,
+          overflowSpacing: 6,
+          children: [
+            TextButton(
+              onPressed: _downloading
+                  ? null
+                  : () => Navigator.of(context).pop(),
+              child: const Text('稍后'),
+            ),
+            PrimaryButton(
+              onPressed: _downloading ? null : _install,
+              label: _downloading ? '下载中' : '下载并安装',
+            ),
+          ],
         ),
       ],
     );
   }
 }
 
-List<Widget> _noteWidgets(BuildContext context, String notes) {
-  final scheme = Theme.of(context).colorScheme;
-  final lines = const LineSplitter()
-      .convert(notes)
-      .map((line) => line.trim())
-      .where((line) => line.isNotEmpty)
-      .toList();
-  if (lines.isEmpty) {
-    return [
-      Text(
-        '本次更新包含界面优化和问题修复。',
-        style: Theme.of(context).textTheme.bodyMedium
-            ?.copyWith(color: scheme.onSurfaceVariant),
-      ),
-    ];
-  }
-  final widgets = <Widget>[];
-  for (final line in lines) {
-    if (line.startsWith('## ') && !line.startsWith('### ')) {
-      if (widgets.isNotEmpty) widgets.add(const SizedBox(height: 10));
-      widgets.add(
-        Text(
-          line.replaceFirst(RegExp(r'^#+\s*'), ''),
-          style: Theme.of(context).textTheme.titleSmall
-              ?.copyWith(color: scheme.primary, fontWeight: FontWeight.w800),
-        ),
-      );
-      continue;
-    }
-    if (line.startsWith('###')) {
-      if (widgets.isNotEmpty) widgets.add(const SizedBox(height: 8));
-      widgets.add(
-        Text(
-          line.replaceFirst(RegExp(r'^#+\s*'), ''),
-          style: Theme.of(context).textTheme.labelLarge
-              ?.copyWith(color: scheme.primary, fontWeight: FontWeight.w700),
-        ),
-      );
-      continue;
-    }
-    final text = line.replaceFirst(RegExp(r'^[-*]\s*'), '');
-    widgets.add(
-      Padding(
-        padding: const EdgeInsets.only(bottom: 5),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+class _ReleaseHeader extends StatelessWidget {
+  const _ReleaseHeader({required this.info});
+
+  final UpdateInfo info;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final published = info.publishedAt?.toLocal();
+    final detail = theme.textTheme.bodySmall?.copyWith(
+      color: scheme.onSurfaceVariant,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           children: [
-            Container(
-              width: 4,
-              height: 4,
-              margin: const EdgeInsets.only(top: 7),
-              decoration: BoxDecoration(
-                color: scheme.primary.withValues(alpha: 0.7),
-                shape: BoxShape.circle,
-              ),
+            IconBadge(
+              icon: Icons.system_update_alt_rounded,
+              color: scheme.primary,
+              background: scheme.primary.withValues(alpha: 0.11),
+              size: 46,
+              iconSize: 24,
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                text,
-                style: Theme.of(context).textTheme.bodyMedium
-                    ?.copyWith(height: 1.35),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '发现新版本',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: scheme.primary,
+                    ),
+                  ),
+                  Text(info.versionName, style: theme.textTheme.headlineSmall),
+                ],
               ),
             ),
           ],
         ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 10,
+          runSpacing: 4,
+          children: [
+            Text('构建 ${info.versionCode}', style: detail),
+            if (info.size > 0)
+              Text('${info.sizeMb.toStringAsFixed(1)} MB', style: detail),
+          ],
+        ),
+        if (published != null) ...[
+          const SizedBox(height: 3),
+          Text(
+            '发布时间 ${DateFormat('yyyy-MM-dd HH:mm').format(published)}',
+            style: detail,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ReleaseNotes extends StatefulWidget {
+  const _ReleaseNotes({required this.notes});
+
+  final String notes;
+
+  @override
+  State<_ReleaseNotes> createState() => _ReleaseNotesState();
+}
+
+class _ReleaseNotesState extends State<_ReleaseNotes> {
+  final _scroll = ScrollController();
+  late final _lines = const LineSplitter()
+      .convert(widget.notes)
+      .map((line) => line.trim())
+      .where((line) => line.isNotEmpty)
+      .toList();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLowest,
+        border: Border.all(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+        child: Scrollbar(
+          controller: _scroll,
+          thumbVisibility: true,
+          child: ListView.builder(
+            shrinkWrap: true,
+            controller: _scroll,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            itemCount: _lines.isEmpty ? 1 : _lines.length,
+            itemBuilder: (context, index) {
+              if (_lines.isEmpty) return const Text('本次更新包含界面优化和问题修复。');
+              return _noteLine(context, index);
+            },
+          ),
+        ),
       ),
     );
   }
-  return widgets;
+
+  Widget _noteLine(BuildContext context, int index) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final line = _lines[index];
+    if (line.startsWith('## ')) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (index > 0) const Divider(height: 24),
+          StatusBadge(
+            label: line.substring(3).trim(),
+            foreground: scheme.primary,
+            background: scheme.primary.withValues(alpha: 0.1),
+          ),
+          const SizedBox(height: 4),
+        ],
+      );
+    }
+    if (line.startsWith('###')) {
+      return Padding(
+        padding: EdgeInsets.only(top: index == 0 ? 0 : 8, bottom: 3),
+        child: Text(
+          line.replaceFirst(RegExp(r'^#+\s*'), ''),
+          style: theme.textTheme.titleSmall,
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: EdgeInsets.only(
+              top: MediaQuery.textScalerOf(context).scale(8),
+            ),
+            child: Icon(Icons.circle, size: 5, color: scheme.tertiary),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              line.replaceFirst(RegExp(r'^[-*]\s*'), ''),
+              style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

@@ -44,11 +44,10 @@ object WidgetRenderer {
     private val displayTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
     val courseAccents = intArrayOf(
-        0xFF4F8FDE.toInt(),
-        0xFFD2779B.toInt(),
-        0xFF67A879.toInt(),
-        0xFFCD9447.toInt(),
-        0xFF8777CE.toInt(),
+        R.color.widget_course_blue,
+        R.color.widget_course_pink,
+        R.color.widget_course_green,
+        R.color.widget_course_amber,
     )
     private val courseIconBgs = intArrayOf(
         R.drawable.widget_course_icon_blue,

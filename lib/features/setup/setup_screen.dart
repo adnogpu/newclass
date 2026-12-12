@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
+import '../../core/ui/campus_drawing.dart';
 import '../../core/widgets/widget_data.dart';
 
 class SetupScreen extends StatefulWidget {
@@ -55,9 +56,8 @@ class _SetupScreenState extends State<SetupScreen> {
       await widgets.publishElectricity(store.balance);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('保存失败，请重试')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('保存失败，请重试')));
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -74,119 +74,112 @@ class _SetupScreenState extends State<SetupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final compact = MediaQuery.sizeOf(context).height < 690;
     return Scaffold(
-      body: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              scheme.surface,
-              scheme.surfaceContainerLow,
-              scheme.primaryContainer.withValues(alpha: 0.45),
-            ],
-          ),
-        ),
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 28,
-                vertical: 36,
-              ),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: AutofillGroup(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
+                        Icon(
+                          Icons.auto_stories_rounded,
+                          size: 32,
+                          color: theme.colorScheme.primary,
+                        ),
+                        const SizedBox(width: 10),
                         Text(
                           'newclass',
-                          style: Theme.of(context).textTheme.displaySmall
-                              ?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -2,
-                                color: scheme.onSurface,
-                              ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 9, left: 6),
-                          child: Container(
-                            width: 9,
-                            height: 9,
-                            decoration: BoxDecoration(
-                              color: scheme.primary,
-                              shape: BoxShape.circle,
-                            ),
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            letterSpacing: -1.3,
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 36),
-                    GlassCard(
-                      padding: const EdgeInsets.all(22),
-                      child: Column(
-                        children: [
-                          TextField(
-                            controller: _accountController,
-                            textInputAction: TextInputAction.next,
-                            autofillHints: const [AutofillHints.username],
-                            decoration: const InputDecoration(
-                              labelText: '教务账号',
-                              prefixIcon: Icon(Icons.person_outline_rounded),
-                            ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '南京理工大学泰州科技学院',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    if (!compact) ...[
+                      const SizedBox(height: 16),
+                      const CampusDrawing(),
+                    ],
+                    const SizedBox(height: 26),
+                    const SectionLabel(text: '教务登录'),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _accountController,
+                      textInputAction: TextInputAction.next,
+                      autofillHints: const [AutofillHints.username],
+                      decoration: const InputDecoration(
+                        labelText: '教务账号',
+                        prefixIcon: Icon(Icons.person_outline_rounded),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _passwordController,
+                      obscureText: _obscurePassword,
+                      textInputAction: TextInputAction.next,
+                      autofillHints: const [AutofillHints.password],
+                      decoration: InputDecoration(
+                        labelText: '密码',
+                        prefixIcon: const Icon(Icons.lock_outline_rounded),
+                        suffixIcon: IconButton(
+                          tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
+                          onPressed: () => setState(
+                            () => _obscurePassword = !_obscurePassword,
                           ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: _passwordController,
-                            obscureText: _obscurePassword,
-                            textInputAction: TextInputAction.next,
-                            autofillHints: const [AutofillHints.password],
-                            decoration: InputDecoration(
-                              labelText: '密码',
-                              prefixIcon: const Icon(Icons.lock_outline_rounded),
-                              suffixIcon: IconButton(
-                                onPressed: () => setState(
-                                  () => _obscurePassword = !_obscurePassword,
-                                ),
-                                icon: Icon(
-                                  _obscurePassword
-                                      ? Icons.visibility_off_outlined
-                                      : Icons.visibility_outlined,
-                                ),
-                              ),
-                            ),
+                          icon: Icon(
+                            _obscurePassword
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined,
                           ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: _roomController,
-                            keyboardType: TextInputType.number,
-                            textInputAction: TextInputAction.done,
-                            onSubmitted: (_) => _submit(),
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly,
-                              LengthLimitingTextInputFormatter(6),
-                            ],
-                            decoration: const InputDecoration(
-                              labelText: '宿舍房间号',
-                              hintText: '2620',
-                              prefixIcon: Icon(Icons.meeting_room_outlined),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                     const SizedBox(height: 24),
-                    SizedBox(
-                      width: double.infinity,
-                      child: PrimaryButton(
-                        label: '开始使用',
-                        loading: _saving,
-                        onPressed: _valid ? _submit : null,
+                    const SectionLabel(text: '寝室电费'),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _roomController,
+                      keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _submit(),
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(6),
+                      ],
+                      decoration: InputDecoration(
+                        labelText: '宿舍房间号',
+                        hintText: '3–6 位数字',
+                        errorText:
+                            _roomController.text.isNotEmpty &&
+                                !SettingsStore.isValidRoomNo(
+                                  _roomController.text,
+                                )
+                            ? '请输入 3–6 位数字'
+                            : null,
+                        prefixIcon: const Icon(Icons.meeting_room_outlined),
                       ),
+                    ),
+
+                    const SizedBox(height: 26),
+                    PrimaryButton(
+                      label: '开始使用',
+                      icon: Icons.arrow_forward_rounded,
+                      loading: _saving,
+                      onPressed: _valid ? _submit : null,
                     ),
                   ],
                 ),

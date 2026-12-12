@@ -212,100 +212,142 @@ class _MainShellState extends State<MainShell> {
     super.dispose();
   }
 
+  static const _tabs = [
+    (
+      label: '课表',
+      icon: Icons.calendar_today_outlined,
+      active: Icons.calendar_today_rounded,
+    ),
+    (label: '电费', icon: Icons.bolt_outlined, active: Icons.bolt_rounded),
+    (
+      label: '外卖柜',
+      icon: Icons.inventory_2_outlined,
+      active: Icons.inventory_2_rounded,
+    ),
+    (
+      label: '设置',
+      icon: Icons.settings_outlined,
+      active: Icons.settings_rounded,
+    ),
+  ];
+
+  void _select(int index) => widget.tabIndex.value = index;
+
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final colors = Theme.of(context).colorScheme;
+    final wide = MediaQuery.sizeOf(context).width >= 840;
     return ValueListenableBuilder<int>(
       valueListenable: widget.tabIndex,
-      builder: (context, index, _) {
-        return Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                scheme.surface,
-                Color.alphaBlend(
-                  scheme.primary.withValues(alpha: 0.08),
-                  scheme.surface,
-                ),
-                scheme.surface,
-              ],
-            ),
-          ),
-          child: Scaffold(
-            backgroundColor: Colors.transparent,
-            body: IndexedStack(
-              index: index,
-              children: [
-                _loaded[0] ? const ScheduleScreen() : const SizedBox.shrink(),
-                _loaded[1]
-                    ? const ElectricityScreen()
-                    : const SizedBox.shrink(),
-                _loaded[2] ? const PickupScreen() : const SizedBox.shrink(),
-                _loaded[3] ? const SettingsScreen() : const SizedBox.shrink(),
-              ],
-            ),
-            bottomNavigationBar: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerLowest.withValues(alpha: 0.9),
-                    borderRadius: BorderRadius.circular(30),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.72),
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: scheme.primary.withValues(alpha: 0.10),
-                        blurRadius: 24,
-                        offset: const Offset(0, 10),
-                      ),
-                    ],
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(30),
-                    child: NavigationBarTheme(
-                      data: NavigationBarTheme.of(context)
-                          .copyWith(backgroundColor: Colors.transparent),
-                      child: NavigationBar(
-                        height: 66,
-                        selectedIndex: index,
-                        onDestinationSelected: (value) =>
-                            widget.tabIndex.value = value,
-                        destinations: const [
-                          NavigationDestination(
-                            icon: Icon(Icons.calendar_month_outlined),
-                            selectedIcon: Icon(Icons.calendar_month_rounded),
-                            label: '课表',
-                          ),
-                          NavigationDestination(
-                            icon: Icon(Icons.bolt_outlined),
-                            selectedIcon: Icon(Icons.bolt),
-                            label: '电费',
-                          ),
-                          NavigationDestination(
-                            icon: Icon(Icons.inventory_2_outlined),
-                            selectedIcon: Icon(Icons.inventory_2_rounded),
-                            label: '外卖柜',
-                          ),
-                          NavigationDestination(
-                            icon: Icon(Icons.settings_outlined),
-                            selectedIcon: Icon(Icons.settings_rounded),
-                            label: '设置',
-                          ),
-                        ],
-                      ),
-                    ),
+      builder: (context, index, _) => Scaffold(
+        body: Row(
+          children: [
+            if (wide) ...[
+              NavigationRail(
+                extended: MediaQuery.sizeOf(context).width >= 1100,
+                labelType: MediaQuery.sizeOf(context).width >= 1100
+                    ? NavigationRailLabelType.none
+                    : NavigationRailLabelType.all,
+                minExtendedWidth: 186,
+                scrollable: true,
+                backgroundColor: colors.surfaceContainerLowest,
+                selectedIndex: index,
+                onDestinationSelected: _select,
+                leading: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                  child: Icon(
+                    Icons.auto_stories_rounded,
+                    size: 32,
+                    color: colors.primary,
                   ),
                 ),
+                destinations: [
+                  for (final tab in _tabs)
+                    NavigationRailDestination(
+                      icon: Icon(tab.icon),
+                      selectedIcon: Icon(tab.active),
+                      label: Text(tab.label),
+                    ),
+                ],
+              ),
+              const VerticalDivider(width: 1),
+            ],
+            Expanded(
+              key: const ValueKey('pages'),
+              child: IndexedStack(
+                index: index,
+                sizing: StackFit.expand,
+                children: [
+                  for (final (i, screen) in const <Widget>[
+                    ScheduleScreen(),
+                    ElectricityScreen(),
+                    PickupScreen(),
+                    SettingsScreen(),
+                  ].indexed)
+                    if (_loaded[i])
+                      Align(
+                        alignment: Alignment.topCenter,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: i == 0 ? 1160 : 680,
+                          ),
+                          child: screen,
+                        ),
+                      )
+                    else
+                      const SizedBox.shrink(),
+                ],
               ),
             ),
-          ),
-        );
-      },
+          ],
+        ),
+        bottomNavigationBar: wide
+            ? null
+            : Stack(
+                children: [
+                  NavigationBar(
+                    selectedIndex: index,
+                    onDestinationSelected: _select,
+                    destinations: [
+                      for (final tab in _tabs)
+                        NavigationDestination(
+                          icon: Icon(tab.icon),
+                          selectedIcon: Icon(tab.active),
+                          label: tab.label,
+                        ),
+                    ],
+                  ),
+                  const Divider(),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: 3,
+                    child: AnimatedAlign(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      alignment: Alignment(
+                        index * 2 / (_tabs.length - 1) - 1,
+                        -1,
+                      ),
+                      child: FractionallySizedBox(
+                        widthFactor: 1 / _tabs.length,
+                        child: Center(
+                          child: Container(
+                            width: 32,
+                            height: 3,
+                            decoration: BoxDecoration(
+                              color: colors.primary,
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+      ),
     );
   }
 }
