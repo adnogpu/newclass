@@ -1,0 +1,249 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/reminders.dart';
+import '../../data/pickup_watch.dart';
+
+class ReminderPreferences extends StatefulWidget {
+  const ReminderPreferences({super.key});
+
+  @override
+  State<ReminderPreferences> createState() => _ReminderPreferencesState();
+}
+
+class _ReminderPreferencesState extends State<ReminderPreferences>
+    with WidgetsBindingObserver {
+  Map<String, dynamic> _values = {};
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !_busy) _load();
+  }
+
+  Future<void> _load() async {
+    final values = await Reminders.state();
+    if (mounted && !_busy) {
+      setState(() {
+        _values = values;
+        _error = null;
+      });
+    }
+  }
+
+  Future<void> _change(String key, Object value) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      if (value == true && !await Reminders.requestPermission()) {
+        _values = await Reminders.state();
+        _error = '未获得通知权限，其他功能仍可使用';
+        return;
+      }
+      final updated = await Reminders.configure({key: value});
+      if (updated.isEmpty) {
+        _error = '保存失败，请稍后重试';
+        return;
+      }
+      _values = updated;
+      if (key == 'pickup' && value == false) await PickupWatch.cancelAll();
+    } catch (_) {
+      _error = '设置未完成，请重试';
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _editValues(bool course) async {
+    var text = course
+        ? '${_values['minutes']}'
+        : (_values['thresholds'] as List).join('、');
+    String? error;
+    final result = await showDialog<Object>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          scrollable: true,
+          title: Text(course ? '提前提醒' : '低电量提醒档位'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (course)
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final n in [5, 10, 15, 30])
+                      ActionChip(
+                        label: Text('$n 分钟'),
+                        onPressed: () => Navigator.pop(context, n),
+                      ),
+                  ],
+                ),
+              const SizedBox(height: 12),
+              TextFormField(
+                initialValue: text,
+                keyboardType: course
+                    ? TextInputType.number
+                    : TextInputType.text,
+                decoration: InputDecoration(
+                  labelText: course ? '自定义分钟数' : '低于以下度数时提醒',
+                  helperText: course ? '1 至 1440 分钟' : '用空格或逗号分隔，最多 5 档',
+                  errorText: error,
+                ),
+                onChanged: (value) => text = value,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final parsed = text
+                    .trim()
+                    .split(RegExp(r'[\s、,，]+'))
+                    .map((s) => int.tryParse(s) ?? 0)
+                    .toList();
+                if (parsed.length > (course ? 1 : 5) ||
+                    parsed.any((n) => n < 1 || n > (course ? 1440 : 9999))) {
+                  update(
+                    () =>
+                        error = course ? '请输入有效分钟数' : '请输入 1 至 9999 的整数，最多 5 档',
+                  );
+                  return;
+                }
+                Navigator.pop<Object>(
+                  context,
+                  course ? parsed.single : parsed.toSet().toList(),
+                );
+              },
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && result != null) {
+      await _change(course ? 'minutes' : 'thresholds', result);
+    }
+  }
+
+  Widget _toggle(String key, String label, String detail) => SwitchListTile(
+    key: ValueKey('reminder-$key'),
+    title: Text(label),
+    subtitle: Text(detail),
+    value: _values[key] == true,
+    onChanged: _busy ? null : (enabled) => _change(key, enabled),
+  );
+
+  Future<void> _systemSettings() async {
+    const channel = MethodChannel('newclass/native');
+    try {
+      if (_values['permission'] != true ||
+          _values['enabled'] != true ||
+          await channel.invokeMethod<bool>('notificationSettings') != true) {
+        await channel.invokeMethod<void>('openAppSettings');
+      }
+    } on PlatformException {
+      if (mounted) setState(() => _error = '请在系统设置中查看 newclass 通知权限');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return const SizedBox.shrink();
+    }
+    final colors = Theme.of(context).colorScheme;
+    final minutes = _values['minutes'] ?? 10;
+    final levels = (_values['thresholds'] as List? ?? [30, 15, 8]).join(' / ');
+    final active = [
+      'course',
+      'power',
+      'pickup',
+    ].any((key) => _values[key] == true);
+    final warning =
+        _error ??
+        (active &&
+                (_values['enabled'] == false ||
+                    _values['channelEnabled'] == false)
+            ? '系统通知已关闭，提醒已暂停'
+            : _values['channelSilent'] == false
+            ? '提醒已暂停。请在系统通知设置中将声音设为「无」、关闭振动，再选择「静音」。'
+            : active && _values['canNotify'] != true
+            ? '提醒已暂停，请检查系统通知权限'
+            : null);
+    return Material(
+      color: colors.secondaryContainer,
+      borderRadius: BorderRadius.circular(24),
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        key: const PageStorageKey('reminders'),
+        shape: const Border(),
+        collapsedShape: const Border(),
+        leading: Icon(
+          Icons.notifications_paused_outlined,
+          color: colors.secondary,
+        ),
+        textColor: colors.onSecondaryContainer,
+        title: const Text('静音提醒'),
+        subtitle: Text(warning ?? '仅在通知栏显示，不响铃、不振动'),
+        onExpansionChanged: (open) {
+          if (open) _load();
+        },
+        children: [
+          if (_values.isEmpty)
+            const ListTile(title: Text('暂时无法读取通知设置'))
+          else ...[
+            _toggle('course', '上课提醒', '提前 $minutes 分钟，同门连堂只提醒一次'),
+            if (_values['course'] == true)
+              ListTile(
+                title: const Text('提前时间'),
+                subtitle: _values['exact'] == false
+                    ? const Text('未允许精确闹钟，提醒可能延迟')
+                    : null,
+                trailing: Text('$minutes 分钟 ›'),
+                onTap: () => _editValues(true),
+              ),
+            _toggle('power', '低电量提醒', '低于 $levels 度时提醒，学校读数可能延迟'),
+            if (_values['power'] == true) ...[
+              ListTile(
+                title: const Text('自定义提醒档位'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _editValues(false),
+              ),
+              _toggle('forecast', '用电估算提醒', '有足够记录时提示预计低电量或异常用量'),
+            ],
+            _toggle('pickup', '外卖入柜提醒', '需在外卖查询页为订单开启限时检查'),
+            ListTile(
+              title: const Text('系统通知设置'),
+              trailing: const Icon(Icons.open_in_new),
+              onTap: _systemSettings,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.view.View
+import android.util.TypedValue
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import com.adnogpu.newclass.R
@@ -19,10 +21,19 @@ class ScheduleWidgetService : RemoteViewsService() {
     companion object {
         private const val ROWS = "schedule_rows"
 
+        private val time = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
+        private val accents = intArrayOf(
+            R.drawable.widget_course_icon_amber, R.drawable.widget_course_icon_green,
+            R.drawable.widget_course_icon_pink, R.drawable.widget_course_icon_blue,
+        )
+
         @Suppress("DEPRECATION")
-        fun bind(context: Context, views: RemoteViews, id: Int, snapshot: ScheduleSnapshot) {
-            val rows = snapshot.upcoming.mapIndexedTo(ArrayList()) { index, course ->
-                courseRow(context, course, index)
+        internal fun bind(
+            context: Context, views: RemoteViews, id: Int, snapshot: ScheduleSnapshot,
+            size: WidgetSize, palette: WidgetPalette, opacity: Int,
+        ) {
+            val rows = snapshot.rows.mapIndexedTo(ArrayList()) { index, course ->
+                courseRow(context, course, index, size, palette, opacity)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val items = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(1)
@@ -30,7 +41,7 @@ class ScheduleWidgetService : RemoteViewsService() {
                 views.setRemoteAdapter(android.R.id.list, items.build())
             } else {
                 // Intent extras are ignored by the launcher's adapter cache key.
-                val key = "newclass://schedule-rows/$id/${snapshot.date}/${snapshot.upcoming.hashCode()}"
+                val key = "newclass://schedule-rows/$id/${snapshot.displayDate}/${snapshot.rows.hashCode()}/$size/$palette/$opacity"
                 val adapter = Intent(context, ScheduleWidgetService::class.java)
                     .setData(Uri.parse(key))
                     .putParcelableArrayListExtra(ROWS, rows)
@@ -38,33 +49,48 @@ class ScheduleWidgetService : RemoteViewsService() {
             }
         }
 
-        private fun courseRow(context: Context, course: WidgetCourse, position: Int): RemoteViews {
+        private fun courseRow(
+            context: Context, course: WidgetCourse, position: Int,
+            size: WidgetSize, palette: WidgetPalette, opacity: Int,
+        ): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_schedule_item)
-            val accents = WidgetRenderer.courseAccents
-            val start = WidgetRenderer.formatTime(course.startTime)
-            val end = WidgetRenderer.formatTime(course.endTime)
+            val start = course.startTime?.format(time).orEmpty()
+            val end = course.endTime?.format(time).orEmpty()
+            val current = if (course.current) context.getString(R.string.widget_schedule_current) else ""
+            val detail = buildList {
+                add(course.room)
+                if (size != WidgetSize.COMPACT) add(course.teacher)
+                if (size == WidgetSize.LARGE && start.isNotEmpty()) add(course.section)
+            }.filter { it.isNotBlank() }.joinToString(" · ")
+            val ink = if (course.current) palette.accent else palette.ink
+            views.setInt(R.id.widget_schedule_item_card, "setBackgroundColor", if (course.current) palette.header.withOpacity(opacity) else 0)
+            views.setTextColor(R.id.widget_schedule_item_start, ink)
+            views.setTextColor(R.id.widget_schedule_item_end, palette.muted)
+            views.setTextColor(R.id.widget_schedule_item_name, ink)
+            views.setTextColor(R.id.widget_schedule_item_room, palette.muted)
+            val font = when (size) {
+                WidgetSize.COMPACT -> 12f
+                WidgetSize.WIDE -> 14f
+                WidgetSize.LARGE -> 16f
+            }
+            views.setTextViewTextSize(R.id.widget_schedule_item_name, TypedValue.COMPLEX_UNIT_SP, font)
+            views.setTextViewTextSize(R.id.widget_schedule_item_room, TypedValue.COMPLEX_UNIT_SP, font - 2f)
             views.setTextViewText(R.id.widget_schedule_item_start, start.ifEmpty { course.section })
             views.setTextViewText(R.id.widget_schedule_item_end, end)
             views.setContentDescription(
                 R.id.widget_schedule_item_card,
-                listOf(course.name, course.section, start, end, course.room)
+                listOf(current, course.name, course.section, start, end, course.room, course.teacher)
                     .filter { it.isNotBlank() }.joinToString("，"),
             )
-            views.setViewVisibility(
-                R.id.widget_schedule_item_end,
-                if (end.isEmpty()) View.GONE else View.VISIBLE,
-            )
+            views.show(R.id.widget_schedule_item_end, end.isNotEmpty())
             views.setTextViewText(R.id.widget_schedule_item_name, course.name)
-            views.setTextViewText(R.id.widget_schedule_item_room, course.room)
-            views.setViewVisibility(
-                R.id.widget_schedule_item_room,
-                if (course.room.isEmpty()) View.GONE else View.VISIBLE,
-            )
-            views.setInt(
-                R.id.widget_schedule_item_accent,
-                "setBackgroundResource",
-                accents[position % accents.size],
-            )
+            views.setTextViewText(R.id.widget_schedule_item_room, detail)
+            views.show(R.id.widget_schedule_item_room, detail.isNotEmpty())
+            if (course.color != null) {
+                views.setInt(R.id.widget_schedule_item_accent, "setBackgroundColor", course.color)
+            } else {
+                views.setInt(R.id.widget_schedule_item_accent, "setBackgroundResource", accents[position % accents.size])
+            }
             views.setOnClickFillInIntent(R.id.widget_schedule_item_card, Intent())
             return views
         }

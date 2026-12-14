@@ -60,7 +60,7 @@ class _CampusScreenState extends State<CampusScreen> {
     if (!widget.active) return;
     final tab = widget.tab;
     _visited.add(tab);
-    if (tab == CampusTab.overview) _pickupHistory ??= _historyStore.load();
+    if (tab == CampusTab.overview) _pickupHistory = _historyStore.load();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !widget.active || widget.tab != tab) return;
       final tabContext = _tabPositions[tab]?.currentContext;
@@ -71,8 +71,11 @@ class _CampusScreenState extends State<CampusScreen> {
   }
 
   void _refreshPickupHistory() {
-    if (_pickupHistory == null) return;
-    setState(() => _pickupHistory = _historyStore.load());
+    if (!mounted || !widget.active || widget.tab != CampusTab.overview) return;
+    final history = _historyStore.load();
+    setState(() {
+      _pickupHistory = history;
+    });
   }
 
   Widget _buildPage(CampusTab tab) => switch (tab) {
@@ -223,7 +226,7 @@ class _CampusOverview extends StatelessWidget {
                   color: _CampusTone.yellow.of(context).ink,
                 ),
               ),
-              Text('上次记录 ${format.format(balance.fetchedAt.toLocal())}'),
+              Text('最近查询 ${format.format(balance.fetchedAt.toLocal())}'),
             ],
           ],
         ),
@@ -273,6 +276,9 @@ class _CampusOverview extends StatelessWidget {
   }
 }
 
+bool get _isAndroid =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
 class _CampusIdentity extends StatelessWidget {
   const _CampusIdentity();
 
@@ -281,15 +287,27 @@ class _CampusIdentity extends StatelessWidget {
     return ListView(
       primary: false,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-      children: const [
-        _CampusSummary(
+      children: [
+        const _CampusSummary(
           tone: _CampusTone.cream,
           title: '打开应用查看身份码',
           icon: Icons.qr_code_rounded,
           details: [Text('需安装对应的 Android 应用')],
         ),
-        SizedBox(height: 16),
-        _IdentityButtons(),
+        const SizedBox(height: 16),
+        const _IdentityButtons(),
+        if (_isAndroid) ...[
+          const SizedBox(height: 16),
+          const _CampusSummary(
+            tone: _CampusTone.neutral,
+            title: '更多快捷入口',
+            icon: Icons.touch_app_outlined,
+            details: [
+              Text('长按桌面上的应用图标，可打开身份码、今日课表或宿舍电量。'),
+              Text('下拉展开快捷设置，点「编辑」，将拼多多身份码或淘宝身份码磁贴拖到常用区域。'),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -473,34 +491,47 @@ class _IdentityButtons extends StatelessWidget {
 
   static const _channel = MethodChannel('newclass/native');
 
-  Future<void> _open(BuildContext context, _IdentityTarget target) async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+  Future<void> _invoke(
+    BuildContext context,
+    _IdentityTarget target, {
+    bool pin = false,
+  }) async {
+    if (!_isAndroid) {
       _showMessage(context, '快递身份码仅支持在 Android 上打开');
       return;
     }
+    final failure = pin
+        ? '无法将${target.label}身份码添加到桌面'
+        : '无法打开${target.label}身份码';
     try {
-      final opened = await _channel.invokeMethod<bool>('openCampusIdentity', {
-        'target': target.name,
-      });
-      if (opened != true && context.mounted) {
-        _showMessage(context, '无法打开${target.label}身份码');
+      final accepted = await _channel.invokeMethod<bool>(
+        pin ? 'pinCampusIdentity' : 'openCampusIdentity',
+        {'target': target.name},
+      );
+      if (!context.mounted) return;
+      if (accepted != true) {
+        _showMessage(context, failure);
+      } else if (pin) {
+        _showMessage(context, '已请求添加${target.label}身份码，请在桌面确认。取消后不会添加。');
       }
     } on PlatformException catch (error) {
       if (!context.mounted) return;
       final message = switch (error.code) {
         'activity_not_found' => '未找到可打开身份码的${target.label}应用',
-        'security_error' => '系统限制打开${target.label}',
-        _ => '无法打开${target.label}身份码',
+        'security_error' => pin ? '请检查「桌面快捷方式」权限' : '系统限制打开${target.label}',
+        'pin_unsupported' => '当前桌面不支持固定快捷方式',
+        _ => failure,
       };
       _showMessage(context, message);
     } on MissingPluginException {
-      if (context.mounted) _showMessage(context, '无法打开${target.label}身份码');
+      if (context.mounted) _showMessage(context, failure);
     }
   }
 
   void _showMessage(BuildContext context, String message) {
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Widget _sourceCard(BuildContext context, _IdentityTarget target) {
@@ -508,7 +539,7 @@ class _IdentityButtons extends StatelessWidget {
     final type = Theme.of(context).textTheme;
     return FilledButton.tonal(
       key: ValueKey('identity-${target.name}'),
-      onPressed: () => _open(context, target),
+      onPressed: () => _invoke(context, target),
       style: FilledButton.styleFrom(
         backgroundColor: colors.panel,
         foregroundColor: colors.ink,
@@ -553,7 +584,22 @@ class _IdentityButtons extends StatelessWidget {
           runSpacing: compact ? gap : 12,
           children: [
             for (final target in _IdentityTarget.values)
-              SizedBox(width: width, child: _sourceCard(context, target)),
+              SizedBox(
+                width: width,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    _sourceCard(context, target),
+                    if (!compact && _isAndroid)
+                      TextButton.icon(
+                        key: ValueKey('pin-identity-${target.name}'),
+                        onPressed: () => _invoke(context, target, pin: true),
+                        icon: const Icon(Icons.add_to_home_screen_rounded),
+                        label: Text('添加${target.label}身份码到桌面'),
+                      ),
+                  ],
+                ),
+              ),
           ],
         );
       },

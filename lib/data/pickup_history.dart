@@ -1,8 +1,28 @@
 import 'dart:convert';
 
+import 'package:campus_bridge/campus_bridge.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'pickup_api.dart';
+
+enum PickupGroup {
+  available,
+  pending,
+  collected;
+
+  static PickupGroup of(int? saved, bool elsewhere) {
+    if (elsewhere || saved == 0) return available;
+    if (saved == 1) return collected;
+    return pending;
+  }
+}
+
+extension PickupGroupForResult on PickupResult {
+  PickupGroup get group => PickupGroup.of(saved, isElsewhere);
+}
+
+String pickupOrderTail(String order) =>
+    order.length <= 6 ? order : order.substring(order.length - 6);
 
 class PickupHistoryEntry {
   const PickupHistoryEntry({
@@ -37,8 +57,18 @@ class PickupHistoryEntry {
     return '状态未知';
   }
 
-  String get orderTail =>
-      orderSn.length <= 6 ? orderSn : orderSn.substring(orderSn.length - 6);
+  PickupGroup get group => PickupGroup.of(saved, isElsewhere);
+  String get orderTail => pickupOrderTail(orderSn);
+
+  PickupResult toResult() => PickupResult(
+    orderSn: orderSn,
+    cabinet: cabinetName.isEmpty && box.isEmpty
+        ? null
+        : PickupCabinet(name: cabinetName, box: box, scene: ''),
+    pickupCode: pickupCode,
+    saved: saved,
+    otherCabinet: otherCabinet,
+  );
 
   factory PickupHistoryEntry.fromJson(Map<String, dynamic> json) {
     final orderSn = '${json['orderSn'] ?? ''}'.trim();
@@ -72,42 +102,54 @@ class PickupHistoryEntry {
   };
 }
 
+// Preferences are cached per Flutter engine. Always reload after taking the
+// shared lock, and keep network requests outside this operation.
+Future<T> withPickupStore<T>(
+  Future<T> Function(SharedPreferences prefs) action,
+) => withCacheLock(() async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.reload();
+  return action(prefs);
+});
+
 class PickupHistoryStore {
   static const key = 'pickup_history';
+  static const lastOrderKey = 'pickup_order_sn';
   static const limit = 10;
 
-  Future<List<PickupHistoryEntry>> load() async {
+  Future<List<PickupHistoryEntry>> load() =>
+      withPickupStore((prefs) async => _read(prefs));
+
+  List<PickupHistoryEntry> _read(SharedPreferences prefs) {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(key);
-      if (raw == null || raw.trim().isEmpty) return const [];
-      final decoded = jsonDecode(raw);
+      final decoded = jsonDecode(prefs.getString(key) ?? '[]');
       if (decoded is! List) return const [];
       final entries = <PickupHistoryEntry>[];
-      for (final item in decoded) {
-        if (item is! Map) continue;
+      for (final item in decoded.whereType<Map<String, dynamic>>()) {
         try {
-          entries.add(
-            PickupHistoryEntry.fromJson(
-              Map<String, dynamic>.from(item),
-            ),
-          );
-        } catch (_) {
-          // Skip corrupt entries instead of discarding the whole history.
+          entries.add(PickupHistoryEntry.fromJson(item));
+        } on FormatException {
+          // Keep the other entries if a record was damaged.
         }
       }
       entries.sort((a, b) => b.queriedAt.compareTo(a.queriedAt));
-      return entries.take(limit).toList(growable: false);
+      final seen = <String>{};
+      return entries.where((e) => seen.add(e.orderSn)).take(limit).toList();
     } catch (_) {
       return const [];
     }
   }
 
-  Future<List<PickupHistoryEntry>> add(
+  Future<List<PickupHistoryEntry>> add(PickupResult result, {DateTime? at}) =>
+      withPickupStore((prefs) => addLocked(prefs, result, at: at));
+
+  /// Also used when completing a watch under the same cache lock.
+  Future<List<PickupHistoryEntry>> addLocked(
+    SharedPreferences prefs,
     PickupResult result, {
     DateTime? at,
+    bool rememberInput = true,
   }) async {
-    final current = await load();
     final entry = PickupHistoryEntry(
       orderSn: result.orderSn,
       cabinetName: result.cabinet?.name ?? '',
@@ -117,20 +159,27 @@ class PickupHistoryStore {
       otherCabinet: result.otherCabinet,
       queriedAt: at ?? DateTime.now(),
     );
-    final next = <PickupHistoryEntry>[
+    final next = [
       entry,
-      ...current.where((item) => item.orderSn != result.orderSn),
-    ].take(limit).toList(growable: false);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      key,
-      jsonEncode(next.map((item) => item.toJson()).toList()),
-    );
+      ..._read(prefs).where((item) => item.orderSn != result.orderSn),
+    ].take(limit).toList();
+    await prefs.setString(key, jsonEncode(next));
+    if (rememberInput) await prefs.setString(lastOrderKey, result.orderSn);
     return next;
   }
 
-  Future<void> clear() async {
-    final prefs = await SharedPreferences.getInstance();
+  Future<void> remove(String orderSn) => withPickupStore((prefs) async {
+    final next = _read(prefs)
+        .where((entry) => entry.orderSn != orderSn)
+        .toList();
+    await prefs.setString(key, jsonEncode(next));
+    if (prefs.getString(lastOrderKey) == orderSn) {
+      await prefs.remove(lastOrderKey);
+    }
+  });
+
+  Future<void> clear() => withPickupStore((prefs) async {
     await prefs.remove(key);
-  }
+    await prefs.remove(lastOrderKey);
+  });
 }

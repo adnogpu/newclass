@@ -11,10 +11,9 @@ import 'data/schedule_service.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
-  final store = SettingsStore(prefs, SecureCredentialStore());
-  await store.load();
-
   final widgets = WidgetPublisher();
+  final store = SettingsStore(prefs, SecureCredentialStore(), widgets: widgets);
+  await store.load();
   final electricityService = ElectricityService(
     api: ElectricityApi(),
     store: store,

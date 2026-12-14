@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:home_widget/home_widget.dart';
+
+import '../reminders.dart';
 import '../models/course.dart';
 import '../models/electricity_balance.dart';
 import '../models/schedule_data.dart';
@@ -16,18 +19,23 @@ class ScheduleWidgetData {
     if (schedule == null) {
       return {'state': 'unsynced'};
     }
-    final start = semesterStart ?? SemesterCalendar.defaultStart(schedule.semester);
+    final start =
+        semesterStart ?? SemesterCalendar.defaultStart(schedule.semester);
     final week = SemesterCalendar.weekForDate(now, start);
     return {
       'state': 'synced',
       'semester': schedule.semester,
       'semesterStart': _isoDate(start),
       'week': week,
+      'maxWeek': schedule.maxWeek,
+      'fetchedAt': schedule.fetchedAt.millisecondsSinceEpoch,
       'courses': schedule.courses
           .map(
             (course) => {
               'name': course.name,
               'room': course.room,
+              'teacher': course.teacher,
+              if (course.colorValue != null) 'color': course.colorValue,
               'day': course.day,
               'start': course.startSection,
               'end': course.endSection,
@@ -84,6 +92,7 @@ class ElectricityWidgetData {
     final minute = fetchedAt.minute.toString().padLeft(2, '0');
     return {
       'state': 'ok',
+      'fetchedAt': fetchedAt.millisecondsSinceEpoch,
       'degree': balance.displayDegree,
       'room': balance.room?.displayName ?? '',
       'build': balance.room?.buildName ?? '',
@@ -139,6 +148,22 @@ class WidgetPublisher {
     await publishElectricity(balance);
   }
 
+  Future<void> setError({required bool schedule, required bool failed}) async {
+    if (!enabled) return;
+    try {
+      final key = schedule ? 'schedule_error' : 'electricity_error';
+      await HomeWidget.saveWidgetData<bool>(key, failed);
+      if (failed) {
+        final provider = schedule ? scheduleProvider : electricityProvider;
+        await HomeWidget.updateWidget(
+          qualifiedAndroidName: '$androidPackage.widget.$provider',
+        );
+      }
+    } catch (_) {
+      // Non-Android builds have no widget host.
+    }
+  }
+
   Future<bool> pinSchedule() => _pin(scheduleProvider);
 
   Future<bool> pinElectricity() => _pin(electricityProvider);
@@ -171,12 +196,11 @@ class WidgetPublisher {
     } catch (_) {
       // Widgets are optional; never break the app because of them.
     }
+    if (key == scheduleKey) await Reminders.schedule();
   }
 }
 
 List<Course> coursesForWidget(ScheduleData schedule, int week, int day) {
-  return schedule
-      .coursesFor(week: week, day: day)
-      .toList(growable: false)
+  return schedule.coursesFor(week: week, day: day).toList(growable: false)
     ..sort((a, b) => a.startSection.compareTo(b.startSection));
 }

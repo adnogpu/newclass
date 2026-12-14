@@ -1,12 +1,22 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:newclass/data/pickup_api.dart';
+import 'package:newclass/data/pickup_watch.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:newclass/features/pickup/pickup_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
 
   testWidgets('shows saved pickup history for quick lookup', (tester) async {
     SharedPreferences.setMockInitialValues({
@@ -35,5 +45,163 @@ void main() {
     expect(find.text('在柜中'), findsOneWidget);
     expect(find.textContaining('尾号 456789'), findsOneWidget);
     expect(find.text('清空'), findsOneWidget);
+    String? copied;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+      return null;
+    });
+    await tester.tap(find.byTooltip('复制订单号'));
+    await tester.pumpAndSettle();
+    expect(copied, '1234567890123456789');
+    await tester.longPress(find.text('二号学生公寓'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('历史订单'), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('pickup_order_sn'), isNull);
+    expect(prefs.getString('pickup_history'), '[]');
+  });
+
+  testWidgets(
+    'explicit paste previews only candidates, cancels, then retries only a failed order',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(420, 1500));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      const collected = '20261214000001';
+      const failed = '20261214000002';
+      const available = '20261214000003';
+      const excluded = '20261214000004';
+      final requests = <String>[];
+      var reads = 0;
+      String? copied;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.getData') {
+          reads++;
+          return {
+            'text':
+                '取件码 246810 电话 13800138000 订单号 $collected\n$failed $available $available $excluded',
+          };
+        }
+        if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+        return null;
+      });
+      final client = MockClient((request) async {
+        expect(request.url.path, '/api/v3/ele/save/info');
+        final order = jsonDecode(request.body)['sn'] as String;
+        requests.add(order);
+        if (order == failed && requests.length == 2) {
+          return http.Response('', 503);
+        }
+        return http.Response(
+          jsonEncode({
+            'code': 200,
+            'data': {
+              'saved': order == collected ? 1 : 0,
+              'code_pick': order == failed ? '456123' : '309618',
+            },
+          }),
+          200,
+        );
+      });
+      await http.runWithClient(() async {
+        await tester.pumpWidget(
+          const MaterialApp(home: Scaffold(body: PickupScreen())),
+        );
+        await tester.pumpAndSettle();
+        expect(reads, 0);
+        await tester.tap(find.text('粘贴识别'));
+        await tester.pumpAndSettle();
+        expect(find.byType(CheckboxListTile), findsNWidgets(4));
+        expect(find.textContaining('13800138000'), findsNothing);
+        expect(find.textContaining('246810'), findsNothing);
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+        expect(requests, isEmpty);
+        await tester.tap(find.text('粘贴识别'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(excluded));
+        await tester.pumpAndSettle();
+        expect(requests, isEmpty);
+        await tester.tap(find.text('确认查询'));
+        await tester.pumpAndSettle();
+        expect(requests, [collected, failed, available]);
+        expect(
+          tester.getTopLeft(find.text('309618')).dy,
+          lessThan(tester.getTopLeft(find.text('外卖已取走')).dy),
+        );
+        expect(find.text('已取订单'), findsOneWidget);
+        await tester.tap(find.byTooltip('复制取件码'));
+        await tester.pumpAndSettle();
+        expect(copied, '309618');
+        await tester.tap(find.text('重试'));
+        await tester.pumpAndSettle();
+        expect(requests, [collected, failed, available, failed]);
+        expect(find.text('309618'), findsOneWidget);
+        expect(find.text('456123'), findsOneWidget);
+        expect(find.text('重试'), findsNothing);
+      }, () => client);
+    },
+  );
+
+  testWidgets('only explicit opt-in creates a visible, cancellable check', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 850));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var enabled = 0;
+    final scheduled = <String>[];
+    var now = DateTime(2026, 12, 14, 10);
+    final watch = PickupWatch(
+      now: () => now,
+      notify: () async => true,
+      enable: () async {
+        enabled++;
+        return true;
+      },
+      schedule: (task, delay) async => scheduled.add(task),
+      unschedule: (task) async => scheduled.remove(task),
+    );
+    final client = MockClient((request) async => http.Response('', 503));
+    await http.runWithClient(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: PickupScreen(watch: watch)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '20261214000008');
+      await tester.tap(find.text('查询'));
+      await tester.pumpAndSettle();
+      expect(enabled, 0);
+      expect(scheduled, isEmpty);
+      await tester.tap(find.textContaining('开启 30 分钟'));
+      await tester.pumpAndSettle();
+      expect(enabled, 1);
+      expect(scheduled, hasLength(1));
+      expect(find.textContaining('检查中'), findsOneWidget);
+      expect(find.textContaining('结束'), findsOneWidget);
+      await tester.tap(find.text('取消检查'));
+      await tester.pumpAndSettle();
+      expect(scheduled, isEmpty);
+      expect(find.textContaining('检查中'), findsNothing);
+      await tester.tap(find.textContaining('开启 30 分钟'));
+      await tester.pumpAndSettle();
+      now = now.add(PickupWatch.interval);
+      await watch.checkDue(
+        (order) async => PickupResult(
+          orderSn: order,
+          cabinet: null,
+          pickupCode: '623150',
+          saved: 0,
+          otherCabinet: '',
+        ),
+      );
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pumpAndSettle();
+      expect(find.text('623150'), findsOneWidget);
+      expect(find.text('重试'), findsNothing);
+      expect(find.textContaining('检查中'), findsNothing);
+    }, () => client);
   });
 }

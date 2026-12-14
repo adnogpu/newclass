@@ -5,8 +5,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
 import '../../data/electricity_api.dart';
+import '../../data/electricity_service.dart';
+import '../../data/pickup_watch.dart';
 import '../../data/schedule_api.dart';
-import '../models/schedule_data.dart';
 import '../storage/settings_store.dart';
 import '../widgets/widget_data.dart';
 
@@ -18,7 +19,11 @@ void backgroundCallbackDispatcher() {
   Workmanager().executeTask((task, inputData) async {
     DartPluginRegistrant.ensureInitialized();
     try {
-      await _refreshWidgets();
+      if (task == PickupWatch.taskName) {
+        await PickupWatch.run();
+      } else if (task == _backgroundTaskName) {
+        await _refreshWidgets();
+      }
     } catch (_) {
       // Keep the previous cache on any failure.
     }
@@ -29,82 +34,53 @@ void backgroundCallbackDispatcher() {
 Future<void> _refreshWidgets() async {
   final prefs = await SharedPreferences.getInstance();
   final widgets = WidgetPublisher();
-  await _refreshScheduleIfDue(prefs);
-  await widgets.publishSchedule(
-    schedule: SettingsStore.readSchedule(prefs),
-    semesterStart: SettingsStore.readSemesterStart(prefs),
-  );
-
-  final roomNo = SettingsStore.readRoomNo(prefs);
-  if (!SettingsStore.isValidRoomNo(roomNo)) return;
-
-  final api = ElectricityApi();
+  final store = SettingsStore(prefs, SecureCredentialStore(), widgets: widgets);
+  await store.load();
   try {
-    var room = SettingsStore.readCachedRoom(prefs);
-    if (room == null || room.roomNo != roomNo) {
-      final resolved = await api.findRoom(roomNo);
-      if (SettingsStore.readRoomNo(prefs) != roomNo) return;
-      room = resolved;
-      await SettingsStore.writeCachedRoom(prefs, room);
+    await _refreshScheduleIfDue(store, widgets);
+    if (!store.hasValidRoom) return;
+    final api = ElectricityApi();
+    try {
+      await ElectricityService(
+        api: api,
+        store: store,
+        widgets: widgets,
+      ).refresh();
+    } finally {
+      api.close();
     }
-    final balance = await api.queryBalance(room);
-    if (SettingsStore.readRoomNo(prefs) != roomNo) return;
-    await SettingsStore.writeCachedBalance(prefs, balance);
-    await widgets.publishElectricity(balance);
   } finally {
-    api.close();
+    store.dispose();
   }
 }
 
-Future<void> _refreshScheduleIfDue(SharedPreferences prefs) async {
-  final now = DateTime.now();
-  final schedule = SettingsStore.readSchedule(prefs);
-  final lastAttempt = DateTime.tryParse(
-    prefs.getString(SettingsStore.scheduleAutoSyncAttemptKey) ?? '',
-  );
-  if (!SettingsStore.scheduleAutoSyncDue(
-    now: now,
-    fetchedAt: schedule?.fetchedAt,
-    lastAttempt: lastAttempt,
-  )) {
+Future<void> _refreshScheduleIfDue(
+  SettingsStore store,
+  WidgetPublisher widgets,
+) async {
+  if (!store.isConfigured ||
+      !SettingsStore.scheduleAutoSyncDue(
+        now: DateTime.now(),
+        fetchedAt: store.originalSchedule?.fetchedAt,
+        lastAttempt: store.scheduleAutoSyncAttempt,
+      )) {
     return;
   }
-
-  final credentials = SecureCredentialStore();
-  String? rawCookies;
-  try {
-    rawCookies = await credentials.readScheduleCookies();
-  } catch (_) {
-    return;
-  }
-  if (rawCookies == null || rawCookies.trim().isEmpty) return;
-
+  final revision = store.revision;
   final api = ScheduleApi();
   try {
-    api.importCookiesJson(rawCookies);
+    final cookies = await store.readScheduleCookies();
+    if (cookies == null || cookies.isEmpty) return;
+    api.importCookiesJson(cookies);
     final data = await api.fetchSchedule();
-    try {
-      await credentials.saveScheduleCookies(api.exportCookiesJson());
-    } catch (_) {}
-    await SettingsStore.writeSchedule(prefs, data);
-
-    final startSemester =
-        prefs.getString(SettingsStore.semesterStartForKey) ?? '';
-    var semesterStart = SettingsStore.readSemesterStart(prefs);
-    if (semesterStart == null || startSemester != data.semester) {
-      semesterStart = SemesterCalendar.defaultStart(data.semester);
-      await prefs.setString(
-        SettingsStore.semesterStartKey,
-        semesterStart.toIso8601String(),
-      );
-      await prefs.setString(SettingsStore.semesterStartForKey, data.semester);
-    }
-    await prefs.setString(
-      SettingsStore.scheduleAutoSyncAttemptKey,
-      now.toIso8601String(),
+    await store.saveSchedule(
+      data,
+      expectedRevision: revision,
+      cookies: api.exportCookiesJson(),
     );
   } catch (_) {
-    // A background refresh is best-effort; keep the cached timetable.
+    // A foreground refresh can renew an expired session.
+    await widgets.setError(schedule: true, failed: true);
   } finally {
     api.close();
   }

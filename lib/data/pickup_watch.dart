@@ -1,0 +1,254 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:workmanager/workmanager.dart';
+
+import '../core/reminders.dart';
+import 'pickup_api.dart';
+import 'pickup_history.dart';
+import 'pickup_orders.dart';
+
+class PickupCheck {
+  const PickupCheck._(this.id, this.order, this.until, this.due);
+
+  final String id;
+  final String order;
+  final DateTime until;
+  final DateTime due;
+
+  // Only random session identifiers and scheduling metadata go to Android.
+  String get _work => 'newclass.pickup.$id.${due.millisecondsSinceEpoch}';
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'order': order,
+    'until': until.millisecondsSinceEpoch,
+    'due': due.millisecondsSinceEpoch,
+  };
+
+  factory PickupCheck._read(Map<String, dynamic> json) {
+    final id = json['id'] as String;
+    final order = json['order'] as String;
+    if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(id) ||
+        !PickupOrders.isCandidate(order)) {
+      throw const FormatException();
+    }
+    return PickupCheck._(
+      id,
+      order,
+      DateTime.fromMillisecondsSinceEpoch(json['until'] as int),
+      DateTime.fromMillisecondsSinceEpoch(json['due'] as int),
+    );
+  }
+}
+
+class PickupWatch {
+  const PickupWatch({
+    this.now = DateTime.now,
+    this.enable = Reminders.enablePickup,
+    this.notify = Reminders.notifyPickup,
+    this.schedule = _schedule,
+    this.unschedule = _unschedule,
+  });
+
+  static const taskName = 'pickup-watch';
+  static const duration = Duration(minutes: 30);
+  static const interval = Duration(minutes: 5);
+  static const limit = 5;
+  static const _key = 'pickup_watch_v1';
+  static int _generation = 0;
+  static final cancellations = ValueNotifier<int>(0);
+
+  final DateTime Function() now;
+  final Future<bool> Function() enable;
+  final Future<bool> Function() notify;
+  final Future<void> Function(String name, Duration delay) schedule;
+  final Future<void> Function(String name) unschedule;
+
+  static Future<void> _schedule(String name, Duration delay) =>
+      Workmanager().registerOneOffTask(
+        name,
+        taskName,
+        // Android's plugin takes whole seconds. Never wake before expiry.
+        initialDelay: Duration(seconds: (delay.inMilliseconds / 1000).ceil()),
+        existingWorkPolicy: ExistingWorkPolicy.keep,
+        constraints: Constraints(networkType: NetworkType.connected),
+      );
+
+  static Future<void> _unschedule(String name) =>
+      Workmanager().cancelByUniqueName(name);
+
+  static Future<void> run() async {
+    final api = PickupApi();
+    try {
+      await const PickupWatch().checkDue(api.query);
+    } finally {
+      api.close();
+    }
+  }
+
+  static Future<void> cancelAll() async {
+    _generation++;
+    await const PickupWatch().cancel();
+    cancellations.value++;
+  }
+
+  List<PickupCheck> _read(SharedPreferences prefs) {
+    final active = <PickupCheck>[];
+    final raw = prefs.getStringList(_key) ?? const [];
+    final time = now();
+    for (final item in raw) {
+      try {
+        final check = PickupCheck._read(jsonDecode(item));
+        if (time.isBefore(check.until) &&
+            check.until.difference(time) <= duration &&
+            check.due.compareTo(check.until) <= 0) {
+          active.add(check);
+        }
+      } catch (_) {
+        // Discard malformed local records without logging their contents.
+      }
+    }
+    return active;
+  }
+
+  Future<void> _save(SharedPreferences prefs, List<PickupCheck> checks) async {
+    final ok = checks.isEmpty
+        ? await prefs.remove(_key)
+        : await prefs.setStringList(_key, checks.map(jsonEncode).toList());
+    if (!ok) throw StateError('无法保存检查状态');
+  }
+
+  Future<List<PickupCheck>> active() => withPickupStore((prefs) async {
+    final checks = _read(prefs);
+    if (checks.length != (prefs.getStringList(_key)?.length ?? 0)) {
+      await _save(prefs, checks);
+    }
+    return checks;
+  });
+
+  Future<bool> start(String order) async {
+    if (!PickupOrders.isCandidate(order)) return false;
+    final generation = _generation;
+    if (!await enable()) return false;
+    return withPickupStore((prefs) async {
+      // The global switch may have been turned off during the permission UI.
+      if (generation != _generation) return false;
+      final checks = _read(prefs);
+      if (checks.any((check) => check.order == order)) return true;
+      if (checks.length >= limit) return false;
+      final random = Random.secure();
+      final id = List.generate(
+        32,
+        (_) => random.nextInt(16).toRadixString(16),
+      ).join();
+      final time = now();
+      final check = PickupCheck._(
+        id,
+        order,
+        time.add(duration),
+        time.add(interval),
+      );
+      await schedule(check._work, interval);
+      await _save(prefs, [...checks, check]);
+      return true;
+    });
+  }
+
+  Future<void> _stop(PickupCheck check) async {
+    try {
+      await unschedule(check._work);
+    } catch (_) {
+      // The session was removed first. Even a late worker cannot revive it.
+    }
+  }
+
+  Future<void> cancel([String? order]) async {
+    final removed = await withPickupStore((prefs) async {
+      final checks = _read(prefs);
+      final removed = checks
+          .where((c) => order == null || c.order == order)
+          .toList();
+      checks.removeWhere(removed.contains);
+      await _save(prefs, checks);
+      return removed;
+    });
+    for (final check in removed) {
+      await _stop(check);
+    }
+  }
+
+  // Multiple one-off tasks may wake together. Reserve each next slot under
+  // the cross-engine lock before starting HTTP, so failures (including process
+  // death) retry only at the next interval. The final wake removes stale data.
+  Future<PickupCheck?> _claim(String id) => withPickupStore((prefs) async {
+    final checks = _read(prefs);
+    final index = checks.indexWhere((c) => c.id == id);
+    if (index < 0) return null;
+    final check = checks[index];
+    final time = now();
+    if (time.isBefore(check.due) || !time.isBefore(check.until)) return null;
+    final next = time.add(interval);
+    final reservation = PickupCheck._(
+      id,
+      check.order,
+      check.until,
+      next.isBefore(check.until) ? next : check.until,
+    );
+    try {
+      await schedule(reservation._work, reservation.due.difference(time));
+      checks[index] = reservation;
+    } catch (_) {
+      // Don't advertise an active watch when WorkManager cannot run it.
+      checks.removeAt(index);
+      await _save(prefs, checks);
+      return null;
+    }
+    await _save(prefs, checks);
+    return reservation;
+  });
+
+  Future<void> checkDue(Future<PickupResult> Function(String) query) async {
+    for (final check in await active()) {
+      if (now().isBefore(check.due)) continue;
+      final reservation = await _claim(check.id);
+      if (reservation == null) continue;
+      try {
+        final result = await query(check.order);
+        if (result.group != PickupGroup.pending) {
+          await record(result, reservation: reservation);
+        }
+      } catch (_) {
+        // Transient failures and orders not yet found keep their next check.
+      }
+    }
+  }
+
+  /// A manual refresh may also be the first observation of an arrival.
+  /// Compare session and reservation after HTTP, before any writes or alerts.
+  Future<void> record(PickupResult result, {PickupCheck? reservation}) async {
+    final stopped = await withPickupStore((prefs) async {
+      final checks = _read(prefs);
+      final check = checks.where((c) => c.order == result.orderSn).firstOrNull;
+      if (reservation != null && check?._work != reservation._work) return null;
+      await PickupHistoryStore().addLocked(
+        prefs,
+        result,
+        at: now(),
+        rememberInput: reservation == null,
+      );
+      if (check == null || result.group == PickupGroup.pending) return null;
+      final arrived = result.group == PickupGroup.available;
+      if (arrived && now().isBefore(check.until) && !await notify()) {
+        // A transient notification failure can retry within the same window.
+        return null;
+      }
+      checks.remove(check);
+      await _save(prefs, checks);
+      return check;
+    });
+    if (stopped != null) await _stop(stopped);
+  }
+}

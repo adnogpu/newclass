@@ -10,6 +10,8 @@ import '../../core/storage/settings_store.dart';
 import '../../core/widgets/widget_data.dart';
 import '../../data/update_service.dart';
 import '../update/update_dialog.dart';
+import 'reminder_preferences.dart';
+import 'widget_preferences.dart';
 
 const _nativeChannel = MethodChannel('newclass/native');
 
@@ -117,6 +119,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _SemesterInfo(schedule: store.schedule),
               ],
             ),
+            const SizedBox(height: 10),
+            const ReminderPreferences(),
             const SizedBox(height: 14),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 4),
@@ -127,6 +131,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onScheduleTap: () => _pinWidget(context, schedule: true),
               onElectricityTap: () => _pinWidget(context, schedule: false),
             ),
+            const SizedBox(height: 10),
+            const WidgetPreferences(),
             const SizedBox(height: 10),
             _SettingsPanel(
               title: '应用版本',
@@ -157,12 +163,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       validator: (value) => value.trim().isEmpty ? '请输入教务账号' : null,
     );
     if (value == null || !context.mounted) return;
-    final widgets = context.read<WidgetPublisher>();
     await store.updateAccount(value);
-    await widgets.publishSchedule(
-      schedule: store.schedule,
-      semesterStart: store.semesterStart,
-    );
   }
 
   Future<void> _editPassword(BuildContext context, SettingsStore store) async {
@@ -190,14 +191,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
     if (value == null || !context.mounted) return;
     if (value == store.roomNo) return;
-    final widgets = context.read<WidgetPublisher>();
     await store.updateRoomNo(value);
-    await store.clearBalance();
-    await widgets.publishElectricity(null);
-    await widgets.publishSchedule(
-      schedule: store.schedule,
-      semesterStart: store.semesterStart,
-    );
   }
 
   Future<void> _pickSemesterStart(
@@ -214,12 +208,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       helpText: '开学日期',
     );
     if (picked == null || !context.mounted) return;
-    final widgets = context.read<WidgetPublisher>();
     await store.setSemesterStart(picked);
-    await widgets.publishSchedule(
-      schedule: store.schedule,
-      semesterStart: store.semesterStart,
-    );
   }
 
   Future<void> _pinWidget(
@@ -698,7 +687,7 @@ class _WidgetPreview extends CustomPainter {
       label('↻', 104.5, 11, 11, accent, bold: true);
       label('188.78', 8, 30, 21, ink, bold: true);
       label('度', 78, 33, 9, accent, bold: true);
-      label('07:42 更新', 10, 45, 6.5, sub);
+      label('07:42 查询', 10, 45, 6.5, sub);
       label('杏园 3 栋', 10, 61, 8, ink, bold: true);
       label('2 层 · 206 室', 10, 71, 6.5, sub);
       _cat(canvas, const Offset(96, 41), 1.65);

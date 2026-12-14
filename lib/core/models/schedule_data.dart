@@ -11,6 +11,30 @@ class ScheduleSlot {
   final List<int> sections;
   final String timeRange;
 
+  static const fallback = [
+    ScheduleSlot(label: '1,2节', sections: [1, 2], timeRange: ''),
+    ScheduleSlot(label: '3,4节', sections: [3, 4], timeRange: ''),
+    ScheduleSlot(label: '5,6节', sections: [5, 6], timeRange: ''),
+    ScheduleSlot(label: '7,8节', sections: [7, 8], timeRange: ''),
+    ScheduleSlot(label: '9,10节', sections: [9, 10], timeRange: ''),
+  ];
+
+  static String rangeFor(List<ScheduleSlot> slots, List<int> sections) {
+    if (sections.isEmpty) return '';
+    final first = slots
+        .where((s) => s.sections.contains(sections.first))
+        .firstOrNull;
+    final last = slots
+        .where((s) => s.sections.contains(sections.last))
+        .firstOrNull;
+    final start = first?.timeRange.split('-');
+    final end = last?.timeRange.split('-');
+    if (start == null || end == null || start.length != 2 || end.length != 2) {
+      return '';
+    }
+    return '${start.first.trim()}-${end.last.trim()}';
+  }
+
   Map<String, dynamic> toJson() => {
     'label': label,
     'sections': sections,
@@ -37,17 +61,10 @@ class ScheduleData {
     required this.notes,
     required this.fetchedAt,
     this.currentWeekHint,
+    this.weekCount = 0,
   });
 
-  static const weekdayNames = [
-    '星期一',
-    '星期二',
-    '星期三',
-    '星期四',
-    '星期五',
-    '星期六',
-    '星期日',
-  ];
+  static const weekdayNames = ['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'];
 
   final String semester;
   final String timeModeId;
@@ -58,8 +75,11 @@ class ScheduleData {
   final DateTime fetchedAt;
   final int? currentWeekHint;
 
+  /// Keep the semester navigable when hiding or moving its final lesson.
+  final int weekCount;
+
   int get maxWeek {
-    var max = 0;
+    var max = weekCount;
     for (final course in courses) {
       for (final week in course.weeks) {
         if (week > max) max = week;
@@ -85,6 +105,7 @@ class ScheduleData {
     'notes': notes,
     'fetchedAt': fetchedAt.toIso8601String(),
     if (currentWeekHint != null) 'currentWeekHint': currentWeekHint,
+    if (weekCount > 0) 'weekCount': weekCount,
   };
 
   factory ScheduleData.fromJson(Map<String, dynamic> json) => ScheduleData(
@@ -107,6 +128,7 @@ class ScheduleData {
     fetchedAt:
         DateTime.tryParse('${json['fetchedAt'] ?? ''}') ?? DateTime.now(),
     currentWeekHint: (json['currentWeekHint'] as num?)?.toInt(),
+    weekCount: (json['weekCount'] as num?)?.toInt() ?? 0,
   );
 }
 

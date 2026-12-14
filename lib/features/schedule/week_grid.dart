@@ -1,111 +1,5 @@
 part of 'schedule_screen.dart';
 
-class _CourseEntry {
-  const _CourseEntry(this.course, this.start, this.end);
-
-  final Course course;
-  final int start;
-  final int end;
-}
-
-class _PlacedCourse {
-  const _PlacedCourse({
-    required this.day,
-    required this.course,
-    required this.start,
-    required this.end,
-    required this.column,
-    required this.columns,
-  });
-
-  final int day;
-  final Course course;
-  final int start;
-  final int end;
-  final int column;
-  final int columns;
-}
-
-List<_PlacedCourse> _layoutDay(
-  int day,
-  List<Course> courses,
-  List<ScheduleSlot> slots,
-) {
-  if (courses.isEmpty) return const [];
-  final entries =
-      courses
-          .map(
-            (course) => _CourseEntry(
-              course,
-              _slotIndexFor(course.startSection, slots),
-              _slotIndexFor(course.endSection, slots),
-            ),
-          )
-          .toList()
-        ..sort((a, b) {
-          final start = a.start.compareTo(b.start);
-          return start != 0 ? start : a.end.compareTo(b.end);
-        });
-
-  final result = <_PlacedCourse>[];
-  var cluster = <_CourseEntry>[];
-  var clusterEnd = -1;
-
-  void flush() {
-    if (cluster.isEmpty) return;
-    final columnEnds = <int>[];
-    final columns = <int>[];
-    for (final entry in cluster) {
-      var column = 0;
-      while (column < columnEnds.length && columnEnds[column] >= entry.start) {
-        column++;
-      }
-      if (column == columnEnds.length) {
-        columnEnds.add(entry.end);
-      } else {
-        columnEnds[column] = entry.end;
-      }
-      columns.add(column);
-    }
-    final columnCount = math.max(1, columnEnds.length);
-    for (var index = 0; index < cluster.length; index++) {
-      result.add(
-        _PlacedCourse(
-          day: day,
-          course: cluster[index].course,
-          start: cluster[index].start,
-          end: cluster[index].end,
-          column: columns[index],
-          columns: columnCount,
-        ),
-      );
-    }
-    cluster = <_CourseEntry>[];
-  }
-
-  for (final entry in entries) {
-    if (cluster.isEmpty || entry.start <= clusterEnd) {
-      cluster.add(entry);
-      clusterEnd = math.max(clusterEnd, entry.end);
-    } else {
-      flush();
-      clusterEnd = entry.end;
-      cluster.add(entry);
-    }
-  }
-  flush();
-  return result;
-}
-
-int _slotIndexFor(int section, List<ScheduleSlot> slots) {
-  for (var index = 0; index < slots.length; index++) {
-    if (slots[index].sections.contains(section)) return index;
-  }
-  if (slots.isEmpty) return 0;
-  final fallback = section <= 0 ? 0 : ((section - 1) / 2).floor();
-  return fallback.clamp(0, slots.length - 1);
-}
-
 class _WeekGrid extends StatefulWidget {
   const _WeekGrid({
     required this.start,
@@ -158,7 +52,7 @@ class _WeekGridState extends State<_WeekGrid> {
         : -1;
     final byDay = [
       for (var day = 1; day <= 7; day++)
-        _layoutDay(
+        layoutScheduleDay(
           day,
           widget.courses.where((course) => course.day == day).toList(),
           slots,
@@ -345,17 +239,40 @@ class _WeekGridState extends State<_WeekGrid> {
                                     top: 0,
                                     bottom: 0,
                                     width: widths[i],
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        color: i == today
-                                            ? colors.primary.withValues(
-                                                alpha: 0.045,
-                                              )
-                                            : null,
-                                        border: Border(
-                                          left: BorderSide(
-                                            color: colors.outlineVariant
-                                                .withValues(alpha: .55),
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onLongPressStart: (details) {
+                                        final index =
+                                            (details.localPosition.dy / row)
+                                                .floor()
+                                                .clamp(0, slots.length - 1);
+                                        final start =
+                                            context
+                                                .read<SettingsStore>()
+                                                .semesterStart ??
+                                            widget.start;
+                                        openScheduleEditor(
+                                          context,
+                                          week: SemesterCalendar.weekForDate(
+                                            widget.start,
+                                            start,
+                                          ),
+                                          day: i + 1,
+                                          slot: slots[index],
+                                        );
+                                      },
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: i == today
+                                              ? colors.primary.withValues(
+                                                  alpha: 0.045,
+                                                )
+                                              : null,
+                                          border: Border(
+                                            left: BorderSide(
+                                              color: colors.outlineVariant
+                                                  .withValues(alpha: .55),
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -436,13 +353,18 @@ class _CourseBlock extends StatelessWidget {
                   ),
                 ),
               ),
-              if (course.room.isNotEmpty)
-                Text(
-                  course.room,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: tone.ink, fontSize: 11, height: 1.4),
-                ),
+              for (final text in [course.room, course.note])
+                if (text.isNotEmpty)
+                  Text(
+                    text,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: tone.ink,
+                      fontSize: 11,
+                      height: 1.4,
+                    ),
+                  ),
             ],
           ),
         ),

@@ -11,6 +11,10 @@ class Course {
     this.flag = '',
     this.timeLabel = '',
     this.timeRange = '',
+    this.note = '',
+    this.colorValue,
+    this.editId = '',
+    this.movedFromWeek,
   });
 
   final String name;
@@ -24,6 +28,45 @@ class Course {
   final String flag;
   final String timeLabel;
   final String timeRange;
+  final String note;
+  final int? colorValue;
+
+  /// Identifies the series even after renaming it or moving one occurrence.
+  final String editId;
+  final int? movedFromWeek;
+
+  Course copyWith({
+    String? name,
+    String? teacher,
+    String? room,
+    int? day,
+    List<int>? sections,
+    List<int>? weeks,
+    String? flag,
+    String? timeLabel,
+    String? timeRange,
+    String? note,
+    int? colorValue,
+    bool clearColor = false,
+    String? editId,
+    int? movedFromWeek,
+  }) => Course(
+    name: name ?? this.name,
+    teacher: teacher ?? this.teacher,
+    room: room ?? this.room,
+    day: day ?? this.day,
+    sections: sections ?? this.sections,
+    weeks: weeks ?? this.weeks,
+    rawWeeks: weeks == null && sections == null ? rawWeeks : '',
+    rawPeriod: sections == null ? rawPeriod : '',
+    flag: flag ?? this.flag,
+    timeLabel: timeLabel ?? this.timeLabel,
+    timeRange: timeRange ?? this.timeRange,
+    note: note ?? this.note,
+    colorValue: clearColor ? null : colorValue ?? this.colorValue,
+    editId: editId ?? this.editId,
+    movedFromWeek: movedFromWeek ?? this.movedFromWeek,
+  );
 
   int get startSection =>
       sections.isEmpty ? 0 : sections.reduce((a, b) => a < b ? a : b);
@@ -49,6 +92,10 @@ class Course {
     'flag': flag,
     'timeLabel': timeLabel,
     'timeRange': timeRange,
+    if (note.isNotEmpty) 'note': note,
+    if (colorValue != null) 'colorValue': colorValue,
+    if (editId.isNotEmpty) 'editId': editId,
+    if (movedFromWeek != null) 'movedFromWeek': movedFromWeek,
   };
 
   factory Course.fromJson(Map<String, dynamic> json) => Course(
@@ -63,6 +110,10 @@ class Course {
     flag: '${json['flag'] ?? ''}',
     timeLabel: '${json['timeLabel'] ?? ''}',
     timeRange: '${json['timeRange'] ?? ''}',
+    note: '${json['note'] ?? ''}',
+    colorValue: (json['colorValue'] as num?)?.toInt(),
+    editId: '${json['editId'] ?? ''}',
+    movedFromWeek: (json['movedFromWeek'] as num?)?.toInt(),
   );
 
   static List<int> _intList(Object? value) {

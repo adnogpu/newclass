@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/models/course.dart';
 import '../../core/models/schedule_data.dart';
+import '../../core/schedule/today_agenda.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
 import '../../core/ui/campus_drawing.dart';
@@ -14,6 +15,7 @@ import '../../data/captcha_ocr.dart';
 import '../../data/schedule_api.dart';
 import '../../data/schedule_service.dart';
 import 'captcha_sheet.dart';
+import 'schedule_tools.dart';
 
 part 'week_grid.dart';
 part 'day_agenda.dart';
@@ -25,6 +27,39 @@ double scheduleCourseLeft({
   required int column,
   required int columns,
 }) => (day - 1) * dayWidth + column * (dayWidth / columns) + 2;
+
+/// Only open a reminder that still matches the current account's timetable.
+Future<void> showReminderCourse(BuildContext context, Uri uri) async {
+  final store = context.read<SettingsStore>();
+  final data = store.schedule;
+  final start = store.semesterStart;
+  final params = uri.queryParameters;
+  if (data == null || start == null || params['semester'] != data.semester) {
+    return;
+  }
+  final date = DateTime.tryParse(params['date'] ?? '');
+  if (date == null || date.isBefore(start)) return;
+  final week = SemesterCalendar.weekForDate(date, start);
+  if (week > data.maxWeek ||
+      params['week'] != '$week' ||
+      params['day'] != '${date.weekday}') {
+    return;
+  }
+  for (final course in data.coursesFor(week: week, day: date.weekday)) {
+    if (course.name == params['name'] &&
+        course.teacher == params['teacher'] &&
+        course.room == params['room'] &&
+        '${course.startSection}' == params['start'] &&
+        '${course.endSection}' == params['end']) {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (_) => _CourseDetails(course: course, week: week),
+      );
+      return;
+    }
+  }
+}
 
 class ScheduleScreen extends StatefulWidget {
   const ScheduleScreen({
@@ -42,14 +77,6 @@ class ScheduleScreen extends StatefulWidget {
 
 class _ScheduleScreenState extends State<ScheduleScreen>
     with WidgetsBindingObserver {
-  static const _fallbackSlots = [
-    ScheduleSlot(label: '1,2节', sections: [1, 2], timeRange: ''),
-    ScheduleSlot(label: '3,4节', sections: [3, 4], timeRange: ''),
-    ScheduleSlot(label: '5,6节', sections: [5, 6], timeRange: ''),
-    ScheduleSlot(label: '7,8节', sections: [7, 8], timeRange: ''),
-    ScheduleSlot(label: '9,10节', sections: [9, 10], timeRange: ''),
-  ];
-
   late final SettingsStore _store;
   late final ScheduleService _scheduleService;
   Timer? _clock;
@@ -72,16 +99,30 @@ class _ScheduleScreenState extends State<ScheduleScreen>
     _lastSchedule = _store.schedule;
     _store.addListener(_onStoreChanged);
     WidgetsBinding.instance.addObserver(this);
-    _clock = Timer.periodic(const Duration(minutes: 1), (_) => _refreshClock());
+    _scheduleTick(_previous);
+  }
+
+  void _scheduleTick(DateTime now) {
+    _clock?.cancel();
+    final elapsed = Duration(
+      seconds: now.second,
+      milliseconds: now.millisecond,
+    );
+    _clock = Timer(const Duration(minutes: 1) - elapsed, _refreshClock);
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refreshClock();
+    if (state == AppLifecycleState.resumed) {
+      _refreshClock();
+    } else if (state == AppLifecycleState.paused) {
+      _clock?.cancel();
+    }
   }
 
   void _refreshClock() {
     final now = widget.now();
+    _scheduleTick(now);
     if (_showToday || !DateUtils.isSameDay(_previous, now)) {
       setState(() {
         if (_week == _store.currentWeek(_previous)) {
@@ -124,7 +165,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
 
   List<ScheduleSlot> get _slots {
     final slots = _store.schedule?.slots ?? const <ScheduleSlot>[];
-    return slots.isEmpty ? _fallbackSlots : slots;
+    return slots.isEmpty ? ScheduleSlot.fallback : slots;
   }
 
   List<Course> get _weekCourses =>
@@ -143,6 +184,9 @@ class _ScheduleScreenState extends State<ScheduleScreen>
     if (_syncing) return;
     setState(() => _syncing = true);
     var begun = false;
+    var succeeded = false;
+    var cancelled = false;
+    final revision = _store.revision;
     try {
       await _scheduleService.begin();
       begun = true;
@@ -185,7 +229,10 @@ class _ScheduleScreenState extends State<ScheduleScreen>
             challenge,
             notice: notice,
           );
-          if (answer == null) return;
+          if (answer == null) {
+            cancelled = true;
+            return;
+          }
           try {
             data = await _scheduleService.loginAndSync(
               challenge: challenge,
@@ -198,6 +245,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
         }
       }
       if (data != null) {
+        succeeded = true;
         _snack('课表已同步');
       }
     } on LoginException catch (error) {
@@ -207,6 +255,9 @@ class _ScheduleScreenState extends State<ScheduleScreen>
     } catch (_) {
       _snack('同步失败，请稍后重试');
     } finally {
+      if (!succeeded && !cancelled && _store.revision == revision) {
+        await _scheduleService.widgets.setError(schedule: true, failed: true);
+      }
       if (begun) {
         try {
           await _scheduleService.end();
@@ -245,13 +296,13 @@ class _ScheduleScreenState extends State<ScheduleScreen>
     if (mounted && selected != null) setState(() => _week = selected);
   }
 
-  void _showCourse(Course course) => showModalBottomSheet<void>(
+  void _showCourse(Course course, int week) => showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    builder: (_) => _CourseDetails(course: course),
+    builder: (_) => _CourseDetails(course: course, week: week),
   );
 
-  Widget _emptySchedule(BuildContext context, {required bool today}) {
+  Widget _emptySchedule(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return SingleChildScrollView(
@@ -268,9 +319,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               IconBadge(
-                icon: today
-                    ? Icons.event_available_rounded
-                    : Icons.event_note_rounded,
+                icon: Icons.event_note_rounded,
                 size: 46,
                 radius: 17,
                 color: colors.onTertiaryContainer,
@@ -282,14 +331,10 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      today
-                          ? '今天没有课程'
-                          : _syncing
-                          ? '正在同步课表…'
-                          : '尚未同步课表',
+                      _syncing ? '正在同步课表…' : '尚未同步课表',
                       style: theme.textTheme.titleMedium,
                     ),
-                    if (!today && !_syncing) ...[
+                    if (!_syncing) ...[
                       const SizedBox(height: 8),
                       FilledButton.tonal(
                         onPressed: _sync,
@@ -311,8 +356,14 @@ class _ScheduleScreenState extends State<ScheduleScreen>
     final now = widget.now();
     final current = _store.currentWeek(now);
     final schedule = _store.schedule;
-    final today = [...?schedule?.coursesFor(week: current, day: now.weekday)]
-      ..sort((a, b) => a.startSection.compareTo(b.startSection));
+    final agenda = schedule == null
+        ? null
+        : TodayAgenda(
+            schedule: schedule,
+            semesterStart:
+                _store.semesterStart ?? SemesterCalendar.mondayOf(now),
+            now: now,
+          );
     final colors = Theme.of(context).colorScheme;
     final hasData = schedule != null;
     final first = _weekStart(now);
@@ -337,20 +388,19 @@ class _ScheduleScreenState extends State<ScheduleScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_showToday) ...[
+          if (_showToday)
             _TodayHeader(
               now: now,
-              week: current,
-              courses: today,
-              sync: sync,
-              hasSchedule: hasData,
-            ),
-            if (today.isNotEmpty)
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 8, 20, 0),
-                child: SectionLabel(text: '今日日程'),
+              agenda: agenda,
+              sync: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ScheduleTools(week: current, day: now.weekday),
+                  sync,
+                ],
               ),
-          ] else
+            )
+          else
             Container(
               margin: const EdgeInsets.fromLTRB(20, 12, 20, 8),
               padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
@@ -405,6 +455,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                             ),
                           ),
                         ),
+                      ScheduleTools(week: _week, day: now.weekday),
                       sync,
                     ],
                   ),
@@ -433,27 +484,24 @@ class _ScheduleScreenState extends State<ScheduleScreen>
               ),
             ),
           Expanded(
-            child: !hasData
-                ? _emptySchedule(context, today: false)
+            child: agenda == null
+                ? _emptySchedule(context)
                 : IndexedStack(
                     index: _showToday ? 0 : 1,
                     sizing: StackFit.expand,
                     children: [
-                      if (today.isEmpty)
-                        _emptySchedule(context, today: true)
-                      else
-                        _DayAgenda(
-                          now: now,
-                          courses: today,
-                          onOpen: _showCourse,
-                        ),
+                      _DayAgenda(
+                        key: ValueKey(DateUtils.dateOnly(now)),
+                        agenda: agenda,
+                        onOpen: _showCourse,
+                      ),
                       ColoredBox(
                         color: colors.surfaceContainerLowest,
                         child: _WeekGrid(
                           start: first,
                           slots: _slots,
                           courses: _weekCourses,
-                          onOpen: _showCourse,
+                          onOpen: (course) => _showCourse(course, _week),
                           now: now,
                         ),
                       ),
@@ -469,16 +517,8 @@ class _ScheduleScreenState extends State<ScheduleScreen>
 const _days = ['一', '二', '三', '四', '五', '六', '日'];
 
 // Keep a course's ink and paper colours consistent across both views and its sheet.
-({Color paper, Color ink}) _courseColors(BuildContext context, Course course) {
-  const swatches = [
-    (0xFFDFE9FF, 0xFF2548A0, 0xFF233762, 0xFFCEE0FF),
-    (0xFFDAF0E7, 0xFF125E4D, 0xFF173E37, 0xFFB0EDDA),
-    (0xFFFFE5D4, 0xFF933E18, 0xFF513123, 0xFFFFD1AE),
-    (0xFFEAE3FC, 0xFF594499, 0xFF3A2F58, 0xFFE0D1FF),
-    (0xFFFFE1E9, 0xFF8F3553, 0xFF502C3E, 0xFFFFCADB),
-    (0xFFFAEDBC, 0xFF765414, 0xFF483E22, 0xFFFFE59F),
-  ];
-  final s = swatches[course.name.hashCode % swatches.length];
-  final dark = Theme.of(context).brightness == Brightness.dark;
-  return (paper: Color(dark ? s.$3 : s.$1), ink: Color(dark ? s.$4 : s.$2));
-}
+({Color paper, Color ink}) _courseColors(BuildContext context, Course course) =>
+    scheduleCourseColors(
+      course,
+      dark: Theme.of(context).brightness == Brightness.dark,
+    );

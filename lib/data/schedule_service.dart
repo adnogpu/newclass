@@ -16,10 +16,12 @@ class ScheduleService {
   final ScheduleApi Function() _apiFactory;
 
   ScheduleApi? _api;
+  int? _sessionRevision;
   bool _dailySyncInProgress = false;
 
   Future<void> begin() async {
     await end();
+    _sessionRevision = store.revision;
     final api = _apiFactory();
     final raw = await store.readScheduleCookies();
     if (raw != null && raw.isNotEmpty) {
@@ -33,8 +35,7 @@ class ScheduleService {
     if (api == null || !api.hasCookies) return null;
     try {
       final data = await api.fetchSchedule();
-      await store.saveScheduleCookies(api.exportCookiesJson());
-      await _save(data);
+      await _save(data, api, _sessionRevision!);
       return data;
     } on ScheduleSessionExpiredException {
       return null;
@@ -56,6 +57,7 @@ class ScheduleService {
     )) {
       return false;
     }
+    final revision = store.revision;
     _dailySyncInProgress = true;
     ScheduleApi? api;
     try {
@@ -74,11 +76,18 @@ class ScheduleService {
         }
       }
       data ??= await _silentLoginAndFetch(api);
-      if (data == null) return false;
-      await store.saveScheduleCookies(api.exportCookiesJson());
-      await _save(data);
+      if (data == null) {
+        if (revision == store.revision) {
+          await widgets.setError(schedule: true, failed: true);
+        }
+        return false;
+      }
+      await _save(data, api, revision);
       return true;
     } catch (_) {
+      if (revision == store.revision) {
+        await widgets.setError(schedule: true, failed: true);
+      }
       return false;
     } finally {
       api?.close();
@@ -128,9 +137,8 @@ class ScheduleService {
       captchaUid: challenge.uid,
       answer: answer,
     );
-    await store.saveScheduleCookies(api.exportCookiesJson());
     final data = await api.fetchSchedule();
-    await _save(data);
+    await _save(data, api, _sessionRevision!);
     return data;
   }
 
@@ -147,11 +155,11 @@ class ScheduleService {
     return api;
   }
 
-  Future<void> _save(ScheduleData data) async {
-    await store.saveSchedule(data);
-    await widgets.publishSchedule(
-      schedule: data,
-      semesterStart: store.semesterStart,
-    );
-  }
+  Future<void> _save(ScheduleData data, ScheduleApi api, int revision) =>
+      store.saveSchedule(
+        data,
+        expectedRevision: revision,
+        cookies: api.exportCookiesJson(),
+        publisher: widgets,
+      );
 }

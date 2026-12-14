@@ -2,11 +2,13 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/models/electricity_history.dart';
 import '../../core/models/room_ref.dart';
 import '../../core/ui/app_ui.dart';
 import '../../core/storage/settings_store.dart';
 import '../../data/electricity_api.dart';
 import '../../data/electricity_service.dart';
+import 'widgets/electricity_history_card.dart';
 import 'widgets/electricity_summary_card.dart';
 
 class ElectricityScreen extends StatefulWidget {
@@ -183,11 +185,19 @@ class _ElectricityScreenState extends State<ElectricityScreen>
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final balance = _store.balance;
-    final fetchedAt = balance?.fetchedAt.toLocal();
-    final timeFormat = DateUtils.isSameDay(fetchedAt, DateTime.now())
-        ? 'HH:mm'
-        : 'yyyy-MM-dd HH:mm';
+    final cached = context.watch<SettingsStore>().electricityHistory;
+    final room = _store.resolvedRoom ?? _store.balance?.room;
+    final key = ElectricityHistory.keyFor(room);
+    final balance = ElectricityHistory.keyFor(_store.balance?.room) == key
+        ? _store.balance
+        : null;
+    final history = cached.roomKey == key ? cached : const ElectricityHistory();
+    final now = DateTime.now();
+    final queried = history.lastQueriedAt ?? balance?.fetchedAt.toLocal();
+    final changed = history.lastChangedAt;
+    String time(DateTime at) =>
+        DateFormat(DateUtils.isSameDay(at, now) ? 'HH:mm' : 'yyyy-MM-dd HH:mm')
+            .format(at);
 
     return Material(
       color: scheme.surface,
@@ -209,13 +219,13 @@ class _ElectricityScreenState extends State<ElectricityScreen>
               ],
               ElectricitySummaryCard(
                 balance: balance,
-                room: balance?.room ?? _store.resolvedRoom,
+                room: room,
                 roomLabel: _store.roomNo.isEmpty
                     ? '未设置房间'
                     : '房间 ${_store.roomNo}',
-                updatedLabel: fetchedAt == null
+                updatedLabel: queried == null
                     ? ''
-                    : '${_error != null || _loading ? '上次记录' : '更新于'} ${DateFormat(timeFormat).format(fetchedAt)}',
+                    : '最近查询  ${time(queried)}\n最近发现变化  ${changed == null ? '暂无' : time(changed)}',
                 loading: _loading,
                 onRefresh: _refresh,
               ),
@@ -251,6 +261,14 @@ class _ElectricityScreenState extends State<ElectricityScreen>
                       ],
                     ),
                   ),
+                ),
+              ],
+              if (queried != null) ...[
+                const SizedBox(height: 12),
+                ElectricityHistoryCard(
+                  key: ValueKey(key),
+                  history: history,
+                  now: now,
                 ),
               ],
             ],

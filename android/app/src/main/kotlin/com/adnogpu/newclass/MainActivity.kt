@@ -1,7 +1,9 @@
 package com.adnogpu.newclass
 
 import android.app.AlarmManager
-import android.content.ActivityNotFoundException
+import android.Manifest
+import android.content.pm.PackageManager
+import com.adnogpu.newclass.reminders.Reminders
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -23,6 +25,7 @@ class MainActivity : FlutterActivity() {
         super.onResume()
         // Reconcile missed midnight/end-of-lesson alarms without a network sync.
         sendBroadcast(TodayScheduleWidgetProvider.refreshIntent(this))
+        Reminders.refreshSchedule(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -78,9 +81,21 @@ class MainActivity : FlutterActivity() {
                             result.error("version_failed", error.message, null)
                         }
                     }
-                    "openCampusIdentity" -> {
-                        val args = call.arguments as? Map<*, *>
-                        openCampusIdentity(args?.get("target") as? String, result)
+                    "openCampusIdentity", "pinCampusIdentity" -> CampusShortcuts.handle(this, call, result)
+                    "saveExport" -> saveExport(call.argument("name"), call.argument("bytes"), result)
+                    "requestNotifications" -> requestNotifications(result)
+                    "notificationSettings" -> {
+                        val channel = Reminders.status(this)["channelId"] as? String
+                        val action = if (channel != null) Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
+                            else Settings.ACTION_APP_NOTIFICATION_SETTINGS
+                        try {
+                            startActivity(Intent(action)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                .putExtra(Settings.EXTRA_CHANNEL_ID, channel))
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
                     }
                     "openAppSettings" -> {
                         try {
@@ -103,28 +118,49 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    private fun openCampusIdentity(target: String?, result: MethodChannel.Result) {
-        val (targetPackage, uri) = when (target) {
-            "pinduoduo" ->
-                "com.xunmeng.pinduoduo" to "pinduoduo://com.xunmeng.pinduoduo/mdkd/package?tab=ID_CODE"
-            "taobao" ->
-                "com.taobao.taobao" to
-                    ("taobao://m.taobao.com/tbopen/index.html?h5Url=" +
-                        "https%3A%2F%2Fpages-fast.m.taobao.com%2Fwow%2Fz%2Funiapp%2F1011717" +
-                        "%2Flast-mile-fe%2Fend-collect-platform%2Fidentity-code%3Fx-ssr%3Dtrue")
-            else -> {
-                result.error("bad_args", "invalid campus identity target", null)
-                return
-            }
-        }
-        try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(targetPackage)
-            startActivity(intent)
+    private var notificationRequest: MethodChannel.Result? = null
+    private var exportRequest: Pair<ByteArray, MethodChannel.Result>? = null
+
+    private fun requestNotifications(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
             result.success(true)
-        } catch (_: ActivityNotFoundException) {
-            result.error("activity_not_found", "identity activity unavailable", null)
-        } catch (_: SecurityException) {
-            result.error("security_error", "identity activity blocked", null)
+        } else if (notificationRequest != null) {
+            result.success(false)
+        } else {
+            notificationRequest = result
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2003)
+        }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grants: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, grants)
+        if (code == 2003) {
+            notificationRequest?.success(grants.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+            notificationRequest = null
+        }
+    }
+
+    private fun saveExport(name: String?, bytes: ByteArray?, result: MethodChannel.Result) {
+        val mime = when (name?.substringAfterLast('.')) {
+            "ics" -> "text/calendar"
+            "png" -> "image/png"
+            else -> return result.error("format", "不支持的文件类型", null)
+        }
+        if (bytes == null || bytes.isEmpty() || exportRequest != null) {
+            return result.error("export", "无法保存课表", null)
+        }
+        exportRequest = bytes to result
+        try {
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = mime
+                putExtra(Intent.EXTRA_TITLE, name)
+            }, 2004)
+        } catch (_: Exception) {
+            exportRequest = null
+            result.error("export", "设备没有可用的文件选择器", null)
         }
     }
 
@@ -171,7 +207,20 @@ class MainActivity : FlutterActivity() {
         data: Intent?,
     ) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == permissionRequestCode) {
+        if (requestCode == 2004) {
+            val (bytes, result) = exportRequest ?: return
+            exportRequest = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) return result.success(false)
+            Thread {
+                try {
+                    requireNotNull(contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+                    runOnUiThread { result.success(true) }
+                } catch (_: Exception) {
+                    runOnUiThread { result.error("export", "文件写入失败", null) }
+                }
+            }.start()
+        } else if (requestCode == permissionRequestCode) {
             launchNextPermission()
         }
     }

@@ -79,11 +79,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
       await initBackgroundRefresh();
     } catch (_) {}
     try {
-      await widget.widgets.publishAll(
-        schedule: widget.store.schedule,
-        semesterStart: widget.store.semesterStart,
-        balance: widget.store.balance,
-      );
+      await widget.store.reloadCaches(publish: true);
     } catch (_) {}
     if (widget.store.isConfigured) {
       _refreshScheduleSilently();
@@ -99,7 +95,10 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
       return;
     }
     unawaited(
-      widget.scheduleService.maybeDailySilentSync().catchError((_) => false),
+      widget.store
+          .reloadCaches()
+          .then((_) => widget.scheduleService.maybeDailySilentSync())
+          .catchError((_) => false),
     );
   }
 
@@ -131,9 +130,20 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     _destination.value = switch (uri!.host) {
       'electricity' => (main: _MainTab.campus, campus: CampusTab.electricity),
       'schedule' => (main: _MainTab.today, campus: previous.campus),
+      'pickup' => (main: _MainTab.campus, campus: CampusTab.pickup),
       'settings' => (main: _MainTab.settings, campus: previous.campus),
       _ => previous,
     };
+    if (uri.host == 'schedule' && uri.queryParameters.containsKey('name')) {
+      unawaited(_openReminder(uri));
+    }
+  }
+
+  Future<void> _openReminder(Uri uri) async {
+    await widget.store.reloadCaches();
+    if (!mounted || _destination.value.main != _MainTab.today) return;
+    final overlay = _navigatorKey.currentState?.overlay;
+    if (overlay != null) await showReminderCourse(overlay.context, uri);
   }
 
   @override

@@ -74,11 +74,12 @@ class _WeekPicker extends StatelessWidget {
 }
 
 class _CourseDetails extends StatelessWidget {
-  const _CourseDetails({required this.course});
+  const _CourseDetails({required this.course, required this.week});
   final Course course;
+  final int week;
   String get _weeks {
     final w = [...course.weeks]..sort();
-    if (w.isEmpty) return '周次未知';
+    if (w.isEmpty) return '每周';
     if (w.length > 1 && w.last - w.first + 1 == w.length) {
       return '第 ${w.first}–${w.last} 周';
     }
@@ -98,16 +99,23 @@ class _CourseDetails extends StatelessWidget {
           children: [
             Row(
               children: [
-                StatusBadge(
-                  label: '周${_days[course.day - 1]}  ${course.periodLabel}',
-                  background: tone.paper,
-                  foreground: tone.ink,
+                Expanded(
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      StatusBadge(
+                        label:
+                            '周${_days[course.day - 1]}  ${course.periodLabel}',
+                        background: tone.paper,
+                        foreground: tone.ink,
+                      ),
+                      if (course.flag == 'P')
+                        Text('调课', style: TextStyle(color: c.tertiary)),
+                    ],
+                  ),
                 ),
-                if (course.flag == 'P') ...[
-                  const SizedBox(width: 10),
-                  Text('调课', style: TextStyle(color: c.tertiary)),
-                ],
-                const Spacer(),
                 const CloseButton(),
               ],
             ),
@@ -126,6 +134,9 @@ class _CourseDetails extends StatelessWidget {
               ('教室', course.room),
               ('教师', course.teacher),
               ('周次', _weeks),
+              if (course.movedFromWeek case final int source)
+                ('原周次', '第 $source 周'),
+              ('备注', course.note),
             ])
               if (value.isNotEmpty)
                 Padding(
@@ -149,6 +160,8 @@ class _CourseDetails extends StatelessWidget {
                     ],
                   ),
                 ),
+            const SizedBox(height: 22),
+            CourseActions(course: course, week: week),
           ],
         ),
       ),
