@@ -3,15 +3,16 @@ part of 'schedule_screen.dart';
 class _WeekPicker extends StatelessWidget {
   const _WeekPicker({
     required this.week,
-    required this.current,
+    required this.currentWeek,
     required this.count,
   });
   final int week;
-  final int current;
+  final int Function() currentWeek;
   final int count;
   @override
   Widget build(BuildContext context) {
     final c = Theme.of(context).colorScheme;
+    final current = currentWeek();
     return SafeArea(
       top: false,
       child: SingleChildScrollView(
@@ -23,7 +24,7 @@ class _WeekPicker extends StatelessWidget {
               title: '选择周次',
               actions: [
                 TextButton(
-                  onPressed: () => Navigator.pop(context, current),
+                  onPressed: () => Navigator.pop(context, currentWeek()),
                   child: const Text('回到本周'),
                 ),
               ],

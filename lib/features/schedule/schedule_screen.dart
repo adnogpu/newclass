@@ -27,15 +27,21 @@ double scheduleCourseLeft({
 }) => (day - 1) * dayWidth + column * (dayWidth / columns) + 2;
 
 class ScheduleScreen extends StatefulWidget {
-  const ScheduleScreen({super.key, this.showToday = false});
+  const ScheduleScreen({
+    super.key,
+    this.showToday = false,
+    this.now = DateTime.now,
+  });
 
   final bool showToday;
+  final DateTime Function() now;
 
   @override
   State<ScheduleScreen> createState() => _ScheduleScreenState();
 }
 
-class _ScheduleScreenState extends State<ScheduleScreen> {
+class _ScheduleScreenState extends State<ScheduleScreen>
+    with WidgetsBindingObserver {
   static const _fallbackSlots = [
     ScheduleSlot(label: '1,2节', sections: [1, 2], timeRange: ''),
     ScheduleSlot(label: '3,4节', sections: [3, 4], timeRange: ''),
@@ -47,6 +53,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   late final SettingsStore _store;
   late final ScheduleService _scheduleService;
   Timer? _clock;
+  late DateTime _previous;
   int _week = 1;
   bool _syncing = false;
   bool get _showToday => widget.showToday;
@@ -59,24 +66,30 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     super.initState();
     _store = context.read<SettingsStore>();
     _scheduleService = context.read<ScheduleService>();
-    if (_store.hasSchedule) {
-      _week = _store.currentWeek(DateTime.now());
-    }
+    _previous = widget.now();
+    _week = _store.currentWeek(_previous);
     _lastStart = _store.semesterStart;
     _lastSchedule = _store.schedule;
     _store.addListener(_onStoreChanged);
-    var previous = DateTime.now();
-    _clock = Timer.periodic(const Duration(minutes: 1), (_) {
-      final now = DateTime.now();
-      if (_showToday || !DateUtils.isSameDay(previous, now)) {
-        setState(() {
-          if (_week == _store.currentWeek(previous)) {
-            _week = _store.currentWeek(now);
-          }
-        });
-      }
-      previous = now;
-    });
+    WidgetsBinding.instance.addObserver(this);
+    _clock = Timer.periodic(const Duration(minutes: 1), (_) => _refreshClock());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshClock();
+  }
+
+  void _refreshClock() {
+    final now = widget.now();
+    if (_showToday || !DateUtils.isSameDay(_previous, now)) {
+      setState(() {
+        if (_week == _store.currentWeek(_previous)) {
+          _week = _store.currentWeek(now);
+        }
+      });
+    }
+    _previous = now;
   }
 
   void _onStoreChanged() {
@@ -85,15 +98,25 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         _lastSchedule == _store.schedule) {
       return;
     }
+    // A silent refresh can finish after resume while browsing another week.
+    final keepSelection =
+        !_syncing &&
+        _lastSchedule != null &&
+        _lastSchedule!.semester == _store.schedule?.semester &&
+        _lastStart == _store.semesterStart &&
+        _week <= _store.maxWeek &&
+        _week != _store.currentWeek(_previous);
     setState(() {
       _lastStart = _store.semesterStart;
       _lastSchedule = _store.schedule;
-      _week = _store.currentWeek(DateTime.now());
+      _previous = widget.now();
+      if (!keepSelection) _week = _store.currentWeek(_previous);
     });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _store.removeListener(_onStoreChanged);
     _clock?.cancel();
     super.dispose();
@@ -107,10 +130,10 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   List<Course> get _weekCourses =>
       _store.schedule?.coursesFor(week: _week) ?? const <Course>[];
 
-  DateTime get _weekStart {
-    final monday = SemesterCalendar.mondayOf(DateTime.now());
+  DateTime _weekStart(DateTime now) {
     final start = _store.semesterStart;
     if (_store.schedule == null || start == null) {
+      final monday = SemesterCalendar.mondayOf(now);
       return monday.add(Duration(days: (_week - 1) * 7));
     }
     return SemesterCalendar.startOfWeek(start, _week);
@@ -215,7 +238,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       isScrollControlled: true,
       builder: (_) => _WeekPicker(
         week: _week,
-        current: _store.currentWeek(DateTime.now()),
+        currentWeek: () => _store.currentWeek(widget.now()),
         count: _store.maxWeek,
       ),
     );
@@ -285,14 +308,14 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
+    final now = widget.now();
     final current = _store.currentWeek(now);
     final schedule = _store.schedule;
     final today = [...?schedule?.coursesFor(week: current, day: now.weekday)]
       ..sort((a, b) => a.startSection.compareTo(b.startSection));
     final colors = Theme.of(context).colorScheme;
     final hasData = schedule != null;
-    final first = _weekStart;
+    final first = _weekStart(now);
     final date = DateFormat('M月d日');
     final sync = _syncing
         ? const SizedBox.square(

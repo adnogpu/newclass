@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.adnogpu.newclass.widget.TodayScheduleWidgetProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -17,6 +18,12 @@ import java.util.ArrayDeque
 class MainActivity : FlutterActivity() {
     private val permissionIntents = ArrayDeque<Intent>()
     private val permissionRequestCode = 2001
+
+    override fun onResume() {
+        super.onResume()
+        // Reconcile missed midnight/end-of-lesson alarms without a network sync.
+        sendBroadcast(TodayScheduleWidgetProvider.refreshIntent(this))
+    }
 
     override fun onNewIntent(intent: Intent) {
         // The widget stream may still be starting when Android restores a task.

@@ -54,8 +54,10 @@
                     android:layout_height="15dp"
                     android:orientation="horizontal">
 
-                    <TextView
+                    <TextClock
                         android:id="@+id/widget_schedule_date"
+                        android:format12Hour="@string/widget_schedule_date"
+                        android:format24Hour="@string/widget_schedule_date"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
                         android:layout_weight="2"
@@ -88,10 +90,11 @@
             </LinearLayout>
 
             <ImageView
+                android:id="@+id/widget_schedule_refresh"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:contentDescription="@null"
+                android:contentDescription="@string/widget_schedule_refresh"
                 android:scaleType="fitEnd"
                 android:src="@drawable/widget_reading_cat" />
         </LinearLayout>

@@ -14,7 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
@@ -28,18 +28,16 @@ data class WidgetCourse(
 )
 
 data class ScheduleSnapshot(
+    val date: LocalDate,
     val synced: Boolean,
     val todays: List<WidgetCourse>,
     val upcoming: List<WidgetCourse>,
-    val nextRefresh: Long?,
+    val nextRefresh: Long,
 )
 
 object WidgetRenderer {
     private const val SCHEDULE_KEY = "today_schedule_json"
     private const val ELECTRICITY_KEY = "electricity_json"
-    private val weekdayLabels = arrayOf(
-        "周一", "周二", "周三", "周四", "周五", "周六", "周日",
-    )
     private val timeFormatter = DateTimeFormatter.ofPattern("H:mm")
     private val displayTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -55,9 +53,12 @@ object WidgetRenderer {
 
     fun loadSchedule(context: Context): ScheduleSnapshot {
         val prefs = HomeWidgetPlugin.getData(context)
-        val raw = prefs.getString(SCHEDULE_KEY, null)
-        val today = LocalDate.now()
-        val nowTime = LocalTime.now()
+        return scheduleAt(prefs.getString(SCHEDULE_KEY, null), ZonedDateTime.now())
+    }
+
+    internal fun scheduleAt(raw: String?, now: ZonedDateTime): ScheduleSnapshot {
+        val today = now.toLocalDate()
+        val nowTime = now.toLocalTime()
         var synced = false
         val todays = mutableListOf<WidgetCourse>()
 
@@ -101,49 +102,26 @@ object WidgetRenderer {
             course.endTime == null || nowTime.isBefore(course.endTime)
         }
 
-        var nextRefresh: Long? = null
-        val nowMillis = System.currentTimeMillis()
-        val zone = ZoneId.systemDefault()
-        val nextMidnight = today.plusDays(1)
-            .atStartOfDay(zone)
-            .toInstant()
-            .toEpochMilli() + 1_000L
-        if (nextMidnight > nowMillis) {
-            nextRefresh = nextMidnight
-        }
-        for (course in upcoming) {
-            val end = course.endTime ?: continue
-            val endMillis = today.atTime(end)
-                .atZone(zone)
-                .toInstant()
-                .toEpochMilli() + 1_000L
-            val current = nextRefresh
-            if (endMillis > nowMillis &&
-                (current == null || endMillis < current)
-            ) {
-                nextRefresh = endMillis
-            }
-        }
-
-        return ScheduleSnapshot(synced, todays, upcoming, nextRefresh)
+        val nextMidnight = today.plusDays(1).atStartOfDay(now.zone)
+        val nextRefresh = upcoming.mapNotNull { it.endTime }
+            .map { today.atTime(it).atZone(now.zone) }
+            .filter { it.isAfter(now) && it.isBefore(nextMidnight) }
+            .minOrNull() ?: nextMidnight
+        return ScheduleSnapshot(
+            today, synced, todays, upcoming, nextRefresh.toInstant().toEpochMilli(),
+        )
     }
 
-    fun upcomingCourses(context: Context): List<WidgetCourse> =
-        loadSchedule(context).upcoming
-
-    /** Renders the static header/empty state; courses are provided by the RemoteViews list. */
-    fun renderSchedule(context: Context, views: RemoteViews): Long? {
-        val snapshot = loadSchedule(context)
-        val today = LocalDate.now()
-        views.setTextViewText(
-            R.id.widget_schedule_date,
-            context.getString(
-                R.string.widget_schedule_date,
-                today.monthValue,
-                today.dayOfMonth,
-                weekdayLabels[today.dayOfWeek.value - 1],
-            ),
+    fun renderSchedule(context: Context, views: RemoteViews, snapshot: ScheduleSnapshot) {
+        // A reused TextClock can still show yesterday until its next tick.
+        // Update it with the rows too, while retaining clock ticks for delayed alarms.
+        val dateFormat = DateTimeFormatter.ofPattern(
+            context.getString(R.string.widget_schedule_date),
+            context.resources.configuration.locales[0],
         )
+        val date = snapshot.date.format(dateFormat)
+        views.setTextViewText(R.id.widget_schedule_date, date)
+        views.setContentDescription(R.id.widget_schedule_date, date)
         views.setTextViewText(
             R.id.widget_schedule_remaining,
             context.getString(R.string.widget_schedule_remaining, snapshot.upcoming.size),
@@ -159,12 +137,13 @@ object WidgetRenderer {
             snapshot.upcoming.isEmpty() -> context.getString(R.string.widget_schedule_ended)
             else -> null
         }
-        if (emptyMessage != null) {
-            views.setTextViewText(R.id.widget_schedule_empty_text, emptyMessage)
-            views.setViewVisibility(R.id.widget_schedule_empty, View.VISIBLE)
-        } else {
-            views.setViewVisibility(R.id.widget_schedule_empty, View.GONE)
-        }
+        // The launcher may reuse an old view. Always reset both sides of the switch.
+        views.setViewVisibility(android.R.id.list, if (emptyMessage == null) View.VISIBLE else View.GONE)
+        views.setViewVisibility(
+            R.id.widget_schedule_empty,
+            if (emptyMessage == null) View.GONE else View.VISIBLE,
+        )
+        views.setTextViewText(R.id.widget_schedule_empty_text, emptyMessage.orEmpty())
 
         val openSchedule = HomeWidgetLaunchIntent.getActivity(
             context,
@@ -173,7 +152,6 @@ object WidgetRenderer {
         )
         views.setOnClickPendingIntent(R.id.widget_schedule_root, openSchedule)
         views.setPendingIntentTemplate(android.R.id.list, openSchedule)
-        return snapshot.nextRefresh
     }
 
     fun renderElectricity(context: Context, views: RemoteViews) {
