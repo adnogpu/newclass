@@ -411,7 +411,7 @@ final class IOSReminders {
         let main = bridge === foreground
         bridge.channel.invokeMethod("refresh", arguments: periodicDue) { [weak task] response in
             guard let task = task, activeTask === task else { return }
-            if main && (response == nil || response is FlutterError || (response as AnyObject) === FlutterMethodNotImplemented) {
+            if main && !(response is Bool) {
                 running = false
                 if let worker = worker, worker.ready { run(task, using: worker) }
                 else { startWorker(task) }

@@ -111,6 +111,24 @@ void main() {
     },
   );
 
+  testWidgets('iOS 15 keeps widgets available without live activities', (
+    tester,
+  ) async {
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => {'available': true, 'supported': false},
+    );
+    await tester.pumpWidget(const MaterialApp(home: WidgetSettingsPage()));
+    await tester.pumpAndSettle();
+    expect(find.text('添加到主屏幕'), findsOneWidget);
+    expect(find.textContaining('iOS 16.1'), findsOneWidget);
+    expect(
+      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged,
+      isNull,
+    );
+  });
+
   testWidgets(
     'extension shows all eight options and persists live activity choice',
     (tester) async {
