@@ -1,4 +1,4 @@
-const SOURCE = 'https://raw.githubusercontent.com/adnogpu/newclass/website-data/site.json';
+const SOURCE = 'https://v4.gh-proxy.org/https://raw.githubusercontent.com/adnogpu/newclass/website-data/site.json';
 const MAX_BYTES = 256 * 1024;
 const MINUTE = 60 * 1000;
 

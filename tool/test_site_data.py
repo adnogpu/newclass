@@ -111,6 +111,10 @@ class WebsiteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             site.content(data)
 
+    def test_full_changelog_uses_v4_mirror(self):
+        page = (ROOT / 'website' / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('href="https://v4.gh-proxy.org/https://raw.githubusercontent.com/adnogpu/newclass/main/CHANGELOG.md"', page)
+
     def test_edge_and_page_with_mocked_fetch(self):
         self.snapshot()
         subprocess.run(['node', '--input-type=module', '-e', NODE_TEST, str(self.output)],
@@ -133,7 +137,7 @@ globalThis.caches = { open: async () => ({
 }) };
 globalThis.fetch = async (url, options) => {
   calls++;
-  assert.equal(url, 'https://raw.githubusercontent.com/adnogpu/newclass/website-data/site.json');
+  assert.equal(url, 'https://v4.gh-proxy.org/https://raw.githubusercontent.com/adnogpu/newclass/website-data/site.json');
   assert.equal(options.redirect, 'error');
   return new Response(body);
 };
