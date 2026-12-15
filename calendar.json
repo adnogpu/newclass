@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "source": "https://www.nustti.edu.cn/56/list.htm",
+  "updated": "2026-12-15T00:31:49.215101+00:00",
+  "images": [
+    "1daa3559829663a9edf222e0dca750093c02a83001753ee3ab3130eeb0a29ef5",
+    "ecc66f47c7069f607c5156699c1c87b519671764eb6e556fa8b938852883aa13"
+  ],
+  "calendars": [
+    {
+      "year": 2026,
+      "terms": [
+        {
+          "start": "2026-09-07",
+          "end": "2027-01-15",
+          "weeks": 19
+        },
+        {
+          "start": "2027-02-22",
+          "end": "2027-06-25",
+          "weeks": 18
+        }
+      ],
+      "events": [
+        {
+          "kind": "registration",
+          "title": "老生报到",
+          "date": "2026-09-06"
+        },
+        {
+          "kind": "opening",
+          "title": "老生开始上课",
+          "date": "2026-09-07"
+        },
+        {
+          "kind": "registration",
+          "title": "普本新生报到",
+          "date": "2026-09-14"
+        },
+        {
+          "kind": "registration",
+          "title": "专转本新生报到",
+          "date": "2026-09-15"
+        },
+        {
+          "kind": "opening",
+          "title": "专转本新生开始上课",
+          "date": "2026-09-16"
+        },
+        {
+          "kind": "holiday",
+          "title": "中秋节",
+          "date": "2026-09-25"
+        },
+        {
+          "kind": "holiday",
+          "title": "国庆节",
+          "date": "2026-10-01",
+          "end": "2026-10-07"
+        },
+        {
+          "kind": "opening",
+          "title": "普本新生开始上课",
+          "date": "2026-10-08"
+        },
+        {
+          "kind": "holiday",
+          "title": "元旦",
+          "date": "2027-01-01"
+        },
+        {
+          "kind": "vacation",
+          "title": "寒假",
+          "date": "2027-01-16",
+          "end": "2027-02-20",
+          "tentative": false
+        },
+        {
+          "kind": "registration",
+          "title": "报到注册",
+          "date": "2027-02-21"
+        },
+        {
+          "kind": "opening",
+          "title": "开始上课",
+          "date": "2027-02-22"
+        },
+        {
+          "kind": "holiday",
+          "title": "清明节",
+          "date": "2027-04-05"
+        },
+        {
+          "kind": "holiday",
+          "title": "劳动节",
+          "date": "2027-05-01"
+        },
+        {
+          "kind": "holiday",
+          "title": "端午节",
+          "date": "2027-06-09"
+        },
+        {
+          "kind": "vacation",
+          "title": "暑假",
+          "date": "2027-06-26",
+          "end": "2027-08-28",
+          "tentative": true
+        }
+      ],
+      "image": "1daa3559829663a9edf222e0dca750093c02a83001753ee3ab3130eeb0a29ef5"
+    }
+  ]
+}
