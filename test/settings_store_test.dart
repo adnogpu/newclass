@@ -178,8 +178,21 @@ void main() {
     expect(SettingsStore.isValidRoomNo('26a0'), isFalse);
   });
 
+  test('a previous attempt at 21:00 Beijing time does not block sync', () {
+    final now = DateTime.utc(2026, 11, 27, 12);
+    expect(
+      SettingsStore.scheduleAutoSyncDue(
+        now: now,
+        fetchedAt: null,
+        lastAttempt: now.subtract(const Duration(hours: 23)),
+      ),
+      isTrue,
+    );
+  });
+
   test('silent schedule sync runs at most once per day', () {
-    final now = DateTime(2026, 11, 27, 12);
+    // Beijing noon keeps both attempts outside maintenance on every host.
+    final now = DateTime.utc(2026, 11, 27, 4);
     expect(
       SettingsStore.scheduleAutoSyncDue(
         now: now,
