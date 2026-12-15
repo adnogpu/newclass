@@ -1,9 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 
+import 'package:campus_bridge/campus_bridge.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart'
+    show WidgetsBinding, WidgetsFlutterBinding;
+import 'package:home_widget/home_widget.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../core/reminders.dart';
 
 enum Sky {
   clear('晴'),
@@ -173,10 +180,46 @@ class CampusForecast {
   }
 }
 
-/// Driven by the visible agenda's minute clock. No background work or polling.
+/// Used on resume and by the existing periodic worker, even without a dorm room.
+Future<void> refreshWeatherIfNeeded({
+  WeatherService? service,
+  DateTime? now,
+}) async {
+  final demand = await Reminders.weatherDemand();
+  if (!demand.widget && !demand.briefing) return;
+  final weather = service ?? WeatherService.shared;
+  final owner = Object();
+  weather.setActive(owner, true);
+  try {
+    await weather.update(now ?? DateTime.now());
+  } finally {
+    weather.setActive(owner, false);
+  }
+}
+
 class WeatherService extends ChangeNotifier {
-  WeatherService({required this.createClient});
+  WeatherService({required this.createClient, bool? publishWidgets})
+    : _publishWidgets = publishWidgets ?? (!kIsWeb && Platform.isAndroid);
   final http.Client? Function() createClient;
+  final bool _publishWidgets;
+
+  static final shared = WeatherService(
+    createClient: () {
+      // Test bindings never start real requests.
+      if (kDebugMode && WidgetsBinding.instance is! WidgetsFlutterBinding) {
+        return null;
+      }
+      return http.Client();
+    },
+  );
+  final _owners = <Object>{};
+  void setActive(Object owner, bool active) {
+    if (active) {
+      _owners.add(owner);
+    } else if (_owners.remove(owner) && _owners.isEmpty && busy) {
+      stop();
+    }
+  }
 
   // 南京理工大学泰州科技学院，泰州市梅兰东路 8 号 (https://www.nustti.edu.cn/).
   // Approximate campus centre, © OpenStreetMap contributors, ODbL
@@ -194,7 +237,7 @@ class WeatherService extends ChangeNotifier {
   CampusForecast? _forecast;
   SharedPreferences? _prefs;
   DateTime? _failedAt;
-  bool _restored = false;
+  Future<void>? _pending;
   http.Client? _client;
   int _generation = 0;
   bool _busy = false;
@@ -203,30 +246,74 @@ class WeatherService extends ChangeNotifier {
   CampusForecast? forecastAt(DateTime now) =>
       _forecast?.usableAt(now) == true ? _forecast : null;
 
-  Future<void> _restore() async {
+  static const _requestKey = '$cacheKey.request';
+  static const _provider =
+      'com.adnogpu.newclass.widget.CampusWeatherWidgetProvider';
+
+  Future<void> _publish(String raw) async {
+    if (!_publishWidgets) return;
     try {
-      _prefs = await SharedPreferences.getInstance();
-      final raw = _prefs?.getString(cacheKey);
-      if (raw == null) return;
-      final cached = jsonDecode(raw);
-      _forecast ??= CampusForecast.parse(
-        cached['data'],
-        DateTime.parse(cached['fetchedAt']),
-      );
+      if (await HomeWidget.getWidgetData<String>(cacheKey) == raw) return;
+      if (await HomeWidget.saveWidgetData<String>(cacheKey, raw) != true) {
+        return;
+      }
+      if ((await Reminders.weatherDemand()).widget) {
+        await HomeWidget.updateWidget(qualifiedAndroidName: _provider);
+      }
     } catch (_) {
-      // Missing plugin, unreadable cache or storage failure: use memory only.
+      // The widget host is optional. Keep the in-app forecast usable.
+    }
+  }
+
+  // WorkManager has a separate Dart isolate. Re-read its cache and reserve a
+  // short request window atomically, without holding the app lock over HTTP.
+  Future<bool> _prepare(DateTime now, int generation, bool force) async {
+    try {
+      return await withCacheLock(() async {
+        final prefs = _prefs = await SharedPreferences.getInstance();
+        if (identical(this, shared)) await prefs.reload();
+        if (_generation != generation) return false;
+        final raw = prefs.getString(cacheKey);
+        if (raw != null) {
+          try {
+            final cached = jsonDecode(raw);
+            final result = CampusForecast.parse(
+              cached['data'],
+              DateTime.parse(cached['fetchedAt']),
+            );
+            if (result.usableAt(now)) {
+              _forecast = result;
+              if (result.freshAt(now)) {
+                _failedAt = null;
+                await _publish(raw);
+                if (!force) return false;
+              }
+            }
+          } catch (_) {
+            // An invalid cache must never prevent a fresh request.
+          }
+        }
+        if (identical(this, shared)) {
+          final stamp = DateTime.now().millisecondsSinceEpoch;
+          final elapsed = stamp - (prefs.getInt(_requestKey) ?? 0);
+          if (!force && elapsed >= 0 && elapsed < 10000) return false;
+          await prefs.setInt(_requestKey, stamp);
+        }
+        return true;
+      });
+    } catch (_) {
+      return true; // Missing preferences or platform bridge: use memory only.
     }
   }
 
   Future<void> _save(DateTime now, Map<String, dynamic> data) async {
+    final raw = jsonEncode({'fetchedAt': now.toIso8601String(), 'data': data});
     try {
-      await _prefs?.setString(
-        cacheKey,
-        jsonEncode({'fetchedAt': now.toIso8601String(), 'data': data}),
-      );
+      await _prefs?.setString(cacheKey, raw);
     } catch (_) {
       // The live forecast remains usable when the device cannot persist it.
     }
+    await _publish(raw);
   }
 
   bool _due(DateTime now) {
@@ -237,19 +324,22 @@ class WeatherService extends ChangeNotifier {
         sinceFailure >= const Duration(minutes: 15);
   }
 
-  Future<void> update(DateTime now, {bool force = false}) async {
-    if (_busy || (!force && !_due(now))) return;
+  Future<void> update(DateTime now, {bool force = false}) {
+    if (_busy) return _pending ?? Future.value();
+    if (!force && !_due(now)) return Future.value();
+    return _pending = _update(now, force);
+  }
+
+  Future<void> _update(DateTime now, bool force) async {
     final generation = ++_generation;
     _busy = true;
     notifyListeners();
     try {
-      if (!_restored) {
-        await _restore();
-        if (generation != _generation) return;
-        _restored = true;
-        if (!force && !_due(now)) return;
-        if (_forecast != null) notifyListeners();
+      if (!await _prepare(now, generation, force) ||
+          generation != _generation) {
+        return;
       }
+      if (_forecast != null) notifyListeners();
       final client = _client = createClient();
       if (client == null) return;
       final response = await client
@@ -265,7 +355,7 @@ class WeatherService extends ChangeNotifier {
       if (!result.freshAt(now)) throw const FormatException('Outdated weather');
       _forecast = result;
       _failedAt = null;
-      unawaited(_save(now, data));
+      await _save(now, data);
     } catch (_) {
       if (generation == _generation) _failedAt = now;
     } finally {

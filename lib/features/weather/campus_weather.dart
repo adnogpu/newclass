@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -30,16 +29,9 @@ class CampusWeather extends StatefulWidget {
 
 class _CampusWeatherState extends State<CampusWeather>
     with WidgetsBindingObserver {
-  late final _service = WeatherService(
-    createClient: () {
-      if (widget.createClient != null) return widget.createClient!();
-      // Automated and live Flutter test bindings never start real requests.
-      if (kDebugMode && WidgetsBinding.instance is! WidgetsFlutterBinding) {
-        return null;
-      }
-      return http.Client();
-    },
-  );
+  late final _service = widget.createClient == null
+      ? WeatherService.shared
+      : WeatherService(createClient: () => widget.createClient!());
   final _details = ValueNotifier<int>(0);
   bool _foreground = true;
   bool _visible = true;
@@ -82,7 +74,7 @@ class _CampusWeatherState extends State<CampusWeather>
   }
 
   void _sync() {
-    if (!_active) _service.stop();
+    _service.setActive(this, _active);
     if (_scheduled) return;
     _scheduled = true;
     // Let the parent refresh its clock first on resume and only update the
@@ -99,7 +91,8 @@ class _CampusWeatherState extends State<CampusWeather>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _service.dispose();
+    _service.setActive(this, false);
+    if (!identical(_service, WeatherService.shared)) _service.dispose();
     _details.dispose();
     super.dispose();
   }
@@ -193,7 +186,8 @@ class _CampusWeatherState extends State<CampusWeather>
                                 color: colors.onSurfaceVariant,
                               ),
                             ),
-                            if (large && forecast != null) const _SourceLink(),
+                            if (large && forecast != null)
+                              const WeatherSourceLink(),
                           ],
                         ),
                       ),
@@ -202,7 +196,7 @@ class _CampusWeatherState extends State<CampusWeather>
                           constraints: BoxConstraints(
                             maxWidth: constraints.maxWidth * .4,
                           ),
-                          child: const _SourceLink(),
+                          child: const WeatherSourceLink(),
                         ),
                       Icon(
                         Icons.chevron_right_rounded,
@@ -384,8 +378,8 @@ class _ForecastSheet extends StatelessWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text('天气数据来自'),
-                _SourceLink(),
-                _SourceLink(license: true),
+                WeatherSourceLink(),
+                WeatherSourceLink(license: true),
               ],
             ),
             Text('温度取整，建议由本机结合课表生成。', style: theme.textTheme.bodySmall),
@@ -396,8 +390,8 @@ class _ForecastSheet extends StatelessWidget {
   }
 }
 
-class _SourceLink extends StatelessWidget {
-  const _SourceLink({this.license = false});
+class WeatherSourceLink extends StatelessWidget {
+  const WeatherSourceLink({super.key, this.license = false});
   final bool license;
 
   Future<void> _open(BuildContext context) async {

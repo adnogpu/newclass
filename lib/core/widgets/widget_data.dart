@@ -1,10 +1,12 @@
 import 'dart:convert';
 
 import 'package:home_widget/home_widget.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../reminders.dart';
 import '../models/course.dart';
 import '../models/electricity_balance.dart';
+import '../models/electricity_history.dart';
 import '../models/schedule_data.dart';
 import 'widget_bridge.dart';
 
@@ -29,6 +31,10 @@ class ScheduleWidgetData {
       'week': week,
       'maxWeek': schedule.maxWeek,
       'fetchedAt': schedule.fetchedAt.millisecondsSinceEpoch,
+      'slotStarts': [
+        for (final slot in schedule.slots)
+          if (slot.sections.isNotEmpty) slot.sections.first,
+      ],
       'courses': schedule.courses
           .map(
             (course) => {
@@ -75,7 +81,10 @@ class ScheduleWidgetData {
 class ElectricityWidgetData {
   const ElectricityWidgetData._();
 
-  static Map<String, dynamic> build(ElectricityBalance? balance) {
+  static Map<String, dynamic> build(
+    ElectricityBalance? balance, {
+    ElectricityHistory? history,
+  }) {
     if (balance == null) {
       return {
         'state': 'none',
@@ -92,6 +101,19 @@ class ElectricityWidgetData {
     final minute = fetchedAt.minute.toString().padLeft(2, '0');
     return {
       'state': 'ok',
+      if (history != null &&
+          history.roomKey != null &&
+          history.roomKey == ElectricityHistory.keyFor(balance.room) &&
+          history.lastQueriedAt?.isAtSameMomentAs(fetchedAt) == true &&
+          history.readings.length >= 2 &&
+          history.readings.last.degree ==
+              double.tryParse(balance.displayDegree))
+        'trend': history.readings.reversed
+            .take(12)
+            .toList()
+            .reversed
+            .map((reading) => reading.degree)
+            .toList(),
       'fetchedAt': fetchedAt.millisecondsSinceEpoch,
       'degree': balance.displayDegree,
       'room': balance.room?.displayName ?? '',
@@ -128,11 +150,25 @@ class WidgetPublisher {
     scheduleProvider,
   );
 
-  Future<void> publishElectricity(ElectricityBalance? balance) => _publish(
-    electricityKey,
-    ElectricityWidgetData.build(balance),
-    electricityProvider,
-  );
+  Future<void> publishElectricity(ElectricityBalance? balance) async {
+    if (!enabled) return;
+    ElectricityHistory? history;
+    if (balance?.room != null) {
+      try {
+        // SettingsStore persists the new history before publishing the balance.
+        final prefs = await SharedPreferences.getInstance();
+        final raw = prefs.getString('cache.power_history');
+        if (raw != null) history = ElectricityHistory.fromJson(jsonDecode(raw));
+      } catch (_) {
+        // A missing or damaged history must not hide the current reading.
+      }
+    }
+    await _publish(
+      electricityKey,
+      ElectricityWidgetData.build(balance, history: history),
+      electricityProvider,
+    );
+  }
 
   Future<void> publishAll({
     required ScheduleData? schedule,

@@ -8,6 +8,8 @@ import 'calendar_data.dart';
 import 'calendar_store.dart';
 
 final _calendar = CalendarStore();
+CalendarStore get campusCalendar => _calendar;
+Future<void> reloadCalendarAfterRestore() => _calendar.reloadCustom();
 
 Future<void> refreshCalendar() => _calendar.refresh();
 bool isVacation(DateTime date) => _calendar.vacation(date);

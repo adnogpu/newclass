@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 class CookieSession {
   CookieSession({
     http.Client? client,
+    this.checkUri,
     this.userAgent =
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
         '(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
@@ -12,6 +13,7 @@ class CookieSession {
   }) : _client = client ?? http.Client();
 
   final http.Client _client;
+  final void Function(Uri uri)? checkUri;
   final String userAgent;
   final Duration timeout;
   final Map<String, Map<String, String>> _cookies = {};
@@ -94,6 +96,7 @@ class CookieSession {
       }
 
       beforeSend?.call();
+      checkUri?.call(currentUri);
       final streamed = await _client.send(request).timeout(timeout);
       final bytes = await streamed.stream.toBytes().timeout(timeout);
       _captureCookies(

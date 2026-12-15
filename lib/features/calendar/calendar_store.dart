@@ -113,6 +113,19 @@ class CalendarStore extends ChangeNotifier {
         failed = true;
       }
     }
+    await _readCustom(prefs);
+    _loaded = true;
+  }
+
+  Future<void> reloadCustom() async {
+    await _loading;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    await _readCustom(prefs);
+  }
+
+  Future<void> _readCustom(SharedPreferences prefs) async {
+    _custom = [];
     try {
       final items = jsonDecode(prefs.getString(customKey) ?? '[]') as List;
       for (final item in items) {
@@ -126,7 +139,6 @@ class CalendarStore extends ChangeNotifier {
       // Keep the school calendar available even with corrupt local settings.
     }
     await _changed();
-    _loaded = true;
   }
 
   Future<void> _changed() async {

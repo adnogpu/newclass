@@ -6,6 +6,27 @@ String weatherTime(DateTime time) =>
 
 final _sports = RegExp('体育|体能|篮球|足球|排球|网球|乒乓球|羽毛球|游泳|健美操|田径|武术|太极拳|瑜伽');
 
+/// Summarise a full day, including tomorrow when there is no early lesson.
+String? briefingWeather(
+  CampusForecast? forecast,
+  DateTime now, {
+  required bool tomorrow,
+}) {
+  if (forecast == null || !forecast.freshAt(now)) return null;
+  final day = tomorrow ? forecast.days.last : forecast.days.first;
+  final tip = switch (day.sky) {
+    Sky.storm => '留意雷雨',
+    Sky.freezingRain || Sky.snow => '注意防滑保暖',
+    Sky.fog => '有雾，提前出门',
+    Sky.rain || Sky.heavyRain || Sky.drizzle || Sky.showers => '记得带伞',
+    _ when (day.rain ?? 0) >= 50 => '记得带伞',
+    _ when day.high >= 30 => '注意防晒补水',
+    _ when day.low <= 10 => '出门多穿一层',
+    _ => '留意天气变化',
+  };
+  return '${day.sky.label} ${day.low.round()}°–${day.high.round()}° · $tip';
+}
+
 /// Match campus hours locally. No course details are sent to Open-Meteo.
 List<String> weatherAdvice(
   CampusForecast forecast,

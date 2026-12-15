@@ -10,7 +10,11 @@ import '../../core/storage/settings_store.dart';
 import '../../core/widgets/widget_data.dart';
 import '../../core/widgets/planner_bridge.dart';
 import '../../theme/appearance.dart';
+import '../backup/backup.dart';
+import '../schedule/cat_profile.dart';
 import '../schedule/home_layout.dart';
+import '../schedule/schedule_preferences.dart';
+import '../wallpaper/wallpaper.dart';
 import '../update/update_preferences.dart';
 import 'diagnostics.dart';
 import 'reminder_preferences.dart';
@@ -139,6 +143,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                   separator,
+                  for (final (label, icon, page)
+                      in const <(String, IconData, Widget)>[
+                        (
+                          '课表偏好与学期存档',
+                          Icons.tune_rounded,
+                          SchedulePreferencesPage(),
+                        ),
+                        ('背景与课表壁纸', Icons.wallpaper_outlined, WallpaperPage()),
+                        ('猫咪小屋', Icons.pets_outlined, CatProfilePage()),
+                        ('备份与恢复', Icons.qr_code_rounded, BackupPage()),
+                      ]) ...[
+                    ListTile(
+                      leading: Icon(icon),
+                      title: Text(label),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(builder: (_) => page),
+                      ),
+                    ),
+                    separator,
+                  ],
                   ListTile(
                     leading: const Icon(Icons.monitor_heart_outlined),
                     title: const Text('后台运行与刷新诊断'),

@@ -1,5 +1,50 @@
 part of 'schedule_tools.dart';
 
+Future<bool> saveScheduleEdits(
+  BuildContext context,
+  ScheduleEdits edits, {
+  String? move,
+}) async {
+  final store = context.read<SettingsStore>();
+  final before = store.edits;
+  final conflicts = store.conflictsFor(edits);
+  if (move != null || conflicts.isNotEmpty) {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(conflicts.isEmpty ? '确认单次调课？' : '课程时间冲突'),
+        scrollable: true,
+        content: Text(
+          [
+            ?move,
+            ...conflicts,
+            if (conflicts.isNotEmpty) '仍要保留重叠的课程吗？',
+          ].join('\n\n'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(conflicts.isEmpty ? '确认调课' : '仍然保存'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return false;
+  }
+  try {
+    if (before != store.edits) throw StateError('课表已变化');
+    await store.saveEdits(edits);
+    return true;
+  } catch (_) {
+    if (context.mounted) _message(context, '保存失败，请重新打开课表后重试');
+    return false;
+  }
+}
+
 Future<bool> openScheduleEditor(
   BuildContext context, {
   required int week,
@@ -74,7 +119,7 @@ class _CourseEditorState extends State<_CourseEditor> {
     _snapshot = _store.schedule;
     _account = _store.account;
     final course = widget.course;
-    final slots = _snapshot?.slots ?? const <ScheduleSlot>[];
+    final slots = _store.schedulePreferences.slotsFor(_store.originalSchedule);
     _slots = slots.isEmpty ? ScheduleSlot.fallback : slots;
     _sections = {
       for (final s in _slots) ...s.sections,
@@ -89,7 +134,11 @@ class _CourseEditorState extends State<_CourseEditor> {
     _room = course?.room ?? '';
     _teacher = course?.teacher ?? '';
     _note = course?.note ?? '';
-    _time.text = course?.timeRange ?? ScheduleSlot.rangeFor(_slots, initial);
+    _time.text = course == null
+        ? ScheduleSlot.rangeFor(_slots, initial)
+        : _store.schedulePreferences
+              .effectiveCourse(course, _store.originalSchedule)
+              .timeRange;
     _color = course?.colorValue;
     _day = widget.day;
     _weekly = !widget.once && course != null && course.weeks.isEmpty;
@@ -157,6 +206,16 @@ class _CourseEditorState extends State<_CourseEditor> {
     final unchanged =
         old != null && old.startSection == _first && old.endSection == _last;
     final weeks = _weekly ? <int>[] : (_weeks.toList()..sort());
+    final sections = unchanged ? old.sections : _period;
+    final entered = _time.text.replaceAll(RegExp(r'\s'), '');
+    // Persist the school's time for an unmodified slot. Otherwise changing
+    // a note under summer hours would pin that time in winter as well.
+    final time = entered == ScheduleSlot.rangeFor(_slots, sections)
+        ? ScheduleSlot.rangeFor(
+            _store.originalSchedule?.slots ?? ScheduleSlot.fallback,
+            sections,
+          )
+        : entered;
     final course = Course(
       editId: old?.editId ?? '',
       name: _name.text.trim(),
@@ -166,9 +225,9 @@ class _CourseEditorState extends State<_CourseEditor> {
       colorValue: _color,
       flag: old?.flag ?? '',
       day: _day,
-      sections: unchanged ? old.sections : _period,
+      sections: sections,
       weeks: weeks,
-      timeRange: _time.text.replaceAll(RegExp(r'\s'), ''),
+      timeRange: time,
       timeLabel: unchanged
           ? old.timeLabel
           : _first == _last
@@ -322,6 +381,30 @@ class _CourseEditorState extends State<_CourseEditor> {
                       ),
                   ],
                 ),
+                if (_color case final int color)
+                  Row(
+                    children: [
+                      CircleAvatar(radius: 12, backgroundColor: Color(color)),
+                      Expanded(
+                        child: Slider(
+                          semanticFormatterCallback: (v) => '色相 ${v.round()} 度',
+                          activeColor: Color(color),
+                          value: HSVColor.fromColor(Color(color)).hue,
+                          min: 0,
+                          max: 360,
+                          divisions: 120,
+                          onChanged: (v) => setState(
+                            () => _color = HSVColor.fromAHSV(
+                              1,
+                              v,
+                              .75,
+                              .62,
+                            ).toColor().toARGB32(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 const SizedBox(height: 16),
                 Text(
                   widget.once ? '调至第 ${_weeks.single} 周' : '周次',

@@ -260,6 +260,9 @@ class _DiagnosticsPageState extends State<DiagnosticsPage>
       'combined': '组合组件',
       'tasks': '待办',
       'countdown': '倒计时',
+      'nextClass': '下一节课',
+      'weekSchedule': '周课表',
+      'weather': '校园天气',
     };
     return _section(Icons.widgets_outlined, '桌面组件', [
       Padding(

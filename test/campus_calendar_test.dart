@@ -18,6 +18,38 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('恢复备份替换已加载的个人倒计时并重发桌面，不重复旧项', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final today = DateTime(2026, 12, 14);
+    final sent = <List<Map<String, dynamic>>>[];
+    final calendar = CalendarStore(
+      clock: () => today,
+      publish: (rows) async => sent.add(rows),
+    );
+    addTearDown(calendar.dispose);
+    await calendar.save(
+      replacement: CalendarEvent(EventKind.custom, '旧活动', today),
+    );
+    await prefs.setString(
+      CalendarStore.customKey,
+      jsonEncode([CalendarEvent(EventKind.custom, '新活动', today).toItem()]),
+    );
+    await calendar.reloadCustom();
+    await calendar.reloadCustom();
+    expect(
+      calendar
+          .events(today)
+          .where((e) => e.kind == EventKind.custom)
+          .single
+          .title,
+      '新活动',
+    );
+    expect(sent.last.map((e) => e['title']), isNot(contains('旧活动')));
+    await prefs.remove(CalendarStore.customKey);
+    await calendar.reloadCustom();
+    expect(sent.last.map((e) => e['title']), isNot(contains('新活动')));
+  });
+
   test('学期与寒暑假按本地日期包含首尾，节日不推定停课', () {
     expect(schoolTerm('2026-2027-1'), (
       start: DateTime(2026, 9, 7),

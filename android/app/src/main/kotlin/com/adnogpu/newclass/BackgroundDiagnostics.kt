@@ -33,6 +33,9 @@ object BackgroundDiagnostics {
         "combined" to "widget.CombinedWidgetProvider",
         "tasks" to "widget.TasksWidgetProvider",
         "countdown" to "widget.CountdownWidgetProvider",
+        "nextClass" to "widget.NextClassWidgetProvider",
+        "weekSchedule" to "widget.WeekScheduleWidgetProvider",
+        "weather" to "widget.CampusWeatherWidgetProvider",
     )
 
     fun handle(activity: Activity, call: MethodCall, result: MethodChannel.Result) {

@@ -6,8 +6,10 @@ import 'package:provider/provider.dart';
 
 import '../../core/storage/settings_store.dart';
 import '../../data/pickup_history.dart';
+import '../classrooms/classrooms.dart';
 import '../electricity/electricity_screen.dart';
 import '../pickup/pickup_screen.dart';
+import 'campus_map.dart';
 
 enum CampusTab {
   overview('总览'),
@@ -231,6 +233,28 @@ class _CampusOverview extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
+        _CampusSummary(
+          tone: _CampusTone.secondary,
+          title: '空教室查询',
+          icon: Icons.meeting_room_outlined,
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => const ClassroomsPage()),
+          ),
+          details: const [Text('按节次、教学楼和座位数查找')],
+        ),
+        const SizedBox(height: 12),
+        _CampusSummary(
+          tone: _CampusTone.tertiary,
+          title: '校园地图',
+          icon: Icons.map_outlined,
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => const CampusMapPage()),
+          ),
+          details: const [Text('离线查看，双指缩放')],
+        ),
+        const SizedBox(height: 12),
         const _CampusPanel(
           tone: _CampusTone.neutral,
           child: Column(
@@ -278,6 +302,16 @@ class _CampusOverview extends StatelessWidget {
 
 bool get _isAndroid =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+class IdentityPage extends StatelessWidget {
+  const IdentityPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('快递身份码')),
+    body: const SafeArea(child: _CampusIdentity()),
+  );
+}
 
 class _CampusIdentity extends StatelessWidget {
   const _CampusIdentity();

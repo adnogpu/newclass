@@ -13,6 +13,8 @@ import java.util.Base64
 /** Shared by the foreground and background Flutter engines and the system broadcast receiver. */
 object Reminders {
     private const val ARMED = "armed"
+    private const val BRIEFING_AT = "briefing.at"
+    private const val BRIEFINGS_SENT = "briefing.sent"
     private const val TASKS_ARMED = "tasks.armed"
     private const val TASKS_SENT = "tasks.sent"
     private const val TASKS_SHOWN = "tasks.shown"
@@ -46,7 +48,18 @@ object Reminders {
             .putBoolean("pickup", options.pickup)
             .putBoolean("live", options.live)
             .putBoolean("changes", options.changes)
+            .putBoolean("morningBriefing", options.morningBriefing)
+            .putBoolean("eveningBriefing", options.eveningBriefing)
+            .putInt("morningMinute", options.morningMinute)
+            .putInt("eveningMinute", options.eveningMinute)
             .apply()
+        if (old.morningBriefing && !options.morningBriefing) {
+            SilentNotifications.cancel(context, SilentNotifications.BRIEFING + Briefing.MORNING.name)
+        }
+        if (old.eveningBriefing && !options.eveningBriefing) {
+            SilentNotifications.cancel(context, SilentNotifications.BRIEFING + Briefing.EVENING.name)
+        }
+        refreshBriefings(context)
         if (old.changes && !options.changes) SilentNotifications.cancel(context, SilentNotifications.CHANGES)
         if (old.power && !options.power) clearPower(context)
         if (old.pickup && !options.pickup) SilentNotifications.cancel(context, SilentNotifications.PICKUP)
@@ -143,6 +156,40 @@ object Reminders {
         }
         prefs.edit().putString(LIVE_EVENT, event).putString(LIVE_RENDER, render).apply()
         return live.nextProgress(now)
+    }
+
+    @Synchronized
+    internal fun onBriefingAlarm(context: Context) {
+        if (state(context).contains(BRIEFING_AT)) refreshBriefings(context)
+    }
+
+    @Synchronized
+    fun refreshBriefings(context: Context) {
+        val options = config(context)
+        val prefs = state(context)
+        val armedAt = prefs.getLong(BRIEFING_AT, 0L).takeIf { it > 0L }
+        if (!options.morningBriefing && !options.eveningBriefing && armedAt == null) return
+        val now = ZonedDateTime.now()
+        val today = now.toLocalDate()
+        val sent = prefs.getString(BRIEFINGS_SENT, null)?.split(',').orEmpty().toMutableList()
+        val plan = briefingPlan(options, now, armedAt, sent.toSet())
+        val armed = CourseTimer.replace(context, plan.nextAt, CourseTimer.BRIEFING)
+        val edit = prefs.edit()
+        if (armed && plan.nextAt != null) edit.putLong(BRIEFING_AT, plan.nextAt) else edit.remove(BRIEFING_AT)
+        if (plan.due.isNotEmpty() && SilentNotifications.access(context).canNotify) {
+            val data = HomeWidgetPlugin.getData(context).all
+            val midnight = today.plusDays(1).atStartOfDay(now.zone).toInstant().toEpochMilli()
+            for (type in plan.due) {
+                val body = runCatching { type.body(data, now) }.getOrNull() ?: continue
+                val timeout = midnight - System.currentTimeMillis()
+                if (timeout > 0 && SilentNotifications.post(context, SilentNotifications.BRIEFING + type.name,
+                        Uri.parse("newclass://schedule"), type.title, body, timeout)) {
+                    sent += type.event(today)
+                    edit.putString(BRIEFINGS_SENT, sent.takeLast(64).joinToString(","))
+                }
+            }
+        }
+        edit.apply()
     }
 
     @Synchronized
@@ -268,6 +315,7 @@ object Reminders {
         state(context).edit().clear().apply()
         CourseTimer.replace(context, null)
         CourseTimer.replace(context, null, CourseTimer.TASKS)
+        CourseTimer.replace(context, null, CourseTimer.BRIEFING)
         SilentNotifications.cancel(context, "newclass.reminders.")
     }
 }

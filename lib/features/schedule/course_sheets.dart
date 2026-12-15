@@ -73,6 +73,13 @@ class _WeekPicker extends StatelessWidget {
   }
 }
 
+Future<void> showCourseDetails(BuildContext context, Course course, int week) =>
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _CourseDetails(course: course, week: week),
+    );
+
 class _CourseDetails extends StatelessWidget {
   const _CourseDetails({required this.course, required this.week});
   final Course course;

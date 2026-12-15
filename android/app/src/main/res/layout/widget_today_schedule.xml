@@ -5,6 +5,14 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_outline"
     android:clipToOutline="true">
+    <ImageView
+        android:id="@+id/widget_schedule_photo"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="centerCrop"
+        android:visibility="gone" />
+
 
     <LinearLayout
         android:id="@+id/widget_schedule_content"
@@ -46,10 +54,6 @@
                         android:id="@+id/widget_schedule_title"
                         android:layout_width="match_parent"
                         android:layout_height="20dp"
-                        android:autoSizeMaxTextSize="15sp"
-                        android:autoSizeMinTextSize="10dp"
-                        android:autoSizeStepGranularity="0.5dp"
-                        android:autoSizeTextType="uniform"
                         android:gravity="center_vertical"
                         android:includeFontPadding="false"
                         android:maxLines="1"

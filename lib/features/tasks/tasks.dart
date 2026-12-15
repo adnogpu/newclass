@@ -10,10 +10,26 @@ import '../../core/models/schedule_data.dart';
 import '../../core/reminders.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
+import 'task_images.dart';
 import 'task_model.dart';
 import 'task_store.dart';
 
 part 'task_editor.dart';
+part 'task_views.dart';
+part 'task_share.dart';
+
+Future<void> openTaskDetail(BuildContext context, String id) async {
+  final store = TaskStore.of(context.read<SettingsStore>());
+  final owner = store.session;
+  await store.ensureLoaded();
+  if (!context.mounted || owner != store.session) return;
+  final task = store.items.where((item) => item.id == id).firstOrNull;
+  if (task == null) {
+    _message(context, store.failed ? '读取待办失败' : '待办已不存在');
+    return;
+  }
+  await _edit(context, store, original: task);
+}
 
 Future<void> syncTasks(SettingsStore store) => TaskStore.of(store).sync();
 
@@ -61,7 +77,7 @@ class TasksPage extends StatelessWidget {
     final settings = context.watch<SettingsStore>();
     final store = TaskStore.of(settings);
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('作业与待办'),
@@ -78,25 +94,17 @@ class TasksPage extends StatelessWidget {
             tabs: [
               Tab(text: '待完成'),
               Tab(text: '已归档'),
+              Tab(text: '日历'),
             ],
           ),
         ),
         body: _TaskContent(
           store: store,
-          builder: (items) {
-            final now = DateTime.now();
-            return TabBarView(
-              children: [
-                for (final done in [false, true])
-                  _TaskList(
-                    store: store,
-                    now: now,
-                    done: done,
-                    tasks: items.where((t) => t.done == done).toList(),
-                  ),
-              ],
-            );
-          },
+          builder: (items) => _TaskViews(
+            key: ValueKey(store.session),
+            store: store,
+            items: items,
+          ),
         ),
       ),
     );
@@ -140,13 +148,18 @@ class _TaskList extends StatelessWidget {
     required this.now,
     required this.done,
     required this.tasks,
+    required this.byPriority,
+    required this.course,
   });
   final TaskStore store;
   final DateTime now;
   final bool done;
   final List<TaskItem> tasks;
+  final bool byPriority;
+  final TaskCourse? course;
 
   String _section(TaskItem item) {
+    if (byPriority) return '${item.priority.label}优先级';
     if (done) return '${_date(item.completedAt!)} 完成';
     if (item.due.isBefore(now)) return '已逾期';
     return DateUtils.isSameDay(item.due, now) ? '今天截止' : '稍后截止';
@@ -166,7 +179,7 @@ class _TaskList extends StatelessWidget {
             Text(done ? '完成的待办会保存在这里' : '暂无待完成事项'),
             if (!done)
               TextButton(
-                onPressed: () => _edit(context, store),
+                onPressed: () => _edit(context, store, course: course),
                 child: const Text('添加待办'),
               ),
           ],
@@ -345,11 +358,15 @@ class _TaskRow extends StatelessWidget {
     final owner = store.session;
     final late = !item.done && item.due.isBefore(now);
     final details = [
+      if (item.priority != TaskPriority.normal) '${item.priority.label}优先级',
       if (late) '逾期',
       _deadline(item.due, now),
       if (item.weekly) '每周',
       if (!compact && item.reminder != null) '已设提醒',
+      if (item.subtasks.isNotEmpty)
+        '子任务 ${item.completedSteps}/${item.subtasks.length}',
       if (!compact && item.images.isNotEmpty) '${item.images.length} 张图片',
+      if (!compact && item.documents.isNotEmpty) '${item.documents.length} 份文档',
     ];
     return ListTile(
       contentPadding: EdgeInsets.zero,
@@ -382,10 +399,41 @@ class _TaskRow extends StatelessWidget {
       onTap: () => _edit(context, store, original: item),
       trailing: compact
           ? null
-          : IconButton(
-              tooltip: '删除待办',
-              onPressed: () => _change(context, owner, delete: true),
-              icon: const Icon(Icons.delete_outline_rounded),
+          : PopupMenuButton<int>(
+              tooltip: '更多操作',
+              itemBuilder: (_) => [
+                if (!item.done) ...[
+                  if (item.weekly)
+                    const PopupMenuItem<int>(
+                      enabled: false,
+                      child: Text('延期将同步调整后续每周截止时间'),
+                    ),
+                  const PopupMenuItem(value: 1, child: Text('延期 1 小时')),
+                  const PopupMenuItem(value: 24, child: Text('延期 1 天')),
+                  const PopupMenuItem(value: 168, child: Text('延期 1 周')),
+                ],
+                const PopupMenuItem(value: 0, child: Text('删除待办')),
+              ],
+              onSelected: (hours) async {
+                if (hours == 0) {
+                  await _change(context, owner, delete: true);
+                  return;
+                }
+                final now = store.clock();
+                final base = item.due.isAfter(now) ? item.due : now;
+                final due = DateTime(
+                  base.year,
+                  base.month,
+                  base.day,
+                  base.hour + hours,
+                  base.minute,
+                );
+                try {
+                  await store.postpone(owner, item, due);
+                } catch (_) {
+                  if (context.mounted) _message(context, '延期失败，请重新打开待办');
+                }
+              },
             ),
     );
   }

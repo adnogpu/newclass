@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/storage/settings_store.dart';
 import '../../core/widgets/planner_bridge.dart';
+import '../schedule/cat_profile.dart';
 import 'task_images.dart';
 import 'task_model.dart';
 
@@ -67,7 +68,7 @@ class TaskStore extends ChangeNotifier {
         (key) => key.startsWith(_prefix),
       )) {
         for (final task in _read(prefs, key)) {
-          referenced.addAll(task.images);
+          referenced.addAll(task.attachments);
         }
       }
     } catch (_) {
@@ -111,7 +112,8 @@ class TaskStore extends ChangeNotifier {
       change: (list) {
         if ((original != null && original.id != item.id) ||
             list.any((e) => e.id == item.id) ||
-            item.images.any((name) => !TaskImages.valid(name))) {
+            item.images.any((name) => !TaskImages.valid(name)) ||
+            item.documents.any((name) => !TaskImages.validDocument(name))) {
           throw StateError('待办数据无效');
         }
         list.add(item);
@@ -122,14 +124,31 @@ class TaskStore extends ChangeNotifier {
   Future<void> delete(TaskSession owner, TaskItem original) =>
       _update(owner: owner, original: original, change: (_) {});
 
-  Future<void> toggle(TaskSession owner, TaskItem original) => _update(
-    owner: owner,
-    original: original,
-    change: (list) {
-      list.add(original.occurrence(completed: original.done ? null : clock()));
-      if (original.weekly) list.add(original.nextWeek());
-    },
-  );
+  Future<void> postpone(TaskSession owner, TaskItem original, DateTime due) =>
+      save(owner, original.postponed(due), original: original);
+
+  Future<void> toggle(TaskSession owner, TaskItem original) async {
+    late TaskItem completed;
+    await _update(
+      owner: owner,
+      original: original,
+      change: (list) {
+        completed = original.occurrence(
+          completed: original.done ? null : clock(),
+        );
+        list.add(completed);
+        if (original.weekly) list.add(original.nextWeek());
+      },
+    );
+    if (owner == session && !original.done) {
+      try {
+        // Archive IDs survive reopening. The active weekly ID is reused.
+        await rewardTask(settings, completed.occurrence());
+      } catch (_) {
+        // The task was already committed. Reward failures are independent.
+      }
+    }
+  }
 
   // Serialize reads, writes and projection with account changes. Check both
   // the editor's session and the original version to prevent stale/double taps.
@@ -178,7 +197,9 @@ class TaskStore extends ChangeNotifier {
       final order = a.done
           ? b.completedAt!.compareTo(a.completedAt!)
           : a.due.compareTo(b.due);
-      return order == 0 ? a.id.compareTo(b.id) : order;
+      if (order != 0) return order;
+      final priority = b.priority.index.compareTo(a.priority.index);
+      return priority == 0 ? a.id.compareTo(b.id) : priority;
     });
     if (changed && !await prefs.setString(current.key, jsonEncode(list))) {
       throw StateError('保存失败');
@@ -191,7 +212,7 @@ class TaskStore extends ChangeNotifier {
       for (final task in list)
         if (!task.done) task.projection(),
     ]);
-    if (change == null || original?.images.isNotEmpty == true) {
+    if (change == null || original?.attachments.isNotEmpty == true) {
       await _clean(prefs);
     }
   });

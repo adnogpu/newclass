@@ -50,6 +50,7 @@ app.*.map.json
 # Local reference material: contains account credentials and personal data
 /query_by_room.py
 /query_class/
+/jwgls_recon/
 /aiks_pickup/
 /aiks_recon/
 

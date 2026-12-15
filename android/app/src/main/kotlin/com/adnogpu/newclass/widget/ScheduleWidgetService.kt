@@ -30,18 +30,25 @@ class ScheduleWidgetService : RemoteViewsService() {
         @Suppress("DEPRECATION")
         internal fun bind(
             context: Context, views: RemoteViews, id: Int, snapshot: ScheduleSnapshot,
-            size: WidgetSize, palette: WidgetPalette, opacity: Int,
+            size: WidgetSize, theme: WidgetTheme,
         ) {
             val rows = snapshot.rows.mapIndexedTo(ArrayList()) { index, course ->
-                courseRow(context, course, index, size, palette, opacity)
+                courseRow(context, course, index, size, theme)
             }
+            bindRows(context, views, id, "${snapshot.displayDate}/${snapshot.rows.hashCode()}/$size/${theme.cacheKey}", rows)
+        }
+
+        @Suppress("DEPRECATION")
+        internal fun bindRows(
+            context: Context, views: RemoteViews, id: Int, version: String, rows: ArrayList<RemoteViews>,
+        ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val items = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(1)
                 rows.forEachIndexed { index, row -> items.addItem(index.toLong(), row) }
                 views.setRemoteAdapter(android.R.id.list, items.build())
             } else {
                 // Intent extras are ignored by the launcher's adapter cache key.
-                val key = "newclass://schedule-rows/$id/${snapshot.displayDate}/${snapshot.rows.hashCode()}/$size/$palette/$opacity"
+                val key = "newclass://schedule-rows/$id/$version"
                 val adapter = Intent(context, ScheduleWidgetService::class.java)
                     .setData(Uri.parse(key))
                     .putParcelableArrayListExtra(ROWS, rows)
@@ -51,9 +58,11 @@ class ScheduleWidgetService : RemoteViewsService() {
 
         private fun courseRow(
             context: Context, course: WidgetCourse, position: Int,
-            size: WidgetSize, palette: WidgetPalette, opacity: Int,
+            size: WidgetSize, theme: WidgetTheme,
         ): RemoteViews {
+            val palette = theme.palette
             val views = RemoteViews(context.packageName, R.layout.widget_schedule_item)
+            views.show(R.id.widget_schedule_item_accent, !theme.style.textOnly)
             val start = course.startTime?.format(time).orEmpty()
             val end = course.endTime?.format(time).orEmpty()
             val current = if (course.current) context.getString(R.string.widget_schedule_current) else ""
@@ -63,7 +72,7 @@ class ScheduleWidgetService : RemoteViewsService() {
                 if (size == WidgetSize.LARGE && start.isNotEmpty()) add(course.section)
             }.filter { it.isNotBlank() }.joinToString(" · ")
             val ink = if (course.current) palette.accent else palette.ink
-            views.setInt(R.id.widget_schedule_item_card, "setBackgroundColor", if (course.current) palette.header.withOpacity(opacity) else 0)
+            views.setInt(R.id.widget_schedule_item_card, "setBackgroundColor", if (course.current) theme.header else 0)
             views.setTextColor(R.id.widget_schedule_item_start, ink)
             views.setTextColor(R.id.widget_schedule_item_end, palette.muted)
             views.setTextColor(R.id.widget_schedule_item_name, ink)
@@ -73,8 +82,8 @@ class ScheduleWidgetService : RemoteViewsService() {
                 WidgetSize.WIDE -> 14f
                 WidgetSize.LARGE -> 16f
             }
-            views.setTextViewTextSize(R.id.widget_schedule_item_name, TypedValue.COMPLEX_UNIT_SP, font)
-            views.setTextViewTextSize(R.id.widget_schedule_item_room, TypedValue.COMPLEX_UNIT_SP, font - 2f)
+            views.setTextViewTextSize(R.id.widget_schedule_item_name, TypedValue.COMPLEX_UNIT_SP, font * theme.style.scale)
+            views.setTextViewTextSize(R.id.widget_schedule_item_room, TypedValue.COMPLEX_UNIT_SP, (font - 2f) * theme.style.scale)
             views.setTextViewText(R.id.widget_schedule_item_start, start.ifEmpty { course.section })
             views.setTextViewText(R.id.widget_schedule_item_end, end)
             views.setContentDescription(

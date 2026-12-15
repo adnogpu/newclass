@@ -3,4 +3,7 @@
     <cache-path
         name="update"
         path="." />
+    <files-path
+        name="task_attachments"
+        path="task_images/" />
 </paths>

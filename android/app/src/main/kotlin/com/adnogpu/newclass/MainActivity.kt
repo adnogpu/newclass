@@ -20,6 +20,7 @@ class MainActivity : FlutterActivity() {
     private val permissionIntents = ArrayDeque<Intent>()
     private val permissionRequestCode = 2001
     private val taskImages = TaskImages()
+    private val widgetImages = com.adnogpu.newclass.widget.WidgetImages()
 
     override fun onResume() {
         super.onResume()
@@ -27,16 +28,23 @@ class MainActivity : FlutterActivity() {
         sendBroadcast(TodayScheduleWidgetProvider.refreshIntent(this))
         Reminders.refreshSchedule(this)
         Reminders.refreshTasks(this)
+        Reminders.refreshBriefings(this)
     }
 
     override fun onNewIntent(intent: Intent) {
         // The widget stream may still be starting when Android restores a task.
         setIntent(intent)
         super.onNewIntent(intent)
+        taskImages.receive(intent)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        flutterEngine.plugins.add(com.adnogpu.newclass.friends.FriendsPlugin())
+        flutterEngine.plugins.add(WallpaperImages())
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        flutterEngine.plugins.add(com.adnogpu.newclass.backup.BackupBridge())
+        taskImages.attach(this, messenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "newclass/native")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -79,6 +87,8 @@ class MainActivity : FlutterActivity() {
                     "openCampusIdentity", "pinCampusIdentity" -> CampusShortcuts.handle(this, call, result)
                     "backgroundDiagnostics", "openDiagnosticSettings" -> BackgroundDiagnostics.handle(this, call, result)
                     "pickTaskImage" -> taskImages.pick(this, result)
+                    "pickWidgetImage" -> widgetImages.pick(this, result)
+                    "shareSemesterReport" -> SemesterReportShare.handle(this, call, result)
                     "openWeatherSource" -> {
                         val url = if (call.argument<Boolean>("license") == true)
                             "https://creativecommons.org/licenses/by/4.0/" else "https://open-meteo.com/"
@@ -212,6 +222,10 @@ class MainActivity : FlutterActivity() {
         data: Intent?,
     ) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == com.adnogpu.newclass.widget.WidgetImages.REQUEST) {
+            widgetImages.finish(this, if (resultCode == RESULT_OK) data?.data else null)
+            return
+        }
         if (requestCode == TaskImages.REQUEST) {
             taskImages.finish(this, if (resultCode == RESULT_OK) data?.data else null)
         } else if (requestCode == 2004) {

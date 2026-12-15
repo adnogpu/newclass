@@ -9,6 +9,14 @@ abstract final class Reminders {
 
   static Future<Map<String, dynamic>> state() => _settings('state');
 
+  static Future<({bool widget, bool briefing})> weatherDemand() async {
+    final demand = await _settings('weatherDemand');
+    return (
+      widget: demand['widget'] == true,
+      briefing: demand['briefing'] == true,
+    );
+  }
+
   static Future<Map<String, dynamic>> configure(Map<String, dynamic> changes) =>
       _settings('configure', changes);
 

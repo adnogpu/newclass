@@ -15,11 +15,14 @@ import 'data/schedule_service.dart';
 import 'features/calendar/campus_calendar.dart';
 import 'features/tasks/tasks.dart';
 import 'features/schedule/insights.dart';
+import 'features/weather/weather_service.dart';
+import 'theme/app_background.dart';
 import 'theme/appearance.dart';
 import 'features/campus/campus_screen.dart';
 import 'features/schedule/schedule_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/setup/setup_screen.dart';
+import 'features/study/study_screen.dart';
 import 'features/update/update_preferences.dart';
 import 'theme/app_theme.dart';
 
@@ -45,7 +48,7 @@ class NewClassApp extends StatefulWidget {
   State<NewClassApp> createState() => _NewClassAppState();
 }
 
-enum _MainTab { today, week, campus, settings }
+enum _MainTab { today, week, study, campus, settings }
 
 typedef _Destination = ({_MainTab main, CampusTab campus});
 
@@ -57,6 +60,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   StreamSubscription<Uri?>? _widgetClickSubscription;
 
+  final _taskShares = TaskShareReceiver();
   Timer? _morningSync;
   int? _lastRevision;
   bool _openedFromShortcut = false;
@@ -72,6 +76,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     _lastRevision = null;
     _onIdentityChanged();
     unawaited(refreshCalendar().catchError((_) {}));
+    unawaited(refreshWeatherIfNeeded().catchError((_) {}));
   }
 
   @override
@@ -90,6 +95,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
 
   Future<void> _initPlatform() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    _taskShares.start(_navigatorKey, widget.store);
     try {
       var receivedClick = false;
       _widgetClickSubscription = widgetClickStream().listen((uri) {
@@ -110,7 +116,10 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     if (widget.store.isConfigured) {
       _refreshScheduleSilently();
       final context = _navigatorKey.currentState?.overlay?.context;
-      if (!_openedFromShortcut && context != null && context.mounted) {
+      if (!_openedFromShortcut &&
+          !_taskShares.busy &&
+          context != null &&
+          context.mounted) {
         await checkAutomaticUpdate(context).catchError((_) {});
       }
     }
@@ -199,6 +208,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _morningSync?.cancel();
     widget.store.removeListener(_onIdentityChanged);
+    _taskShares.dispose();
     _widgetClickSubscription?.cancel();
     _destination.dispose();
     super.dispose();

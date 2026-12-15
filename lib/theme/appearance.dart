@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/widgets/widget_data.dart';
+import 'background_settings.dart';
 import 'palette.dart';
 
 const _appPaletteKey = 'app_palette';
@@ -17,7 +18,7 @@ Future<void> loadAppearance() async {
     // Invalid preferences must not prevent startup.
   }
   appPalette.value = (AppPalette.lookup(key) ?? AppPalette.cream).name;
-  await _syncWidgets(appPalette.value);
+  await Future.wait([_syncWidgets(appPalette.value), loadAppBackground()]);
 }
 
 Future<void> refreshAppearanceWidgets() => Future.wait([

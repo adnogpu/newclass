@@ -271,11 +271,30 @@ Future<Uint8List> scheduleWeekImage(
   for (final p in painters) {
     p.dispose();
   }
+  return _encodePng(picture, (width * scale).ceil(), (height * scale).ceil());
+}
+
+/// Record exactly the same canvas as the portrait preview, independent of the
+/// device pixel ratio, scrolling, and the editor's rounded preview clipping.
+Future<Uint8List> scheduleWallpaperImage(CustomPainter painter, Size size) {
+  if (!size.isFinite ||
+      size.isEmpty ||
+      size.longestSide > 4096 ||
+      size.width * size.height > 10000000) {
+    throw ArgumentError.value(size, 'size');
+  }
+  final recorder = ui.PictureRecorder();
+  painter.paint(Canvas(recorder), size);
+  return _encodePng(
+    recorder.endRecording(),
+    size.width.ceil(),
+    size.height.ceil(),
+  );
+}
+
+Future<Uint8List> _encodePng(ui.Picture picture, int width, int height) async {
   try {
-    final image = await picture.toImage(
-      (width * scale).ceil(),
-      (height * scale).ceil(),
-    );
+    final image = await picture.toImage(width, height);
     try {
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
       if (data == null) throw StateError('图片编码失败');

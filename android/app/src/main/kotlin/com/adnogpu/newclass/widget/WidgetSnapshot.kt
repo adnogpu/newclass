@@ -25,16 +25,6 @@ internal enum class WidgetSize {
     }
 }
 
-internal data class WidgetStyle(val palette: String, val opacity: Int, val showTomorrow: Boolean) {
-    companion object {
-        fun from(data: Map<String, *>): WidgetStyle = WidgetStyle(
-            palette = data["widget_palette"] as? String ?: "system",
-            opacity = (data["widget_opacity"] as? Int ?: 100).coerceIn(0, 100),
-            showTomorrow = data["widget_show_tomorrow"] as? Boolean ?: true,
-        )
-    }
-}
-
 data class WidgetCourse(
     val name: String,
     val room: String,
@@ -45,7 +35,10 @@ data class WidgetCourse(
     val teacher: String = "",
     val current: Boolean = false,
     val color: Int? = null,
+    val end: Int = start,
 )
+
+data class DatedCourse(val date: LocalDate, val course: WidgetCourse, val at: Long)
 
 data class ScheduleSnapshot(
     val date: LocalDate,
@@ -57,6 +50,10 @@ data class ScheduleSnapshot(
     val countdownUntil: Long? = null,
     val updated: String = "",
     val failed: Boolean = false,
+    val week: Int? = null,
+    val days: List<List<WidgetCourse>> = emptyList(),
+    val slots: List<Int> = emptyList(),
+    val next: DatedCourse? = null,
 ) {
     val showingTomorrow get() = tomorrow.isNotEmpty()
     val displayDate get() = if (showingTomorrow) date.plusDays(1) else date
@@ -70,7 +67,14 @@ internal data class ElectricitySnapshot(
     val room: String = "",
     val updated: String = "",
     val failed: Boolean = false,
-)
+    val trend: List<Double> = emptyList(),
+) {
+    val change: String get() {
+        if (trend.size < 2) return ""
+        val delta = trend.last() - trend[trend.lastIndex - 1]
+        return String.format(Locale.ROOT, "较上次 %+.2f 度", delta)
+    }
+}
 
 // Parse once at a single local instant. Neither an adapter bind nor a second widget
 // should advance the day independently of the date, countdown and alarm.
@@ -101,9 +105,14 @@ internal object WidgetSnapshot {
         val floor = data.text("floor").ifEmpty { if (parts.size > 2) parts[1] else "" }
         val room = data.text("roomName").ifEmpty { parts.last() }
         val degree = data.text("degree")
+        val trend = data.optJSONArray("trend")?.let { readings ->
+            (maxOf(0, readings.length() - 12) until readings.length()).mapNotNull {
+                (readings.opt(it) as? Number)?.toDouble()?.takeIf { value -> value.isFinite() }
+            }.takeIf { it.lastOrNull() == degree.toDoubleOrNull() && it.size >= 2 }
+        }.orEmpty()
         return ElectricitySnapshot(
             degree, building, listOf(floor, room).filter { it.isNotBlank() }.joinToString(" · "),
-            data.updated(now), failed || degree.isBlank(),
+            data.updated(now), failed || degree.isBlank(), trend,
         )
     }
 
@@ -123,47 +132,60 @@ internal object WidgetSnapshot {
                 failed = failed || (raw != null && data?.text("state") != "unsynced"),
             )
         }
+        val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         val firstMonday = runCatching {
             LocalDate.parse(data.text("semesterStart"))
                 .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         }.getOrNull()
-        val maxWeek = data.optInt("maxWeek", Int.MAX_VALUE)
-        fun coursesOn(date: LocalDate): List<WidgetCourse> {
-            val week = if (firstMonday != null) {
-                if (date.isBefore(firstMonday)) return emptyList()
-                ChronoUnit.WEEKS.between(firstMonday, date).toInt() + 1
-            } else {
-                data.optInt("week", 1) + if (date != today && date.dayOfWeek == DayOfWeek.MONDAY) 1 else 0
-            }
-            if (week !in 1..maxWeek) return emptyList()
-            val result = mutableListOf<WidgetCourse>()
-            for (index in 0 until courses.length()) {
-                val item = courses.optJSONObject(index) ?: continue
-                if (item.optInt("day") != date.dayOfWeek.value) continue
-                if (!matchesWeek(item.optJSONArray("weeks"), week)) continue
-                val from = item.text("startTime").asTime()
-                val to = item.text("endTime").asTime()
-                val reversed = from != null && to != null && from >= to
-                val start = if (reversed) null else from
-                val end = if (reversed) null else to
-                val current = date == today && start != null && end != null &&
-                    now.toLocalTime() >= start && now.toLocalTime() < end
-                result.add(
-                    WidgetCourse(
-                        name = item.text("name"), room = item.text("room"), start = item.optInt("start"),
-                        section = item.text("section").ifEmpty { item.text("time") },
-                        startTime = start, endTime = end, teacher = item.text("teacher"), current = current,
-                        color = (item.opt("color") as? Number)?.toInt(),
-                    ),
-                )
-            }
-            return result.sortedBy { it.start }
-        }
-
-        val todays = coursesOn(today)
-        val upcoming = todays.filter { it.endTime == null || now.toLocalTime() < it.endTime }
-        val tomorrow = if (showTomorrow && upcoming.isEmpty()) coursesOn(today.plusDays(1)) else emptyList()
+        val week = if (firstMonday != null) ChronoUnit.WEEKS.between(firstMonday, monday).toInt() + 1
+            else data.optInt("week", 1)
+        val maxWeek = data.optInt("maxWeek", 52).coerceAtMost(104)
+        val days = List(7) { mutableListOf<WidgetCourse>() }
+        val nextMonday = mutableListOf<WidgetCourse>()
+        var next: DatedCourse? = null
         fun boundary(date: LocalDate, time: LocalTime) = date.atTime(time).atZone(now.zone).toInstant().toEpochMilli()
+        for (index in 0 until courses.length()) {
+            val item = courses.optJSONObject(index) ?: continue
+            val day = item.optInt("day")
+            if (day !in 1..7) continue
+            val weeks = item.optJSONArray("weeks")
+            val from = item.text("startTime").asTime()
+            val to = item.text("endTime").asTime()
+            val reversed = from != null && to != null && from >= to
+            val start = if (reversed) null else from
+            val end = if (reversed) null else to
+            val course = WidgetCourse(
+                name = item.text("name"), room = item.text("room"), start = item.optInt("start"),
+                end = item.optInt("end", item.optInt("start")),
+                section = item.text("section").ifEmpty { item.text("time") },
+                startTime = start, endTime = end, teacher = item.text("teacher"),
+                color = (item.opt("color") as? Number)?.toInt(),
+            )
+            if (week in 1..maxWeek && matchesWeek(weeks, week)) {
+                val current = day == today.dayOfWeek.value && start != null && end != null &&
+                    now.toLocalTime() >= start && now.toLocalTime() < end
+                days[day - 1].add(course.copy(current = current))
+            }
+            if (day == 1 && week + 1 in 1..maxWeek && matchesWeek(weeks, week + 1)) nextMonday.add(course)
+            if (start == null) continue
+            // A weekend or a gap in an alternating-week course can span more than one day.
+            val passed = day < today.dayOfWeek.value || (day == today.dayOfWeek.value && start <= now.toLocalTime())
+            val earliest = maxOf(1, if (passed) week + 1 else week)
+            val candidate = if (weeks == null || weeks.length() == 0) earliest else
+                (0 until weeks.length()).map { weeks.optInt(it) }.filter { it >= earliest }.minOrNull() ?: continue
+            if (candidate > maxWeek) continue
+            val date = monday.plusWeeks((candidate - week).toLong()).plusDays(day - 1L)
+            val at = boundary(date, start)
+            if (at > now.toInstant().toEpochMilli() && (next == null || at < next.at)) next = DatedCourse(date, course, at)
+        }
+        days.forEach { it.sortBy(WidgetCourse::start) }
+        val todays = days[today.dayOfWeek.value - 1]
+        val upcoming = todays.filter { it.endTime == null || now.toLocalTime() < it.endTime }
+        val tomorrow = if (!showTomorrow || upcoming.isNotEmpty()) emptyList()
+            else days.getOrNull(today.dayOfWeek.value) ?: nextMonday.sortedBy(WidgetCourse::start)
+        val slots = data.optJSONArray("slotStarts")?.let { values ->
+            (0 until values.length()).map { values.optInt(it) }.filter { it > 0 }
+        }.orEmpty()
         val starts = upcoming.mapNotNull { it.startTime }.filter { it > now.toLocalTime() }
         val ends = upcoming.mapNotNull { it.endTime }
         val nextRefresh = (starts + ends).map { boundary(today, it) }
@@ -174,6 +196,7 @@ internal object WidgetSnapshot {
         return ScheduleSnapshot(
             today, true, todays, upcoming, nextRefresh, tomorrow,
             countdown?.takeIf { it > now.toInstant().toEpochMilli() }, data.updated(now), failed,
+            week.takeIf { it in 1..maxWeek }, days, slots, next,
         )
     }
 

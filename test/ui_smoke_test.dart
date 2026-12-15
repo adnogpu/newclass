@@ -22,6 +22,7 @@ import 'package:newclass/data/schedule_service.dart';
 import 'package:newclass/data/update_service.dart';
 import 'package:newclass/features/schedule/captcha_sheet.dart';
 import 'package:newclass/features/settings/settings_screen.dart';
+import 'package:newclass/features/study/study_screen.dart';
 import 'package:newclass/features/update/update_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -150,6 +151,56 @@ ScheduleData _sample(DateTime day, {bool empty = false}) {
     notes: const [],
     fetchedAt: day,
   );
+}
+
+void _expectStudyNavigation(WidgetTester tester, Size size) {
+  const tabs = {
+    'today': '今日课表',
+    'week': '课表',
+    'study': '学习',
+    'campus': '校园',
+    'settings': '设置',
+  };
+  final wide = size.width >= 840;
+  final rail = find.byType(NavigationRail);
+  final indicator = find.byKey(const ValueKey('main-indicator'));
+  if (wide) {
+    final navigation = tester.widget<NavigationRail>(rail);
+    expect(navigation.destinations, hasLength(tabs.length));
+    expect(navigation.selectedIndex, 2);
+    expect(indicator, findsNothing);
+  } else {
+    expect(rail, findsNothing);
+    expect(
+      tester.getCenter(indicator).dx,
+      closeTo(
+        tester.getCenter(find.byKey(const ValueKey('main-study'))).dx,
+        0.5,
+      ),
+    );
+  }
+  var previousEnd = 0.0;
+  for (final MapEntry(key: name, value: label) in tabs.entries) {
+    final tab = find.byKey(ValueKey('main-$name'));
+    final text = find.descendant(
+      of: tab,
+      matching: find.text(label),
+      matchRoot: true,
+    );
+    expect(text.hitTestable(), findsOneWidget, reason: label);
+    expect(
+      tester.renderObject<RenderParagraph>(text).didExceedMaxLines,
+      isFalse,
+      reason: label,
+    );
+    final rect = tester.getRect(tab);
+    expect(
+      wide ? rect.top : rect.left,
+      greaterThanOrEqualTo(previousEnd),
+      reason: label,
+    );
+    previousEnd = wide ? rect.bottom : rect.right;
+  }
 }
 
 // Opt-in local captures use installed fonts only. No font binaries or pictures ship in the app.
@@ -381,7 +432,29 @@ void main() {
           );
           await capture('free');
           expect(find.text('今天没有课程'), findsOneWidget);
-          await store.saveSchedule(_sample(now));
+          // The store ignores snapshots older than the empty schedule above.
+          await store.saveSchedule(
+            _sample(now.add(const Duration(seconds: 2))),
+          );
+          expect(store.schedule!.courses, isNotEmpty);
+          await tapMain('study');
+          _expectStudyNavigation(tester, size);
+          final study = find.byType(StudyScreen);
+          expect(
+            find.descendant(of: study, matching: find.text('学习')),
+            findsOneWidget,
+          );
+          expect(find.text('作业与待办').hitTestable(), findsOneWidget);
+          await capture('study');
+          final preferences = find.textContaining('课表偏好');
+          await tester.dragUntilVisible(
+            preferences,
+            study,
+            const Offset(0, -200),
+          );
+          await tester.pumpAndSettle();
+          expect(preferences.hitTestable(), findsOneWidget);
+          expect(find.textContaining('学期存档'), findsOneWidget);
           await tapMain('campus');
           await capture('campus-overview');
           await tapCampus('identity');
@@ -437,7 +510,15 @@ void main() {
           expectPickupResult();
           await tapCampus('overview');
           expect(find.text('76.38 度'), findsOneWidget);
-          expect(find.textContaining('最近查询 · 在柜中'), findsOneWidget);
+          final latestPickup = find.textContaining('最近查询 · 在柜中');
+          await tester.dragUntilVisible(
+            latestPickup,
+            find.byType(ListView),
+            const Offset(0, -200),
+            maxIteration: 4,
+          );
+          await tester.pumpAndSettle();
+          expect(latestPickup.hitTestable(), findsOneWidget);
           await capture('campus-populated');
           await tapMain('settings');
           await capture('settings');
@@ -518,7 +599,7 @@ void main() {
             }
 
             await captureNavFrame();
-            for (final destination in ['campus', 'settings']) {
+            for (final destination in ['week', 'study', 'campus', 'settings']) {
               await tester.tap(find.byKey(ValueKey('main-$destination')));
               await tester.pump();
               await captureNavFrame();

@@ -16,6 +16,7 @@ class ReminderReceiver : BroadcastReceiver() {
         when (intent.action) {
             CourseTimer.ACTION -> Reminders.onAlarm(context)
             CourseTimer.TASKS -> Reminders.onTasksAlarm(context)
+            CourseTimer.BRIEFING -> Reminders.onBriefingAlarm(context)
             DISMISS_LIVE -> {
                 val uri = intent.data ?: return
                 val until = uri.getQueryParameter("until")?.toLongOrNull() ?: return
@@ -31,6 +32,7 @@ class ReminderReceiver : BroadcastReceiver() {
             -> {
                 Reminders.refreshSchedule(context)
                 Reminders.refreshTasks(context)
+                Reminders.refreshBriefings(context)
             }
         }
     }
@@ -40,6 +42,7 @@ class ReminderReceiver : BroadcastReceiver() {
 internal object CourseTimer {
     const val ACTION = "com.adnogpu.newclass.reminders.COURSE"
     const val TASKS = "com.adnogpu.newclass.reminders.TASKS"
+    const val BRIEFING = "com.adnogpu.newclass.reminders.BRIEFING"
 
     private fun alarms(context: Context) = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 

@@ -16,7 +16,9 @@ class ReminderRulesTest {
         assertEquals(
             mapOf("course" to false, "minutes" to 10, "power" to false,
                 "thresholds" to listOf(30, 15, 8), "forecast" to false, "pickup" to false,
-                "live" to false, "changes" to false),
+                "live" to false, "changes" to false,
+                "morningBriefing" to false, "eveningBriefing" to false,
+                "morningMinute" to 420, "eveningMinute" to 1260),
             ReminderConfig().asMap(),
         )
         val configured = power.updated(mapOf(

@@ -14,6 +14,10 @@ internal data class ReminderConfig(
     val pickup: Boolean = false,
     val live: Boolean = false,
     val changes: Boolean = false,
+    val morningBriefing: Boolean = false,
+    val eveningBriefing: Boolean = false,
+    val morningMinute: Int = 7 * 60,
+    val eveningMinute: Int = 21 * 60,
 ) {
     fun updated(values: Map<*, *>): ReminderConfig {
         val levels = (values["thresholds"] as? List<*>)
@@ -28,7 +32,16 @@ internal data class ReminderConfig(
             pickup = values["pickup"] as? Boolean ?: pickup,
             live = values["live"] as? Boolean ?: live,
             changes = values["changes"] as? Boolean ?: changes,
+            morningBriefing = values["morningBriefing"] as? Boolean ?: morningBriefing,
+            eveningBriefing = values["eveningBriefing"] as? Boolean ?: eveningBriefing,
+            morningMinute = values["morningMinute"].minuteOfDay() ?: morningMinute,
+            eveningMinute = values["eveningMinute"].minuteOfDay() ?: eveningMinute,
         )
+    }
+
+    private fun Any?.minuteOfDay(): Int? {
+        val value = (this as? Number)?.toDouble() ?: return null
+        return value.toInt().takeIf { it in 0..1439 && it.toDouble() == value }
     }
 
     private fun Any?.positiveInt(): Int? {
@@ -40,6 +53,8 @@ internal data class ReminderConfig(
         "course" to course, "minutes" to minutes, "power" to power,
         "thresholds" to thresholds, "forecast" to forecast, "pickup" to pickup,
         "live" to live, "changes" to changes,
+        "morningBriefing" to morningBriefing, "eveningBriefing" to eveningBriefing,
+        "morningMinute" to morningMinute, "eveningMinute" to eveningMinute,
     )
 }
 

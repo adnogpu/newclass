@@ -5,10 +5,6 @@ import '../../core/models/course.dart';
 import '../../core/models/schedule_data.dart';
 import '../../core/schedule/schedule_edits.dart';
 import '../../core/storage/settings_store.dart';
-import '../calendar/campus_calendar.dart';
-import '../tasks/tasks.dart';
-import 'home_layout.dart';
-import 'insights.dart';
 import 'schedule_export.dart';
 import 'schedule_layout.dart';
 
@@ -16,17 +12,7 @@ export 'schedule_layout.dart' show layoutScheduleDay, scheduleCourseColors;
 
 part 'course_editor.dart';
 
-enum _Tool {
-  add,
-  restore,
-  picture,
-  calendar,
-  dates,
-  tasks,
-  changes,
-  stats,
-  layout,
-}
+enum _Tool { add, restore, picture, calendar }
 
 class ScheduleTools extends StatefulWidget {
   const ScheduleTools({super.key, required this.week, required this.day});
@@ -42,21 +28,6 @@ class _ScheduleToolsState extends State<ScheduleTools> {
 
   Future<void> _select(_Tool tool) async {
     final store = context.read<SettingsStore>();
-    final page = switch (tool) {
-      _Tool.dates => const CalendarPage(),
-      _Tool.tasks => const TasksPage(),
-      _Tool.changes => const ChangesPage(),
-      _Tool.stats => const StatisticsPage(),
-      _Tool.layout => const HomeLayoutPage(),
-      _ => null,
-    };
-    if (page != null) {
-      await Navigator.push(
-        context,
-        MaterialPageRoute<void>(builder: (_) => page),
-      );
-      return;
-    }
     if (tool == _Tool.add) {
       await openScheduleEditor(context, week: widget.week, day: widget.day);
       return;
@@ -131,12 +102,6 @@ class _ScheduleToolsState extends State<ScheduleTools> {
       onSelected: _select,
       itemBuilder: (_) => [
         const PopupMenuItem(value: _Tool.add, child: Text('添加课程或活动')),
-        const PopupMenuItem(value: _Tool.tasks, child: Text('作业与待办')),
-        const PopupMenuItem(value: _Tool.dates, child: Text('校历与倒计时')),
-        const PopupMenuItem(value: _Tool.changes, child: Text('课表变动')),
-        if (store.schedule != null)
-          const PopupMenuItem(value: _Tool.stats, child: Text('课程统计')),
-        const PopupMenuItem(value: _Tool.layout, child: Text('自定义今日主页')),
         if (store.edits.hidden.isNotEmpty &&
             store.edits
                 .series(store.originalSchedule)
@@ -164,15 +129,8 @@ void _message(BuildContext context, String message) =>
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
 
-Future<bool> _save(BuildContext context, ScheduleEdits edits) async {
-  try {
-    await context.read<SettingsStore>().saveEdits(edits);
-    return true;
-  } catch (_) {
-    if (context.mounted) _message(context, '保存失败，请重新打开课表后重试');
-    return false;
-  }
-}
+Future<bool> _save(BuildContext context, ScheduleEdits edits) =>
+    saveScheduleEdits(context, edits);
 
 class CourseActions extends StatelessWidget {
   const CourseActions({super.key, required this.course, required this.week});

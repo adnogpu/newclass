@@ -9,6 +9,7 @@ import '../../data/electricity_api.dart';
 import '../../data/electricity_service.dart';
 import '../../data/pickup_watch.dart';
 import '../../data/schedule_api.dart';
+import '../../features/weather/weather_service.dart';
 import '../storage/settings_store.dart';
 import '../schedule/sync_window.dart';
 import '../widgets/widget_data.dart';
@@ -35,6 +36,7 @@ void backgroundCallbackDispatcher() {
 }
 
 Future<void> _refreshWidgets() async {
+  final weather = refreshWeatherIfNeeded().catchError((_) {});
   final prefs = await SharedPreferences.getInstance();
   final store = SettingsStore(
     prefs,
@@ -46,6 +48,7 @@ Future<void> _refreshWidgets() async {
     await runBackgroundRefresh(store);
   } finally {
     store.dispose();
+    await weather;
   }
 }
 

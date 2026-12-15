@@ -33,6 +33,11 @@ class _MainShellState extends State<_MainShell>
       icon: Icons.calendar_view_week_outlined,
       active: Icons.calendar_view_week_rounded,
     ),
+    _MainTab.study: (
+      label: '学习',
+      icon: Icons.menu_book_outlined,
+      active: Icons.menu_book_rounded,
+    ),
     _MainTab.campus: (
       label: '校园',
       icon: Icons.school_outlined,
@@ -99,96 +104,103 @@ class _MainShellState extends State<_MainShell>
       valueListenable: widget.destination,
       builder: (context, destination, _) {
         final tab = destination.main;
-        return Scaffold(
-          body: Row(
-            children: [
-              if (wide)
-                SafeArea(
-                  right: false,
-                  child: NavigationRail(
-                    extended: width >= 1100,
-                    labelType: width >= 1100
-                        ? NavigationRailLabelType.none
-                        : NavigationRailLabelType.all,
-                    minExtendedWidth: 184,
-                    scrollable: true,
-                    selectedIndex: tab.index,
-                    onDestinationSelected: (index) =>
-                        _select(_MainTab.values[index]),
-                    destinations: [
-                      for (final MapEntry(key: item, value: destination)
-                          in _items.entries)
-                        NavigationRailDestination(
-                          icon: Icon(destination.icon),
-                          selectedIcon: Icon(destination.active),
-                          label: Text(
-                            destination.label,
-                            key: ValueKey('main-${item.name}'),
+        return AppBackground(
+          child: Scaffold(
+            body: Row(
+              children: [
+                if (wide)
+                  SafeArea(
+                    right: false,
+                    child: NavigationRail(
+                      extended: width >= 1100,
+                      labelType: width >= 1100
+                          ? NavigationRailLabelType.none
+                          : NavigationRailLabelType.all,
+                      minExtendedWidth: 184,
+                      scrollable: true,
+                      selectedIndex: tab.index,
+                      onDestinationSelected: (index) =>
+                          _select(_MainTab.values[index]),
+                      destinations: [
+                        for (final MapEntry(key: item, value: destination)
+                            in _items.entries)
+                          NavigationRailDestination(
+                            icon: Icon(destination.icon),
+                            selectedIcon: Icon(destination.active),
+                            label: Text(
+                              destination.label,
+                              key: ValueKey('main-${item.name}'),
+                            ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              Expanded(
-                key: const ValueKey('pages'),
-                child: AnimatedBuilder(
-                  animation: _pageMotion,
-                  builder: (context, child) {
-                    final progress = Curves.easeOutCubic.transform(
-                      _pageMotion.value,
-                    );
-                    return ClipRect(
-                      child: Opacity(
-                        opacity: .72 + .28 * progress,
-                        child: FractionalTranslation(
-                          translation: Offset(
-                            _motionDirection * .022 * (1 - progress),
-                            0,
+                Expanded(
+                  key: const ValueKey('pages'),
+                  child: AnimatedBuilder(
+                    animation: _pageMotion,
+                    builder: (context, child) {
+                      final progress = Curves.easeOutCubic.transform(
+                        _pageMotion.value,
+                      );
+                      return ClipRect(
+                        child: Opacity(
+                          opacity: .72 + .28 * progress,
+                          child: FractionalTranslation(
+                            translation: Offset(
+                              _motionDirection * .022 * (1 - progress),
+                              0,
+                            ),
+                            child: child,
                           ),
-                          child: child,
                         ),
-                      ),
-                    );
-                  },
-                  child: IndexedStack(
-                    index: switch (tab) {
-                      _MainTab.today || _MainTab.week => 0,
-                      _MainTab.campus => 1,
-                      _MainTab.settings => 2,
+                      );
                     },
-                    sizing: StackFit.expand,
-                    children: [
-                      _limit(
-                        _scheduleTab == _MainTab.week ? 1160 : 680,
-                        ScheduleScreen(
-                          showToday: _scheduleTab == _MainTab.today,
-                          active: tab == _MainTab.today,
-                          onPower: () => _selectCampus(CampusTab.electricity),
-                          onPickup: () => _selectCampus(CampusTab.pickup),
-                        ),
-                      ),
-                      if (_visited.contains(_MainTab.campus))
+                    child: IndexedStack(
+                      index: switch (tab) {
+                        _MainTab.today || _MainTab.week => 0,
+                        _MainTab.study => 1,
+                        _MainTab.campus => 2,
+                        _MainTab.settings => 3,
+                      },
+                      sizing: StackFit.expand,
+                      children: [
                         _limit(
-                          760,
-                          CampusScreen(
-                            tab: destination.campus,
-                            onSelected: _selectCampus,
-                            active: tab == _MainTab.campus,
+                          _scheduleTab == _MainTab.week ? 1160 : 680,
+                          ScheduleScreen(
+                            showToday: _scheduleTab == _MainTab.today,
+                            active: tab == _MainTab.today,
+                            onPower: () => _selectCampus(CampusTab.electricity),
+                            onPickup: () => _selectCampus(CampusTab.pickup),
                           ),
-                        )
-                      else
-                        const SizedBox.shrink(),
-                      if (_visited.contains(_MainTab.settings))
-                        _limit(680, const SettingsScreen())
-                      else
-                        const SizedBox.shrink(),
-                    ],
+                        ),
+                        if (tab == _MainTab.study)
+                          _limit(760, const StudyScreen())
+                        else
+                          const SizedBox.shrink(),
+                        if (_visited.contains(_MainTab.campus))
+                          _limit(
+                            760,
+                            CampusScreen(
+                              tab: destination.campus,
+                              onSelected: _selectCampus,
+                              active: tab == _MainTab.campus,
+                            ),
+                          )
+                        else
+                          const SizedBox.shrink(),
+                        if (_visited.contains(_MainTab.settings))
+                          _limit(680, const SettingsScreen())
+                        else
+                          const SizedBox.shrink(),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
+            bottomNavigationBar: wide ? null : _bottomBar(context, tab),
           ),
-          bottomNavigationBar: wide ? null : _bottomBar(context, tab),
         );
       },
     );

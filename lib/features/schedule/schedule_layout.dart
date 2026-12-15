@@ -18,10 +18,55 @@ const courseSwatches = [
   Course course, {
   required bool dark,
 }) {
+  final custom = course.colorValue;
+  if (custom != null && !courseSwatches.any((s) => s.$2 == custom)) {
+    final tone = HSLColor.fromColor(Color(custom))
+        .withAlpha(1)
+        .withSaturation(.62);
+    return (
+      paper: tone.withLightness(dark ? .21 : .92).toColor(),
+      ink: tone.withLightness(dark ? .85 : .25).toColor(),
+    );
+  }
   final s =
       courseSwatches.where((s) => s.$2 == course.colorValue).firstOrNull ??
       courseSwatches[course.name.hashCode % courseSwatches.length];
   return (paper: Color(dark ? s.$3 : s.$1), ink: Color(dark ? s.$4 : s.$2));
+}
+
+/// Keep the length and gaps of the original meeting. Never silently shorten
+/// a multi-period course when the target is near the bottom of the grid.
+Course? dragScheduleCourse(
+  Course course, {
+  required int week,
+  required int day,
+  required int row,
+  required List<ScheduleSlot> slots,
+}) {
+  if (row < 0 ||
+      row >= slots.length ||
+      slots[row].sections.isEmpty ||
+      course.sections.isEmpty ||
+      day < 1 ||
+      day > 7 ||
+      week < 1) {
+    return null;
+  }
+  final source = _slotIndexFor(course.startSection, slots);
+  final offset = slots[source].sections.indexOf(course.startSection);
+  final target = slots[row].sections;
+  final delta =
+      target[offset.clamp(0, target.length - 1)] - course.startSection;
+  final sections = [for (final section in course.sections) section + delta];
+  final valid = slots.expand((s) => s.sections).toSet();
+  if (!sections.every(valid.contains)) return null;
+  final moved = course.copyWith(day: day, weeks: [week], sections: sections);
+  return moved.copyWith(
+    timeLabel: moved.periodLabel,
+    timeRange: delta == 0
+        ? course.timeRange
+        : ScheduleSlot.rangeFor(slots, sections),
+  );
 }
 
 class _CourseEntry {

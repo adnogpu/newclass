@@ -12,10 +12,7 @@
         android:gravity="bottom"
         android:ellipsize="end"
         android:maxLines="1"
-        android:textStyle="bold"
-        android:autoSizeTextType="uniform"
-        android:autoSizeMinTextSize="12sp"
-        android:autoSizeMaxTextSize="17sp" />
+        android:textStyle="bold" />
     <TextView
         android:id="@+id/planner_detail"
         android:layout_width="match_parent"
@@ -23,8 +20,5 @@
         android:layout_weight="1"
         android:gravity="top"
         android:ellipsize="end"
-        android:maxLines="1"
-        android:autoSizeTextType="uniform"
-        android:autoSizeMinTextSize="10sp"
-        android:autoSizeMaxTextSize="14sp" />
+        android:maxLines="1" />
 </LinearLayout>

@@ -24,6 +24,7 @@ internal object SilentNotifications {
     const val LIVE = "newclass.reminders.live"
     const val CHANGES = "newclass.reminders.changes"
     const val TASK = "newclass.reminders.task."
+    const val BRIEFING = "newclass.reminders.briefing."
     // NotificationCompat.Builder.setRequestPromotedOngoing from AndroidX Core 1.17.
     private const val REQUEST_PROMOTED = "android.requestPromotedOngoing"
     const val POWER = "newclass.reminders.power."

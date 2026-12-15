@@ -54,6 +54,29 @@ class TaskCourse {
   );
 }
 
+enum TaskPriority {
+  low('低'),
+  normal('普通'),
+  high('高');
+
+  const TaskPriority(this.label);
+  final String label;
+}
+
+class TaskSubtask {
+  TaskSubtask(String title, {this.done = false}) : title = title.trim() {
+    if (this.title.isEmpty) throw const FormatException('子任务标题不能为空');
+  }
+
+  final String title;
+  final bool done;
+
+  Map<String, dynamic> toJson() => {'title': title, 'done': done};
+
+  factory TaskSubtask.fromJson(Map<String, dynamic> json) =>
+      TaskSubtask(json['title'] as String, done: json['done'] as bool);
+}
+
 class TaskItem {
   TaskItem({
     String? id,
@@ -64,9 +87,14 @@ class TaskItem {
     this.weekly = false,
     this.minutesBefore,
     this.completedAt,
+    this.priority = TaskPriority.normal,
+    Iterable<TaskSubtask> subtasks = const [],
     Iterable<String> images = const [],
+    Iterable<String> documents = const [],
   }) : id = id ?? _newId(),
        title = title.trim(),
+       subtasks = List.unmodifiable(subtasks),
+       documents = List.unmodifiable(documents),
        images = List.unmodifiable(images) {
     if (this.id.isEmpty ||
         this.title.isEmpty ||
@@ -92,7 +120,13 @@ class TaskItem {
   final int? minutesBefore;
   final bool weekly;
   final DateTime? completedAt;
+  final TaskPriority priority;
+  final List<TaskSubtask> subtasks;
   final List<String> images;
+  final List<String> documents;
+
+  Iterable<String> get attachments => images.followedBy(documents);
+  int get completedSteps => subtasks.where((step) => step.done).length;
 
   bool get done => completedAt != null;
   DateTime? get reminder => minutesBefore == null
@@ -101,24 +135,13 @@ class TaskItem {
 
   // The active series keeps its native ID. Each archived or missed occurrence
   // is independent, so reopening one cannot spawn another weekly series.
-  TaskItem occurrence({DateTime? completed, bool missed = false}) => TaskItem(
-    id: weekly ? null : id,
-    title: title,
-    note: note,
-    course: course,
-    due: due,
-    minutesBefore: missed ? null : minutesBefore,
-    images: images,
-    completedAt: completed,
-  );
+  TaskItem occurrence({DateTime? completed, bool missed = false}) =>
+      _copy(newId: weekly, completed: completed, missed: missed);
 
-  TaskItem nextWeek() => TaskItem(
-    id: id,
-    title: title,
-    note: note,
-    course: course,
-    weekly: true,
-    due: DateTime(
+  TaskItem nextWeek() => _copy(
+    repeat: true,
+    resetSteps: true,
+    deadline: DateTime(
       due.year,
       due.month,
       due.day + 7,
@@ -127,8 +150,33 @@ class TaskItem {
       due.second,
       due.millisecond,
     ),
-    minutesBefore: minutesBefore,
+  );
+
+  TaskItem postponed(DateTime deadline) {
+    if (done || !deadline.isAfter(due)) throw StateError('只可延后未完成待办');
+    return _copy(deadline: deadline, repeat: weekly);
+  }
+
+  TaskItem _copy({
+    bool newId = false,
+    bool repeat = false,
+    bool resetSteps = false,
+    bool missed = false,
+    DateTime? completed,
+    DateTime? deadline,
+  }) => TaskItem(
+    id: newId ? null : id,
+    title: title,
+    note: note,
+    course: course,
+    due: deadline ?? due,
+    minutesBefore: missed ? null : minutesBefore,
+    weekly: repeat,
+    completedAt: completed,
+    priority: priority,
+    subtasks: resetSteps ? subtasks.map((s) => TaskSubtask(s.title)) : subtasks,
     images: images,
+    documents: documents,
   );
 
   Map<String, dynamic> projection() => {
@@ -149,6 +197,9 @@ class TaskItem {
     'note': note,
     'course': course?.toJson(),
     'images': images,
+    'documents': documents,
+    'priority': priority.name,
+    'subtasks': subtasks.map((s) => s.toJson()).toList(),
   };
 
   factory TaskItem.fromJson(Map<String, dynamic> json) => TaskItem(
@@ -165,5 +216,12 @@ class TaskItem {
         ? null
         : TaskCourse.fromJson(json['course'] as Map<String, dynamic>),
     images: (json['images'] as List).cast<String>(),
+    documents: (json['documents'] as List? ?? const []).cast<String>(),
+    priority: TaskPriority.values.byName(
+      json['priority'] as String? ?? 'normal',
+    ),
+    subtasks: (json['subtasks'] as List? ?? const [])
+        .cast<Map<String, dynamic>>()
+        .map(TaskSubtask.fromJson),
   );
 }

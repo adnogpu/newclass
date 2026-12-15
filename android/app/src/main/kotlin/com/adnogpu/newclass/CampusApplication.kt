@@ -34,7 +34,18 @@ class CampusApplication : Application(), CampusBridgePlugin.Host {
                 state()
             }
             "schedule" -> Reminders.refreshSchedule(this)
-            "tasks" -> { Reminders.refreshTasks(this); true }
+            "tasks" -> {
+                Reminders.refreshTasks(this)
+                Reminders.refreshBriefings(this)
+                true
+            }
+            "weatherDemand" -> {
+                val config = Reminders.readConfig(this)
+                mapOf(
+                    "widget" to WidgetRenderer.needsWeather(this),
+                    "briefing" to (config["morningBriefing"] == true || config["eveningBriefing"] == true),
+                )
+            }
             "changes" -> Reminders.changes(this, (call.arguments as? Number)?.toInt() ?: 0)
             "power" -> Reminders.onPower(
                 this,

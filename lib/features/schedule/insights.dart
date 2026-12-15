@@ -11,6 +11,7 @@ import '../../core/schedule/schedule_statistics.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
 import '../calendar/campus_calendar.dart' show schoolTerm;
+import '../report/semester_report.dart';
 
 String _date(DateTime day) => '${day.year}年${day.month}月${day.day}日';
 String _short(DateTime day) => '${day.month}月${day.day}日';
@@ -188,6 +189,20 @@ class _ChangeDetails extends StatelessWidget {
   }
 }
 
+ScheduleStatistics courseStatistics(SettingsStore store, DateTime now) {
+  final data = store.schedule!;
+  final official = schoolTerm(data.semester);
+  return ScheduleStatistics(
+    schedule: data,
+    semesterStart:
+        store.semesterStart ??
+        official?.start ??
+        SemesterCalendar.defaultStart(data.semester),
+    now: now,
+    official: official,
+  );
+}
+
 class StatisticsPage extends StatefulWidget {
   const StatisticsPage({super.key});
 
@@ -225,15 +240,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
       ]);
     }
     final official = schoolTerm(data.semester);
-    final stats = ScheduleStatistics(
-      schedule: data,
-      semesterStart:
-          store.semesterStart ??
-          official?.start ??
-          SemesterCalendar.defaultStart(data.semester),
-      now: DateTime.now(),
-      official: official,
-    );
+    final stats = courseStatistics(store, DateTime.now());
     final total = stats.total;
     final theme = Theme.of(context);
     final week = stats.currentWeek;
@@ -244,6 +251,14 @@ class _StatisticsPageState extends State<StatisticsPage> {
       ..sort((a, b) => b.value.remaining.compareTo(a.value.remaining));
     final peak = stats.byWeek.map((w) => w.sessions).reduce(math.max);
     return _Page('课程统计', [
+      FilledButton.tonalIcon(
+        onPressed: () => Navigator.push(
+          context,
+          MaterialPageRoute<void>(builder: (_) => const SemesterReportPage()),
+        ),
+        icon: const Icon(Icons.auto_stories_outlined),
+        label: const Text('查看学期回顾'),
+      ),
       _Panel([
         SectionLabel(
           text: '${data.semester} · ${stats.estimated ? '学期日期为估算' : '学校校历'}',

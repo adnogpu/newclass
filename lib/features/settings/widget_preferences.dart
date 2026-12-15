@@ -6,6 +6,7 @@ import '../../core/widgets/widget_bridge.dart';
 import '../../core/widgets/widget_data.dart';
 import '../../theme/appearance.dart';
 import '../../theme/palette.dart';
+import 'widget_settings_page.dart';
 
 const _combined = 'CombinedWidgetProvider';
 const _prefix = '${WidgetPublisher.androidPackage}.widget';
@@ -252,7 +253,23 @@ class _WidgetPreferencesState extends State<WidgetPreferences> {
               label: const Text('添加校园综合组件'),
             ),
             const Divider(height: 24),
-            Text('所有桌面组件的外观', style: theme.textTheme.titleSmall),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.widgets_outlined),
+              title: const Text('更多组件与单独设置'),
+              subtitle: const Text('下一节课、完整周课表、校园天气、字号、圆角和图片'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const WidgetSettingsPage(),
+                  ),
+                );
+                if (mounted) await _load();
+              },
+            ),
+            const Divider(height: 24),
+            Text('桌面组件的默认外观', style: theme.textTheme.titleSmall),
             const SizedBox(height: 6),
             Wrap(
               spacing: 6,

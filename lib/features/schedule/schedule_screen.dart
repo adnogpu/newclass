@@ -15,12 +15,17 @@ import '../../data/captcha_ocr.dart';
 import '../../data/schedule_api.dart';
 import '../../data/schedule_service.dart';
 import '../../data/pickup_history.dart';
+import '../briefing/briefing.dart';
 import '../calendar/campus_calendar.dart';
+import '../search/global_search.dart';
 import '../tasks/tasks.dart';
 import '../weather/campus_weather.dart';
 import 'campus_cat.dart';
+import 'cat_profile.dart';
 import 'home_layout.dart';
+import 'schedule_preferences.dart' show pickScheduleDate;
 import 'captcha_sheet.dart';
+import 'schedule_layout.dart' show dragScheduleCourse;
 import 'schedule_tools.dart';
 
 part 'week_grid.dart';
@@ -94,6 +99,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
   Timer? _clock;
   late DateTime _previous;
   int _week = 1;
+  DateTime? _selectedDate;
   bool _syncing = false;
   bool get _showToday => widget.showToday;
 
@@ -163,7 +169,14 @@ class _ScheduleScreenState extends State<ScheduleScreen>
       _lastStart = _store.semesterStart;
       _lastSchedule = _store.schedule;
       _previous = widget.now();
-      if (!keepSelection) _week = _store.currentWeek(_previous);
+      if (!keepSelection) {
+        _week = _store.currentWeek(_previous);
+        if (_selectedDate != null &&
+            SemesterCalendar.mondayOf(_selectedDate!) !=
+                _weekStart(_previous)) {
+          _selectedDate = null;
+        }
+      }
     });
   }
 
@@ -296,6 +309,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
     if (next != _week) {
       setState(() {
         _week = next;
+        _selectedDate = null;
       });
     }
   }
@@ -310,7 +324,45 @@ class _ScheduleScreenState extends State<ScheduleScreen>
         count: _store.maxWeek,
       ),
     );
-    if (mounted && selected != null) setState(() => _week = selected);
+    if (mounted && selected != null) {
+      setState(() {
+        _week = selected.clamp(1, _store.maxWeek);
+        _selectedDate = null;
+      });
+    }
+  }
+
+  Future<void> _pickDate() async {
+    final start = _store.semesterStart;
+    if (start == null) return;
+    final now = widget.now();
+    final monday = _weekStart(now);
+    final initial =
+        _selectedDate ??
+        (SemesterCalendar.mondayOf(now) == monday ? now : monday);
+    final date = await pickScheduleDate(
+      context,
+      start,
+      _store.maxWeek,
+      initial,
+    );
+    if (mounted && date != null && start == _store.semesterStart) {
+      setState(() {
+        _week = SemesterCalendar.weekForDate(
+          date,
+          start,
+        ).clamp(1, _store.maxWeek);
+        _selectedDate = date;
+      });
+    }
+  }
+
+  Future<void> _undo() async {
+    try {
+      await _store.undoScheduleEdit();
+    } catch (_) {
+      _snack('撤销失败，请重新打开课表');
+    }
   }
 
   void _showCourse(Course course, int week) => showModalBottomSheet<void>(
@@ -410,6 +462,11 @@ class _ScheduleScreenState extends State<ScheduleScreen>
               sync: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  IconButton(
+                    tooltip: '全局搜索',
+                    icon: const Icon(Icons.search_rounded),
+                    onPressed: () => showGlobalSearch(context),
+                  ),
                   ScheduleTools(week: current, day: now.weekday),
                   sync,
                 ],
@@ -470,11 +527,14 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                             ),
                           ),
                         ),
-                      ScheduleTools(week: _week, day: now.weekday),
+                      ScheduleTools(
+                        week: _week,
+                        day: _selectedDate?.weekday ?? now.weekday,
+                      ),
                       sync,
                     ],
                   ),
-                  if (schedule != null)
+                  if (schedule != null || _store.canUndoScheduleEdit)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(8, 5, 8, 2),
                       child: Wrap(
@@ -483,15 +543,39 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                         runSpacing: 4,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Text(
-                            '${date.format(first)} – ${date.format(first.add(const Duration(days: 6)))}',
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                          Text(
-                            '上次同步 ${DateFormat('M.d HH:mm').format(schedule.fetchedAt)}',
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: colors.onSurfaceVariant),
-                          ),
+                          if (schedule != null)
+                            Tooltip(
+                              message: '按日期浏览',
+                              child: TextButton.icon(
+                                onPressed: _pickDate,
+                                icon: const Icon(
+                                  Icons.calendar_month_outlined,
+                                  size: 18,
+                                ),
+                                style: TextButton.styleFrom(
+                                  padding: EdgeInsets.zero,
+                                  minimumSize: const Size(0, 32),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                label: Text(
+                                  '${date.format(first)} – ${date.format(first.add(const Duration(days: 6)))}',
+                                ),
+                              ),
+                            ),
+                          if (_store.canUndoScheduleEdit)
+                            IconButton(
+                              tooltip: '撤销上次修改',
+                              onPressed: _undo,
+                              icon: const Icon(Icons.undo_rounded),
+                            ),
+                          if (schedule != null &&
+                              schedule.fetchedAt.millisecondsSinceEpoch != 0)
+                            Text(
+                              '上次同步 ${DateFormat('M.d HH:mm').format(schedule.fetchedAt)}',
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: colors.onSurfaceVariant),
+                            ),
                         ],
                       ),
                     ),
@@ -523,6 +607,8 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                     color: colors.surfaceContainerLowest,
                     child: _WeekGrid(
                       start: first,
+                      week: _week,
+                      selectedDate: _selectedDate,
                       slots: _slots,
                       courses: _weekCourses,
                       onOpen: (course) => _showCourse(course, _week),

@@ -7,6 +7,7 @@ enum HomeModule {
   agenda('今日与明日课程', Icons.today_outlined),
   tasks('作业与待办', Icons.task_alt_rounded),
   calendar('放假倒计时', Icons.beach_access_outlined),
+  briefing('每日校园简报', Icons.newspaper_outlined),
   power('宿舍电量', Icons.bolt_rounded),
   pickup('外卖柜', Icons.takeout_dining_outlined);
 

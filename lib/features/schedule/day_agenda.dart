@@ -49,30 +49,29 @@ class _TodayHeader extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('今日课表', style: theme.textTheme.headlineSmall),
-                            const SizedBox(height: 4),
-                            Text(
-                              "${DateFormat('M月d日').format(now)} 周${_days[now.weekday - 1]}${week != null ? ' · 第 $week 周' : ''}",
-                              style: theme.textTheme.titleSmall,
-                            ),
-                          ],
+                        child: Text(
+                          '今日课表',
+                          style: theme.textTheme.headlineSmall,
                         ),
                       ),
-                      if (MediaQuery.sizeOf(context).width >= 340)
-                        CampusCat(
+                      if (MediaQuery.sizeOf(context).width >=
+                          260 + MediaQuery.textScalerOf(context).scale(24) * 4)
+                        CatEntry(
                           CatScene.forDay(
                             now,
                             agenda,
                             vacation: isVacation(now),
                           ),
                           active: active,
+                          now: now,
                           size: 52,
                         ),
                       sync,
                     ],
+                  ),
+                  Text(
+                    "${DateFormat('M月d日').format(now)} 周${_days[now.weekday - 1]}${week != null ? ' · 第 $week 周' : ''}",
+                    style: theme.textTheme.titleSmall,
                   ),
                   if (courses.isNotEmpty) ...[
                     const SizedBox(height: 10),
@@ -173,6 +172,10 @@ class _DayAgenda extends StatelessWidget {
                     HomeModule.weather => CampusWeather(
                       now: now,
                       agenda: a,
+                      active: active,
+                    ),
+                    HomeModule.briefing => BriefingCard(
+                      now: now,
                       active: active,
                     ),
                     HomeModule.tasks => TasksCard(now: now),

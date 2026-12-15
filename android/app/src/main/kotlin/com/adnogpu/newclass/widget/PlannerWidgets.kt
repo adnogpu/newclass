@@ -9,7 +9,7 @@ import android.widget.RemoteViews
 import com.adnogpu.newclass.MainActivity
 import com.adnogpu.newclass.R
 import es.antonborri.home_widget.HomeWidgetLaunchIntent
-import es.antonborri.home_widget.HomeWidgetPlugin
+import android.util.TypedValue
 import org.json.JSONArray
 import java.time.Instant
 import java.time.LocalDate
@@ -62,14 +62,11 @@ internal object PlannerWidgets {
         }.sortedBy { it.at }
     }
 
-    fun update(context: Context, manager: AppWidgetManager): Long? {
+    fun update(context: Context, manager: AppWidgetManager, data: Map<String, *>, now: ZonedDateTime): Long? {
         fun ids(type: Class<*>) = manager.getAppWidgetIds(ComponentName(context, type))
         val taskIds = ids(TasksWidgetProvider::class.java)
         val dateIds = ids(CountdownWidgetProvider::class.java)
         if (taskIds.isEmpty() && dateIds.isEmpty()) return null
-        val now = ZonedDateTime.now()
-        val data = HomeWidgetPlugin.getData(context).all
-        val colors = WidgetRenderer.themeFor(context, data)
         val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         var refresh = now.toLocalDate().plusDays(1).atStartOfDay(now.zone).toInstant().toEpochMilli()
         for ((tasks, widgets) in listOf(true to taskIds, false to dateIds)) {
@@ -82,10 +79,31 @@ internal object PlannerWidgets {
             for (id in widgets) {
                 val options = manager.getAppWidgetOptions(id)
                 val height = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
-                val count = ((height - 45) / (52 * context.resources.configuration.fontScale)).toInt().coerceIn(1, 6)
+                val colors = WidgetRenderer.themeFor(context, data, id)
+                val scale = colors.style.scale
+                if (!tasks && height < 105) {
+                    val row = items.firstOrNull()
+                    val width = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+                    val detail = row?.detail?.substringBefore(" · ") ?: "点此查看校历"
+                    val value = if (width >= 100) detail else detail.removePrefix("还有 ").replace(" ", "")
+                    val compact = WidgetCards.focus(context, colors, height, "calendar",
+                        row?.title ?: "暂无倒计时", value, row?.detail?.substringAfter(" · ", "").orEmpty())
+                    if (width in 1..85) {
+                        val inset = (context.resources.displayMetrics.density * 3).toInt()
+                        compact.setViewPadding(R.id.widget_focus_body, inset, 0, inset, 0)
+                        val limit = (width - 6) / (maxOf(3, value.length) * context.resources.configuration.fontScale)
+                        compact.setTextViewTextSize(R.id.focus_value, TypedValue.COMPLEX_UNIT_SP,
+                            minOf(13f * scale, limit.coerceAtLeast(8f)))
+                    }
+                    manager.updateAppWidget(id, compact)
+                    continue
+                }
+                val count = ((height - 45) / (52 * context.resources.configuration.fontScale * scale)).toInt().coerceIn(1, 6)
                 val views = RemoteViews(context.packageName, R.layout.widget_planner).apply {
                     setOnClickPendingIntent(R.id.planner_root, click)
-                    setInt(R.id.planner_body, "setBackgroundColor", colors.paper)
+                    card(R.id.planner_root, R.id.planner_body, R.id.planner_photo, colors)
+                    show(R.id.planner_cat, !colors.style.textOnly)
+                    setTextViewTextSize(R.id.planner_title, TypedValue.COMPLEX_UNIT_SP, 16f * scale)
                     setInt(R.id.planner_bar, "setBackgroundColor", colors.header)
                     setTextColor(R.id.planner_title, colors.ink)
                     setTextViewText(R.id.planner_title, title)
@@ -93,6 +111,8 @@ internal object PlannerWidgets {
                     val empty = if (tasks) PlannerRow("暂无待办", "点此添加作业", 0) else PlannerRow("暂无倒计时", "点此查看校历", 0)
                     for (row in items.take(count).ifEmpty { listOf(empty) }) {
                         addView(R.id.planner_list, RemoteViews(context.packageName, R.layout.widget_planner_row).apply {
+                            setTextViewTextSize(R.id.planner_name, TypedValue.COMPLEX_UNIT_SP, 15f * scale)
+                            setTextViewTextSize(R.id.planner_detail, TypedValue.COMPLEX_UNIT_SP, 12f * scale)
                             setTextViewText(R.id.planner_name, row.title.take(160))
                             setTextColor(R.id.planner_name, colors.ink)
                             setTextViewText(R.id.planner_detail, row.detail)

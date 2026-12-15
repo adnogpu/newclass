@@ -1,5 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
@@ -35,7 +38,22 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <intent-filter android:label="添加到作业与待办">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/msword" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+            </intent-filter>
         </activity>
+        <activity
+            android:name=".friends.FriendScanActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
         <!-- Isolate the NEW_TASK | CLEAR_TASK flags applied by static shortcuts. -->
         <activity
             android:name=".CampusShortcutActivity"
@@ -104,6 +122,24 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_combined_info" />
+        </receiver>
+        <receiver android:name=".widget.NextClassWidgetProvider" android:exported="false" android:label="@string/widget_next_class_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_next_class_info" />
+        </receiver>
+        <receiver android:name=".widget.WeekScheduleWidgetProvider" android:exported="false" android:label="@string/widget_week_schedule_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_week_schedule_info" />
+        </receiver>
+        <receiver android:name=".widget.CampusWeatherWidgetProvider" android:exported="false" android:label="@string/widget_campus_weather_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_campus_weather_info" />
         </receiver>
         <receiver android:name=".widget.TasksWidgetProvider" android:exported="false" android:label="作业与待办">
             <intent-filter>

@@ -10,8 +10,11 @@ import '../models/electricity_balance.dart';
 import '../models/electricity_history.dart';
 import '../models/room_ref.dart';
 import '../reminders.dart';
+import '../schedule/schedule_archive.dart';
 import '../schedule/schedule_changes.dart';
+import '../schedule/schedule_conflicts.dart';
 import '../schedule/schedule_edits.dart';
+import '../schedule/schedule_preferences.dart';
 import '../schedule/sync_window.dart';
 import '../widgets/widget_data.dart';
 import '../models/schedule_data.dart';
@@ -139,13 +142,97 @@ class SettingsStore extends ChangeNotifier {
     return sha256.convert(utf8.encode('$account/$semester')).toString();
   }
 
-  String get _editsKey => 'schedule.edits.$_termHash';
-  String get _changesKey => 'schedule.changes.$_termHash';
+  String get scheduleEditsKey => 'schedule.edits.$_termHash';
+  String get scheduleChangesKey => 'schedule.changes.$_termHash';
+
+  String get scheduleArchivesKey => 'schedule.archives.$_accountHash';
+  String get schedulePreferencesKey => 'schedule.preferences.$_accountHash';
+  SchedulePreferences schedulePreferences = const SchedulePreferences();
+  List<ScheduleArchive> scheduleArchives = const [];
+  final _undo = <ScheduleEdits>[];
+  Object? _editsSource;
+  Object? _archivesSource;
+  Object? _scheduleSource;
+  Object? _preferencesSource;
+
+  bool get canUndoScheduleEdit => _undo.isNotEmpty;
+
+  Map<String, dynamic> _object(String key) {
+    final raw = _prefs.get(key);
+    if (raw is String) {
+      try {
+        return jsonDecode(raw) as Map<String, dynamic>;
+      } catch (_) {
+        // A damaged profile cannot prevent loading the school's timetable.
+      }
+    }
+    return {};
+  }
+
+  void _loadPreferences() {
+    _preferencesSource = _prefs.get(schedulePreferencesKey);
+    try {
+      schedulePreferences = SchedulePreferences.fromJson(
+        _object(schedulePreferencesKey),
+      );
+    } catch (_) {
+      schedulePreferences = const SchedulePreferences();
+    }
+  }
+
+  void _loadArchives() {
+    final source = (
+      scheduleArchivesKey,
+      schedule?.semester,
+      _prefs.get(scheduleArchivesKey),
+    );
+    if (_archivesSource == source) return;
+    _archivesSource = source;
+    final archives = <ScheduleArchive>[];
+    if (account.isNotEmpty) {
+      for (final e in _object(scheduleArchivesKey).entries) {
+        if (e.key == schedule?.semester) continue;
+        try {
+          final item = ScheduleArchive.fromJson(
+            e.value as Map<String, dynamic>,
+          );
+          if (item.semester == e.key) archives.add(item);
+        } catch (_) {
+          // Skip just the damaged term, preserving its siblings.
+        }
+      }
+    }
+    archives.sort((a, b) => b.semesterStart.compareTo(a.semesterStart));
+    scheduleArchives = List.unmodifiable(archives);
+  }
+
+  // Re-read under the cache lock. A worker started before the user edited a
+  // class must archive the last saved edit, not its in-memory copy.
+  Future<void> _archiveCurrent() async {
+    if (account.isEmpty || !_current) return;
+    _reloadSchedule();
+    final current = schedule;
+    if (current == null || current.semester.isEmpty) return;
+    final item = ScheduleArchive(
+      original: originalSchedule ?? _emptyTerm(),
+      semesterStart: semesterStart!,
+      edits: edits,
+      changes: changeHistory,
+      preferences: schedulePreferences,
+    );
+    await _prefs.setString(
+      scheduleArchivesKey,
+      jsonEncode({
+        ..._object(scheduleArchivesKey),
+        item.semester: item.toJson(),
+      }),
+    );
+  }
 
   void _loadChanges() {
     changeHistory = const [];
     if (originalSchedule == null || account.isEmpty) return;
-    final items = _prefs.get(_changesKey);
+    final items = _prefs.get(scheduleChangesKey);
     if (items is! List) return;
     final history = <ScheduleChangeBatch>[];
     for (final raw in items.take(ScheduleChangeBatch.historyLimit)) {
@@ -179,8 +266,9 @@ class SettingsStore extends ChangeNotifier {
 
   void _mergeSchedule() {
     edits = const ScheduleEdits();
-    final raw = _prefs.getString(_editsKey);
-    if (raw != null) {
+    _scheduleSource = (_accountHash, _prefs.get(scheduleKey), scheduleEditsKey);
+    final raw = _editsSource = _prefs.get(scheduleEditsKey);
+    if (raw is String) {
       try {
         edits = ScheduleEdits.fromJson(jsonDecode(raw) as Map<String, dynamic>);
       } catch (_) {
@@ -188,7 +276,9 @@ class SettingsStore extends ChangeNotifier {
       }
     }
     final base = originalSchedule ?? (edits.isEmpty ? null : _emptyTerm());
-    schedule = base == null ? null : edits.apply(base);
+    schedule = base == null
+        ? null
+        : schedulePreferences.apply(edits.apply(base));
     semesterStart = readSemesterStart(_prefs);
     final term = _prefs.getString(semesterStartForKey);
     if (base != null &&
@@ -229,21 +319,94 @@ class SettingsStore extends ChangeNotifier {
     );
   }
 
-  Future<void> saveEdits(ScheduleEdits value) {
-    final key = _editsKey;
+  List<String> conflictsFor(ScheduleEdits value) => newScheduleConflicts(
+    schedule,
+    schedulePreferences.apply(value.apply(originalSchedule ?? _emptyTerm())),
+  );
+
+  Future<void> saveEdits(ScheduleEdits value) => _saveEdits(value, undo: false);
+
+  Future<void> undoScheduleEdit() async {
+    if (_undo.isNotEmpty) await _saveEdits(_undo.last, undo: true);
+  }
+
+  Future<void> _saveEdits(ScheduleEdits value, {required bool undo}) {
+    final key = scheduleEditsKey;
+    final previous = edits;
     return _write(() async {
-      originalSchedule = _readOriginal();
-      if (key != _editsKey || !_current) throw StateError('账号或学期已变化');
+      final latest = _readOriginal();
+      if (!_current ||
+          key != scheduleEditsKey ||
+          previous != edits ||
+          _prefs.get(key) != _editsSource ||
+          _preferencesSource != _prefs.get(schedulePreferencesKey) ||
+          latest?.semester != originalSchedule?.semester ||
+          latest?.fetchedAt != originalSchedule?.fetchedAt ||
+          (undo && (_undo.isEmpty || _undo.last != value))) {
+        throw StateError('账号或课表已变化');
+      }
       if (value.isEmpty) {
         await _prefs.remove(key);
       } else {
         await _prefs.setString(key, jsonEncode(value.toJson()));
+      }
+      if (undo) {
+        _undo.removeLast();
+      } else {
+        if (_undo.length >= 20) _undo.removeAt(0);
+        _undo.add(previous);
       }
       _mergeSchedule();
       await _persistTerm();
       await _publishSchedule();
       notifyListeners();
     });
+  }
+
+  Future<void> saveSchedulePreferences(SchedulePreferences value) {
+    final key = schedulePreferencesKey;
+    final term = scheduleEditsKey;
+    return _write(() async {
+      if (!_current ||
+          key != schedulePreferencesKey ||
+          term != scheduleEditsKey ||
+          _readOriginal()?.semester != originalSchedule?.semester) {
+        throw StateError('账号或学期已变化');
+      }
+      await _prefs.setString(key, jsonEncode(value.toJson()));
+      _reloadSchedule();
+      await _publishSchedule();
+      notifyListeners();
+    });
+  }
+
+  void _reloadSchedule() {
+    // Preserve object identity while an editor or detail sheet is open if an
+    // unrelated cache refresh has not actually changed the timetable.
+    final source = (_accountHash, _prefs.get(scheduleKey), scheduleEditsKey);
+    if (_scheduleSource == source &&
+        _editsSource == _prefs.get(scheduleEditsKey) &&
+        _preferencesSource == _prefs.get(schedulePreferencesKey) &&
+        semesterStart == readSemesterStart(_prefs) &&
+        (schedule == null ||
+            _prefs.get(semesterStartForKey) == schedule?.semester)) {
+      _loadChanges();
+      _loadArchives();
+      return;
+    }
+    final latest = _readOriginal();
+    final before = jsonEncode(edits.toJson());
+    final old = originalSchedule;
+    originalSchedule = latest;
+    _loadPreferences();
+    _loadChanges();
+    _mergeSchedule();
+    if (old?.semester != latest?.semester ||
+        old?.fetchedAt != latest?.fetchedAt ||
+        before != jsonEncode(edits.toJson())) {
+      _undo.clear();
+    }
+    _loadArchives();
   }
 
   bool get _current => (_prefs.getInt(_identityRevision) ?? 0) == _revision;
@@ -265,9 +428,8 @@ class SettingsStore extends ChangeNotifier {
     _revision = _prefs.getInt(_identityRevision) ?? 0;
     roomNo = readRoomNo(_prefs);
     _loadElectricity();
-    originalSchedule = _readOriginal();
-    _loadChanges();
-    _mergeSchedule();
+    _undo.clear();
+    _reloadSchedule();
     if (schedule != null && readSemesterStart(_prefs) != semesterStart) {
       await _persistTerm();
     }
@@ -275,13 +437,7 @@ class SettingsStore extends ChangeNotifier {
 
   Future<void> reloadCaches({bool publish = false}) => _write(() async {
     if (!_current || roomNo != readRoomNo(_prefs)) return;
-    final latest = _readOriginal();
-    if (latest?.fetchedAt != originalSchedule?.fetchedAt ||
-        latest?.semester != originalSchedule?.semester) {
-      originalSchedule = latest;
-      _mergeSchedule();
-    }
-    _loadChanges();
+    _reloadSchedule();
     _loadElectricity();
     if (publish) {
       await _publishSchedule();
@@ -366,8 +522,43 @@ class SettingsStore extends ChangeNotifier {
     if (latest != null && latest.fetchedAt.isAfter(value.fetchedAt)) return;
     final changes = scheduleChanges(account.isEmpty ? null : latest, value);
     if (cookies != null) await _credentials.saveScheduleCookies(cookies);
+    final switching = latest?.semester != value.semester;
+    if (switching && (latest != null || _localTerm != value.semester)) {
+      await _archiveCurrent();
+    }
+    _loadPreferences();
+    final returning = switching
+        ? scheduleArchives
+              .where((a) => a.semester == value.semester)
+              .firstOrNull
+        : null;
     await writeSchedule(_prefs, value, owner: _accountHash);
+    _undo.clear();
     originalSchedule = value;
+    if (returning != null) {
+      await _prefs.setString(
+        semesterStartKey,
+        returning.semesterStart.toIso8601String(),
+      );
+      await _prefs.setString(semesterStartForKey, value.semester);
+      if (returning.edits.isEmpty) {
+        await _prefs.remove(scheduleEditsKey);
+      } else {
+        await _prefs.setString(
+          scheduleEditsKey,
+          jsonEncode(returning.edits.toJson()),
+        );
+      }
+      if (returning.changes.isEmpty) {
+        await _prefs.remove(scheduleChangesKey);
+      } else {
+        await _prefs.setStringList(scheduleChangesKey, [
+          for (final batch in returning.changes) jsonEncode(batch.toJson()),
+        ]);
+      }
+      final archives = _object(scheduleArchivesKey)..remove(value.semester);
+      await _prefs.setString(scheduleArchivesKey, jsonEncode(archives));
+    }
     _loadChanges();
     if (changes.isNotEmpty) {
       changeHistory = [
@@ -375,11 +566,12 @@ class SettingsStore extends ChangeNotifier {
         ...changeHistory.take(ScheduleChangeBatch.historyLimit - 1),
       ];
       await _prefs.setStringList(
-        _changesKey,
+        scheduleChangesKey,
         changeHistory.map((batch) => jsonEncode(batch.toJson())).toList(),
       );
     }
     _mergeSchedule();
+    if (switching) _loadArchives();
     await _persistTerm();
     final target = publisher ?? widgets;
     if (changes.isNotEmpty && target?.enabled == true) {
@@ -410,6 +602,7 @@ class SettingsStore extends ChangeNotifier {
     final trimmedAccount = account.trim();
     final trimmedRoom = roomNo.trim();
     if (this.account != trimmedAccount || this.password != password) {
+      if (this.account != trimmedAccount) await _archiveCurrent();
       await _invalidateSession();
       if (this.account != trimmedAccount &&
           (this.account.isNotEmpty ||
@@ -420,7 +613,12 @@ class SettingsStore extends ChangeNotifier {
     }
     await _credentials.saveAccount(trimmedAccount);
     await _credentials.savePassword(password);
+    final switched = this.account != trimmedAccount;
     this.account = trimmedAccount;
+    if (switched) {
+      _loadPreferences();
+      _loadArchives();
+    }
     this.password = password;
     if (this.roomNo != trimmedRoom) {
       await _clearRoomCache();
@@ -433,10 +631,13 @@ class SettingsStore extends ChangeNotifier {
   Future<void> updateAccount(String value) => _write(() async {
     final trimmed = value.trim();
     if (trimmed.isEmpty || trimmed == account) return;
+    await _archiveCurrent();
     await _credentials.saveAccount(trimmed);
     account = trimmed;
     await _invalidateSession();
     await _clearScheduleCache();
+    _loadPreferences();
+    _loadArchives();
     notifyListeners();
   });
 
@@ -510,6 +711,9 @@ class SettingsStore extends ChangeNotifier {
   }
 
   Future<void> _clearScheduleCache() async {
+    _undo.clear();
+    _editsSource = _scheduleSource = _archivesSource = null;
+    scheduleArchives = const [];
     originalSchedule = null;
     changeHistory = const [];
     edits = const ScheduleEdits();

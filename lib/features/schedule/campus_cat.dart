@@ -34,11 +34,55 @@ enum CatScene {
   }
 }
 
+enum CatRole {
+  ginger('橘子', 0, Color(0xffffb14d), Color(0xffdd682a)),
+  silver('银渐层', 3, Color(0xffc4d3e2), Color(0xff74889e)),
+  calico('三花', 7, Color(0xfffff5dc), Color(0xffdd8035)),
+  cocoa('暹罗', 15, Color(0xffe4b78f), Color(0xff815342));
+
+  const CatRole(this.label, this.cost, this.coat, this.mark);
+  final String label;
+  final int cost;
+  final Color coat;
+  final Color mark;
+}
+
+enum CatWeather {
+  umbrella('撑起小伞'),
+  fan('摇扇纳凉'),
+  scarf('围上围巾');
+
+  const CatWeather(this.label);
+  final String label;
+}
+
+enum CatFestival {
+  ribbon('节日蝴蝶结'),
+  moon('中秋玉兔耳饰'),
+  leaf('端午粽子发夹');
+
+  const CatFestival(this.label);
+  final String label;
+}
+
 class CampusCat extends StatelessWidget {
-  const CampusCat(this.scene, {super.key, this.size = 62, this.active = true});
+  const CampusCat(
+    this.scene, {
+    super.key,
+    this.size = 62,
+    this.active = true,
+    this.role = CatRole.ginger,
+    this.weather,
+    this.festival,
+    this.petted = false,
+  });
   final CatScene scene;
   final double size;
   final bool active;
+  final CatRole role;
+  final CatWeather? weather;
+  final CatFestival? festival;
+  final bool petted;
 
   @override
   Widget build(BuildContext context) {
@@ -47,12 +91,17 @@ class CampusCat extends StatelessWidget {
         !MediaQuery.disableAnimationsOf(context) &&
         TickerMode.valuesOf(context).enabled;
     final child = CustomPaint(
-      key: ValueKey(scene),
+      key: ValueKey((scene, role, weather, festival, petted)),
       size: Size.square(size),
-      painter: _CatArt(scene),
+      painter: _CatArt(scene, role, weather, festival, petted),
     );
     return Semantics(
-      label: scene.label,
+      label: [
+        role.label,
+        scene.label,
+        ?weather?.label,
+        ?festival?.label,
+      ].join('，'),
       image: true,
       child: RepaintBoundary(
         child: motion
@@ -74,16 +123,27 @@ class CampusCat extends StatelessWidget {
 }
 
 class _CatArt extends CustomPainter {
-  const _CatArt(this.scene);
+  const _CatArt(
+    this.scene,
+    this.role,
+    this.weather,
+    this.festival,
+    this.petted,
+  );
   final CatScene scene;
+  final CatRole role;
+  final CatWeather? weather;
+  final CatFestival? festival;
+  final bool petted;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.scale(size.width / 100);
-    const ink = Color(0xff573422),
-        cream = Color(0xfffff5dc),
-        ginger = Color(0xffffb14d);
-    const rust = Color(0xffdd682a),
+    const ink = Color(0xff573422), cream = Color(0xfffff5dc);
+    final ginger = role.coat;
+    const red = Color(0xffe74b4a),
+        gold = Color(0xffffd355),
+        rust = Color(0xffdd682a),
         green = Color(0xff74c3a8),
         blue = Color(0xff829ddd);
     final paint = Paint()
@@ -136,6 +196,35 @@ class _CatArt extends CustomPainter {
         scene == CatScene.desk ||
         scene == CatScene.asleep ||
         scene == CatScene.night;
+    if (weather == CatWeather.umbrella) {
+      draw(
+        Path()
+          ..moveTo(50, 2)
+          ..lineTo(50, 9),
+        null,
+      );
+      draw(
+        Path()
+          ..moveTo(4, 24)
+          ..cubicTo(7, -3, 93, -3, 96, 24)
+          ..quadraticBezierTo(81, 16, 66, 24)
+          ..quadraticBezierTo(50, 16, 34, 24)
+          ..quadraticBezierTo(19, 16, 4, 24)
+          ..close(),
+        blue,
+      );
+      draw(
+        Path()
+          ..moveTo(34, 24)
+          ..quadraticBezierTo(35, 5, 50, 4)
+          ..quadraticBezierTo(65, 5, 66, 24)
+          ..quadraticBezierTo(50, 16, 34, 24),
+        cream,
+        2,
+      );
+      canvas.translate(8, 17);
+      canvas.scale(.84);
+    }
     oval(50, 91, 84, 10, const Color(0x24523222));
     if (scene == CatScene.bag) {
       box(5, 42, 39, 45, green, 12);
@@ -171,12 +260,26 @@ class _CatArt extends CustomPainter {
       const Color(0xffed8261),
       0,
     );
-    for (final x in [41.0, 50.0, 59.0]) {
-      oval(x, 27, 4, x == 50 ? 12 : 8, rust);
+    if (role == CatRole.calico) {
+      oval(32, 35, 25, 20, role.mark);
+      oval(69, 34, 21, 18, const Color(0xff716367));
+    } else if (role == CatRole.cocoa) {
+      oval(50, 45, 50, 32, role.mark);
+    } else {
+      for (final x in [41.0, 50.0, 59.0]) {
+        oval(x, 27, 4, x == 50 ? 12 : 8, role.mark);
+      }
     }
     oval(50, 54, 36, 20, cream);
     for (final x in [35.0, 65.0]) {
-      if (sleepy) {
+      if (petted) {
+        draw(
+          Path()
+            ..moveTo(x - 5, 43)
+            ..relativeQuadraticBezierTo(5, -7, 10, 0),
+          null,
+        );
+      } else if (sleepy) {
         draw(
           Path()
             ..moveTo(x - 5, 42)
@@ -236,6 +339,58 @@ class _CatArt extends CustomPainter {
       box(29, 15, 43, 11, cream);
       oval(89, 19, 12, 12, cream, 2);
     }
+    switch (festival) {
+      case CatFestival.ribbon:
+        draw(
+          Path()
+            ..moveTo(33, 22)
+            ..quadraticBezierTo(9, 0, 17, 29)
+            ..quadraticBezierTo(18, 32, 33, 23)
+            ..quadraticBezierTo(57, 39, 48, 15)
+            ..quadraticBezierTo(46, 11, 33, 22),
+          red,
+          2,
+        );
+        oval(33, 22, 10, 10, gold, 2);
+      case CatFestival.moon:
+        oval(25, 13, 8, 20, cream, 2);
+        oval(36, 13, 8, 20, cream, 2);
+        oval(31, 24, 24, 16, cream, 2);
+        for (final x in [26.0, 36.0]) {
+          oval(x, 24, 3, 4, ink);
+        }
+        oval(31, 27, 3, 2, red);
+      case CatFestival.leaf:
+        draw(
+          Path()
+            ..moveTo(16, 28)
+            ..quadraticBezierTo(27, -7, 42, 26)
+            ..quadraticBezierTo(31, 35, 16, 28),
+          green,
+          2,
+        );
+        draw(
+          Path()
+            ..moveTo(20, 20)
+            ..lineTo(36, 29)
+            ..moveTo(29, 25)
+            ..lineTo(38, 19),
+          null,
+          2,
+        );
+      case null:
+        break;
+    }
+    if (petted) {
+      draw(
+        Path()
+          ..moveTo(77, 28)
+          ..cubicTo(55, 14, 71, 5, 77, 14)
+          ..cubicTo(83, 5, 99, 14, 77, 28),
+        red,
+        2,
+      );
+    }
     canvas.restore();
     switch (scene) {
       case CatScene.reading:
@@ -280,6 +435,44 @@ class _CatArt extends CustomPainter {
         box(29, 63, 42, 18, green);
         box(43, 63, 14, 18, cream);
     }
+    switch (weather) {
+      case CatWeather.scarf:
+        final y = sleepy ? 73.0 : 61.0;
+        box(61, y, 13, 21, red, 4);
+        box(23, y, 54, 10, red);
+        box(58, y, 13, 11, gold, 4);
+      case CatWeather.fan:
+        draw(
+          Path()
+            ..moveTo(65, 86)
+            ..lineTo(83, 67),
+          null,
+          4,
+        );
+        oval(83, 66, 29, 29, green, 2);
+        draw(
+          Path()
+            ..moveTo(74, 76)
+            ..lineTo(75, 62)
+            ..moveTo(74, 76)
+            ..lineTo(87, 62)
+            ..moveTo(74, 76)
+            ..lineTo(88, 74),
+          null,
+          2,
+        );
+      case CatWeather.umbrella:
+        draw(
+          Path()
+            ..moveTo(97, 5)
+            ..lineTo(97, 76)
+            ..quadraticBezierTo(97, 92, 82, 84),
+          null,
+          4,
+        );
+      case null:
+        break;
+    }
     final holding = [
       CatScene.meal,
       CatScene.battery,
@@ -303,5 +496,10 @@ class _CatArt extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_CatArt oldDelegate) => oldDelegate.scene != scene;
+  bool shouldRepaint(_CatArt old) =>
+      old.scene != scene ||
+      old.role != role ||
+      old.weather != weather ||
+      old.festival != festival ||
+      old.petted != petted;
 }

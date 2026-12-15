@@ -63,8 +63,6 @@ class ScheduleApi {
 
   final CookieSession session;
 
-  String _ticket = '';
-
   bool get hasCookies => session.exportCookies().isNotEmpty;
 
   void close() => session.close();
@@ -126,10 +124,36 @@ class ScheduleApi {
     required String answer,
   }) async {
     try {
+      final ticket = await requestServiceTicket(
+        service: casService,
+        username: username,
+        password: password,
+        captchaUid: captchaUid,
+        answer: answer,
+      );
+      await _ssoToJw(ticket);
+    } on ScheduleException {
+      rethrow;
+    } on TimeoutException {
+      throw const ScheduleNetworkException('连接超时，请稍后重试');
+    } catch (_) {
+      throw const ScheduleNetworkException('网络连接失败，请稍后重试');
+    }
+  }
+
+  /// Each portal needs its own single-use ticket, including its exact service URL.
+  Future<String> requestServiceTicket({
+    required String service,
+    required String username,
+    required String password,
+    required String captchaUid,
+    required String answer,
+  }) async {
+    try {
       final serverMs = await _serverMilliseconds();
       final token = CasCrypto.rawRsaHex('lyasp$serverMs');
       final referer =
-          '$casBase/lyuapServer/login?service=${Uri.encodeComponent(casService)}';
+          '$casBase/lyuapServer/login?service=${Uri.encodeComponent(service)}';
       final response = await session.post(
         Uri.parse('$casBase/lyuapServer/v1/tickets'),
         followRedirects: false,
@@ -143,7 +167,7 @@ class ScheduleApi {
         form: {
           'username': username,
           'password': CasCrypto.rawRsaHex(password),
-          'service': casService,
+          'service': service,
           'loginType': '',
           'id': captchaUid,
           'code': answer,
@@ -153,25 +177,21 @@ class ScheduleApi {
       final decoded = _decodeJson(response);
       final ticket = '${decoded['ticket'] ?? ''}';
       final tgt = '${decoded['tgt'] ?? ''}';
-      if (ticket.isNotEmpty) {
-        _ticket = ticket;
-      } else if (tgt.isNotEmpty) {
-        await _exchangeTicket(tgt, referer);
-      } else {
-        final data = decoded['data'];
-        final code = data is Map ? '${data['code'] ?? ''}' : '';
-        if (code == 'CODEFALSE') {
-          throw const CaptchaRejectedException();
-        }
-        if (code == 'PASSERROR') {
-          throw const LoginException('密码错误，请检查后重试');
-        }
-        final meta = decoded['meta'];
-        final message = meta is Map ? '${meta['message'] ?? ''}' : '';
-        throw LoginException(message.isEmpty ? '登录失败，请稍后重试' : message);
+      if (ticket.isNotEmpty) return ticket;
+      if (tgt.isNotEmpty) return await _exchangeTicket(tgt, referer, service);
+      final data = decoded['data'];
+      final code = data is Map ? '${data['code'] ?? ''}' : '';
+      if (code == 'CODEFALSE') {
+        throw const CaptchaRejectedException();
       }
-
-      await _ssoToJw();
+      if (code == 'PASSERROR') {
+        throw const LoginException('密码错误，请检查后重试');
+      }
+      final meta = decoded['meta'];
+      final message = meta is Map ? '${meta['message'] ?? ''}' : '';
+      throw LoginException(
+        service != casService || message.isEmpty ? '登录失败，请稍后重试' : message,
+      );
     } on ScheduleException {
       rethrow;
     } on TimeoutException {
@@ -210,12 +230,16 @@ class ScheduleApi {
     }
   }
 
-  Future<void> _exchangeTicket(String tgt, String referer) async {
+  Future<String> _exchangeTicket(
+    String tgt,
+    String referer,
+    String service,
+  ) async {
     final response = await session.post(
       Uri.parse('$casBase/lyuapServer/v1/tickets/${Uri.encodeComponent(tgt)}'),
       followRedirects: false,
       headers: {'Referer': referer},
-      form: {'service': casService},
+      form: {'service': service},
     );
     final location = response.headers['location'] ?? '';
     final match =
@@ -225,12 +249,12 @@ class ScheduleApi {
     if (match == null) {
       throw const LoginException('换取登录票据失败');
     }
-    _ticket = match.group(0)!;
+    return match.group(0)!;
   }
 
-  Future<void> _ssoToJw() async {
+  Future<void> _ssoToJw(String ticket) async {
     final response = await session.get(
-      Uri.parse('$jwBase/sso.jsp?ticket=${Uri.encodeComponent(_ticket)}'),
+      Uri.parse('$jwBase/sso.jsp?ticket=${Uri.encodeComponent(ticket)}'),
     );
     final finalUri = session.lastUri?.toString() ?? '';
     final body = utf8.decode(response.bodyBytes, allowMalformed: true);

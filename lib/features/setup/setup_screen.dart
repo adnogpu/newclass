@@ -6,6 +6,7 @@ import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
 import '../../core/ui/campus_drawing.dart';
 import '../../core/widgets/widget_data.dart';
+import '../backup/backup.dart';
 
 class SetupScreen extends StatefulWidget {
   const SetupScreen({super.key});
@@ -20,6 +21,35 @@ class _SetupScreenState extends State<SetupScreen> {
   final _roomController = TextEditingController();
   bool _obscurePassword = true;
   bool _saving = false;
+  SettingsRestore? _restore;
+
+  void _discardRestore() {
+    final previous = _restore;
+    if (previous == null) return;
+    setState(() => _restore = null);
+    if (previous.password != null) {
+      _passwordController.clear();
+      _accountController.clear();
+    }
+  }
+
+  Future<void> _chooseSettings() async {
+    FocusScope.of(context).unfocus();
+    final result = await Navigator.push<SettingsRestore>(
+      context,
+      MaterialPageRoute(builder: (_) => const BackupPage(setup: true)),
+    );
+    if (!mounted || result == null) return;
+    _discardRestore();
+    setState(() {
+      _restore = result;
+      _obscurePassword = true;
+    });
+    if (result.account != null) {
+      _accountController.text = result.account!;
+      _passwordController.text = result.password!;
+    }
+  }
 
   @override
   void initState() {
@@ -43,12 +73,34 @@ class _SetupScreenState extends State<SetupScreen> {
     setState(() => _saving = true);
     final store = context.read<SettingsStore>();
     final widgets = context.read<WidgetPublisher>();
+    final messenger = ScaffoldMessenger.of(context);
+    final restore = _restore;
     try {
+      if (restore?.account != null &&
+          restore!.account != _accountController.text.trim()) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('账号与设置码不匹配，请取消导入后重试')),
+        );
+        return;
+      }
       await store.saveSetup(
         account: _accountController.text,
         password: _passwordController.text,
         roomNo: _roomController.text,
       );
+      // saveSetup opens the main shell. Apply the selected preferences only
+      // after its account write releases the cache lock.
+      if (restore != null) {
+        var message = '个人设置已恢复，请登录教务同步课表';
+        try {
+          await restore.apply(store);
+        } catch (_) {
+          message = '首次设置已保存，个人偏好未能全部恢复，请从设置页重新扫码';
+        }
+        if (messenger.mounted) {
+          messenger.showSnackBar(SnackBar(content: Text(message)));
+        }
+      }
       await widgets.publishSchedule(
         schedule: store.schedule,
         semesterStart: store.semesterStart,
@@ -119,6 +171,7 @@ class _SetupScreenState extends State<SetupScreen> {
                     const SizedBox(height: 10),
                     TextField(
                       controller: _accountController,
+                      readOnly: _restore?.account != null,
                       textInputAction: TextInputAction.next,
                       autofillHints: const [AutofillHints.username],
                       decoration: const InputDecoration(
@@ -181,6 +234,27 @@ class _SetupScreenState extends State<SetupScreen> {
                       loading: _saving,
                       onPressed: _valid ? _submit : null,
                     ),
+                    if (supportsSettingsCode) ...[
+                      const SizedBox(height: 8),
+                      if (_restore case final restore?)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.qr_code_rounded),
+                          title: Text('已选择 ${restore.count} 项个人设置'),
+                          subtitle: const Text('开始使用后应用，课表需登录同步'),
+                          trailing: IconButton(
+                            tooltip: '取消导入',
+                            onPressed: _saving ? null : _discardRestore,
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        )
+                      else
+                        TextButton.icon(
+                          onPressed: _saving ? null : _chooseSettings,
+                          icon: const Icon(Icons.qr_code_scanner_rounded),
+                          label: const Text('从设置码恢复'),
+                        ),
+                    ],
                   ],
                 ),
               ),

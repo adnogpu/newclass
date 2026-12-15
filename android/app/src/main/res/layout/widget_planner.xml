@@ -5,6 +5,14 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_outline"
     android:clipToOutline="true">
+    <ImageView
+        android:id="@+id/planner_photo"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="centerCrop"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/planner_body"
         android:layout_width="match_parent"
@@ -26,12 +34,10 @@
                 android:layout_weight="1"
                 android:gravity="center_vertical"
                 android:maxLines="1"
-                android:autoSizeTextType="uniform"
-                android:autoSizeMinTextSize="11sp"
-                android:autoSizeMaxTextSize="16sp"
                 android:textColor="#412C20"
                 android:textStyle="bold" />
             <ImageView
+                android:id="@+id/planner_cat"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
                 android:contentDescription="@null"
