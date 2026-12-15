@@ -53,6 +53,9 @@ enum CampusKind: String {
 private struct CampusWidget: Widget {
     let kind: CampusKind
 
+    init() { self.init(kind: .schedule) }
+    init(kind: CampusKind) { self.kind = kind }
+
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "newclass.\(kind.rawValue)", provider: CampusProvider(kind: kind)) { entry in
             CampusCard(kind: kind, entry: entry)

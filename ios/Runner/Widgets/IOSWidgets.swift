@@ -68,9 +68,15 @@ final class IOSWidgets {
             try? FileManager.default.removeItem(at: url)
         }
         reload?.cancel()
-        let work = DispatchWorkItem { WidgetCenter.shared.reloadAllTimelines() }
-        reload = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+        if UIApplication.shared.applicationState == .active {
+            let work = DispatchWorkItem { WidgetCenter.shared.reloadAllTimelines() }
+            reload = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+        } else {
+            // Submit before the background task completes and iOS suspends the engine.
+            reload = nil
+            WidgetCenter.shared.reloadAllTimelines()
+        }
         if projection == .schedule { resume() }
     }
 

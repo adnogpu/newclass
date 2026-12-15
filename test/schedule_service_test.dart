@@ -1,8 +1,13 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:newclass/core/models/schedule_data.dart';
 import 'package:newclass/core/storage/settings_store.dart';
 import 'package:newclass/core/widgets/widget_data.dart';
+import 'package:newclass/data/cookie_session.dart';
 import 'package:newclass/data/schedule_api.dart';
 import 'package:newclass/data/schedule_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -77,6 +82,118 @@ class _LoginApi extends _FakeScheduleApi {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('iOS foreground daily sync', () {
+    final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
+    final morning = DateTime.utc(2026, 12, 1, 22); // 06:00 Beijing time
+    const cookies = '{"jwgl.nustti.edu.cn":{"session":"sample"}}';
+    final timetable = http.Response.bytes(
+      utf8.encode('''
+        <select name="xnxq01id"><option selected value="2026-2027-1"></option></select>
+        <table id="kbtable"><tr><th>节次</th></tr>
+        <tr><th>1,2节</th><td><div class="kbcontent">示例课程</div></td></tr></table>
+      '''),
+      200,
+      headers: {'set-cookie': 'session=refreshed'},
+    );
+    late SettingsStore store;
+    late ScheduleService service;
+    late Future<http.Response> Function() respond;
+    late List<http.Request> requests;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      requests = [];
+      respond = () async => timetable;
+      store = SettingsStore(
+        await SharedPreferences.getInstance(),
+        FakeCredentialStore(),
+      );
+      await store.load();
+      await store.saveSetup(
+        account: 'sample',
+        password: 'sample',
+        roomNo: '1234',
+      );
+      service = ScheduleService(
+        store: store,
+        widgets: WidgetPublisher(enabled: false),
+        clock: () => morning,
+        apiFactory: () => ScheduleApi(
+          clock: () => morning,
+          session: CookieSession(
+            client: MockClient((request) async {
+              requests.add(request);
+              return respond();
+            }),
+          ),
+        ),
+      );
+    });
+
+    testWidgets('waits for usable cookies and the morning window', (
+      tester,
+    ) async {
+      for (final raw in [null, '', 'invalid', '{}']) {
+        if (raw != null) await store.saveScheduleCookies(raw);
+        expect(await service.maybeDailySilentSync(), isFalse);
+        expect(store.scheduleAutoSyncAttempt, isNull);
+      }
+      await store.saveScheduleCookies(cookies);
+      final night = morning.subtract(const Duration(hours: 9));
+      expect(await service.maybeDailySilentSync(now: night), isFalse);
+      expect(store.scheduleAutoSyncAttempt, isNull);
+      expect(requests, isEmpty);
+
+      expect(await service.maybeDailySilentSync(), isTrue);
+      expect(requests.single.url.path, '/jsxsd/xskb/xskb_list.do');
+      expect(requests.single.headers['cookie'], 'session=sample');
+      expect(store.schedule?.courses.single.name, '示例课程');
+      expect(await store.readScheduleCookies(), contains('refreshed'));
+      expect(store.scheduleAutoSyncAttempt, morning);
+    }, variant: ios);
+
+    testWidgets(
+      'expired cookies never trigger captcha login and attempts are throttled',
+      (tester) async {
+        await store.saveScheduleCookies(cookies);
+        respond = () async => http.Response('login', 200);
+        expect(await service.maybeDailySilentSync(), isFalse);
+        expect(requests.single.url.path, '/jsxsd/xskb/xskb_list.do');
+        expect(store.scheduleAutoSyncAttempt, morning);
+        expect(
+          await service.maybeDailySilentSync(
+            now: morning.add(const Duration(hours: 14)),
+          ),
+          isFalse,
+        );
+        expect(requests, hasLength(1));
+        respond = () async => timetable;
+        expect(
+          await service.maybeDailySilentSync(
+            now: morning.add(const Duration(hours: 24)),
+          ),
+          isTrue,
+        );
+        expect(requests, hasLength(2));
+      },
+      variant: ios,
+    );
+
+    testWidgets('discards the old response after a switch', (tester) async {
+      await store.saveScheduleCookies(cookies);
+      respond = () async {
+        await store.updateAccount('another-sample');
+        return timetable;
+      };
+      expect(await service.maybeDailySilentSync(), isFalse);
+      expect(requests, hasLength(1));
+      expect(store.account, 'another-sample');
+      expect(store.schedule, isNull);
+      expect(await store.readScheduleCookies(), isNull);
+      expect(store.scheduleAutoSyncAttempt, isNull);
+    }, variant: ios);
+  });
 
   test('silent sync skips an OCR result with a missing operator', () async {
     const channel = MethodChannel('newclass/native');

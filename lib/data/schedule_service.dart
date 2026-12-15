@@ -52,15 +52,9 @@ class ScheduleService {
   }
 
   /// Refreshes the timetable at most once every 24 hours without any UI.
-  /// Saved cookies are reused first; if the session has expired, the bundled
-  /// OCR solver can log in again without interrupting the user.
+  /// iOS only reuses saved cookies. Android can also log in through OCR.
   Future<bool> maybeDailySilentSync({DateTime? now}) async {
-    // iOS only synchronizes when the user requests it in the foreground.
-    if (defaultTargetPlatform == TargetPlatform.iOS ||
-        !store.isConfigured ||
-        _dailySyncInProgress) {
-      return false;
-    }
+    if (!store.isConfigured || _dailySyncInProgress) return false;
     final current = now ?? clock();
     if (ScheduleWindow.paused(current)) return false;
     if (!SettingsStore.scheduleAutoSyncDue(
@@ -74,21 +68,30 @@ class ScheduleService {
     _dailySyncInProgress = true;
     ScheduleApi? api;
     try {
-      await store.markScheduleAutoSyncAttempt(current);
-      api = _apiFactory();
+      final cookiesOnly = defaultTargetPlatform == TargetPlatform.iOS;
       final raw = await store.readScheduleCookies();
+      if (revision != store.revision) return false;
+      if (cookiesOnly && (raw == null || raw.trim().isEmpty)) return false;
+      api = _apiFactory();
       if (raw != null && raw.isNotEmpty) {
         api.importCookiesJson(raw);
       }
+      final hasCookies = api.hasCookies;
+      if (cookiesOnly && !hasCookies) return false;
+
+      await store.markScheduleAutoSyncAttempt(current);
+      if (revision != store.revision) return false;
       ScheduleData? data;
-      if (api.hasCookies) {
+      if (hasCookies) {
         try {
           data = await api.fetchSchedule();
         } on ScheduleSessionExpiredException {
           data = null;
         }
       }
-      data ??= await _silentLoginAndFetch(api);
+      if (data == null && !cookiesOnly && revision == store.revision) {
+        data = await _silentLoginAndFetch(api);
+      }
       if (data == null) {
         if (revision == store.revision) {
           await widgets.setError(schedule: true, failed: true);

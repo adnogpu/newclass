@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
 import '../core/reminders.dart';
@@ -58,7 +57,7 @@ class PickupWatch {
   static const duration = Duration(minutes: 30);
   static const interval = Duration(minutes: 5);
   static const limit = 5;
-  static const _key = 'pickup_watch_v1';
+  String _key(PickupStore store) => 'pickup_watch_v1${store.owner.suffix}';
   static int _generation = 0;
   static final cancellations = ValueNotifier<int>(0);
 
@@ -110,7 +109,7 @@ class PickupWatch {
       const watch = PickupWatch();
       await watch.checkDue(api.query);
       if (_ios) {
-        await withPickupStore((prefs) => _wake(watch._read(prefs)));
+        await withPickupStore((store) => _wake(watch._read(store)));
       }
     } finally {
       api.close();
@@ -123,9 +122,9 @@ class PickupWatch {
     cancellations.value++;
   }
 
-  List<PickupCheck> _read(SharedPreferences prefs) {
+  List<PickupCheck> _read(PickupStore store) {
     final active = <PickupCheck>[];
-    final raw = prefs.getStringList(_key) ?? const [];
+    final raw = store.prefs.getStringList(_key(store)) ?? const [];
     final time = now();
     for (final item in raw) {
       try {
@@ -142,30 +141,38 @@ class PickupWatch {
     return active;
   }
 
-  Future<void> _save(SharedPreferences prefs, List<PickupCheck> checks) async {
+  Future<void> _save(PickupStore store, List<PickupCheck> checks) async {
     final ok = checks.isEmpty
-        ? await prefs.remove(_key)
-        : await prefs.setStringList(_key, checks.map(jsonEncode).toList());
+        ? await store.prefs.remove(_key(store))
+        : await store.prefs.setStringList(
+            _key(store),
+            checks.map(jsonEncode).toList(),
+          );
     if (!ok) throw StateError('无法保存检查状态');
     if (_ios && schedule == _schedule) await _wake(checks);
   }
 
-  Future<List<PickupCheck>> active() => withPickupStore((prefs) async {
-    final checks = _read(prefs);
-    if (checks.length != (prefs.getStringList(_key)?.length ?? 0)) {
-      await _save(prefs, checks);
+  Future<List<PickupCheck>> activeLocked(PickupStore store) async {
+    final checks = _read(store);
+    if (checks.length !=
+        (store.prefs.getStringList(_key(store))?.length ?? 0)) {
+      await _save(store, checks);
     }
     return checks;
-  });
+  }
 
-  Future<bool> start(String order) async {
+  Future<List<PickupCheck>> active() async =>
+      await withPickupStore(activeLocked) ?? const [];
+
+  Future<bool> start(String order, {PickupOwner? expected}) async {
     if (!PickupOrders.isCandidate(order)) return false;
     final generation = _generation;
-    if (!await enable()) return false;
-    return withPickupStore((prefs) async {
+    final owner = expected ?? await currentPickupOwner();
+    if (owner == null || !await enable()) return false;
+    final started = await withPickupStore((store) async {
       // The global switch may have been turned off during the permission UI.
       if (generation != _generation) return false;
-      final checks = _read(prefs);
+      final checks = _read(store);
       if (checks.any((check) => check.order == order)) return true;
       if (checks.length >= limit) return false;
       final random = Random.secure();
@@ -181,9 +188,10 @@ class PickupWatch {
         time.add(interval),
       );
       await schedule(check._work, interval);
-      await _save(prefs, [...checks, check]);
+      await _save(store, [...checks, check]);
       return true;
-    });
+    }, expected: owner);
+    return started ?? false;
   }
 
   Future<void> _stop(PickupCheck check) async {
@@ -194,16 +202,17 @@ class PickupWatch {
     }
   }
 
-  Future<void> cancel([String? order]) async {
-    final removed = await withPickupStore((prefs) async {
-      final checks = _read(prefs);
+  Future<void> cancel([String? order, PickupOwner? expected]) async {
+    final removed = await withPickupStore((store) async {
+      final checks = _read(store);
       final removed = checks
           .where((c) => order == null || c.order == order)
           .toList();
       checks.removeWhere(removed.contains);
-      await _save(prefs, checks);
+      await _save(store, checks);
       return removed;
-    });
+    }, expected: expected);
+    if (removed == null) return;
     for (final check in removed) {
       await _stop(check);
     }
@@ -212,42 +221,50 @@ class PickupWatch {
   // Multiple one-off tasks may wake together. Reserve each next slot under
   // the cross-engine lock before starting HTTP, so failures (including process
   // death) retry only at the next interval. The final wake removes stale data.
-  Future<PickupCheck?> _claim(String id) => withPickupStore((prefs) async {
-    final checks = _read(prefs);
-    final index = checks.indexWhere((c) => c.id == id);
-    if (index < 0) return null;
-    final check = checks[index];
-    final time = now();
-    if (time.isBefore(check.due) || !time.isBefore(check.until)) return null;
-    final next = time.add(interval);
-    final reservation = PickupCheck._(
-      id,
-      check.order,
-      check.until,
-      next.isBefore(check.until) ? next : check.until,
-    );
-    try {
-      await schedule(reservation._work, reservation.due.difference(time));
-      checks[index] = reservation;
-    } catch (_) {
-      // Don't advertise an active watch when WorkManager cannot run it.
-      checks.removeAt(index);
-      await _save(prefs, checks);
-      return null;
-    }
-    await _save(prefs, checks);
-    return reservation;
-  });
+  Future<PickupCheck?> _claim(String id, PickupOwner owner) =>
+      withPickupStore<PickupCheck?>((store) async {
+        final checks = _read(store);
+        final index = checks.indexWhere((c) => c.id == id);
+        if (index < 0) return null;
+        final check = checks[index];
+        final time = now();
+        if (time.isBefore(check.due) || !time.isBefore(check.until)) {
+          return null;
+        }
+        final next = time.add(interval);
+        final reservation = PickupCheck._(
+          id,
+          check.order,
+          check.until,
+          next.isBefore(check.until) ? next : check.until,
+        );
+        try {
+          await schedule(reservation._work, reservation.due.difference(time));
+          checks[index] = reservation;
+        } catch (_) {
+          // Don't advertise an active watch when WorkManager cannot run it.
+          checks.removeAt(index);
+          await _save(store, checks);
+          return null;
+        }
+        await _save(store, checks);
+        return reservation;
+      }, expected: owner);
 
   Future<void> checkDue(Future<PickupResult> Function(String) query) async {
-    for (final check in await active()) {
+    final batch = await withPickupStore(
+      (store) async => (owner: store.owner, checks: await activeLocked(store)),
+    );
+    if (batch == null) return;
+    final owner = batch.owner;
+    for (final check in batch.checks) {
       if (now().isBefore(check.due)) continue;
-      final reservation = await _claim(check.id);
+      final reservation = await _claim(check.id, owner);
       if (reservation == null) continue;
       try {
         final result = await query(check.order);
         if (result.group != PickupGroup.pending) {
-          await record(result, reservation: reservation);
+          await record(result, reservation: reservation, expected: owner);
         }
       } catch (_) {
         // Transient failures and orders not yet found keep their next check.
@@ -257,27 +274,36 @@ class PickupWatch {
 
   /// A manual refresh may also be the first observation of an arrival.
   /// Compare session and reservation after HTTP, before any writes or alerts.
-  Future<void> record(PickupResult result, {PickupCheck? reservation}) async {
-    final stopped = await withPickupStore((prefs) async {
-      final checks = _read(prefs);
+  Future<bool> record(
+    PickupResult result, {
+    PickupCheck? reservation,
+    PickupOwner? expected,
+  }) async {
+    PickupCheck? stopped;
+    final recorded = await withPickupStore((store) async {
+      final checks = _read(store);
       final check = checks.where((c) => c.order == result.orderSn).firstOrNull;
-      if (reservation != null && check?._work != reservation._work) return null;
+      if (reservation != null && check?._work != reservation._work) {
+        return false;
+      }
       await PickupHistoryStore().addLocked(
-        prefs,
+        store,
         result,
         at: now(),
         rememberInput: reservation == null,
       );
-      if (check == null || result.group == PickupGroup.pending) return null;
+      if (check == null || result.group == PickupGroup.pending) return true;
       final arrived = result.group == PickupGroup.available;
       if (arrived && now().isBefore(check.until) && !await notify()) {
         // A transient notification failure can retry within the same window.
-        return null;
+        return true;
       }
       checks.remove(check);
-      await _save(prefs, checks);
-      return check;
-    });
-    if (stopped != null) await _stop(stopped);
+      await _save(store, checks);
+      stopped = check;
+      return true;
+    }, expected: expected);
+    if (stopped != null) await _stop(stopped!);
+    return recorded ?? false;
   }
 }

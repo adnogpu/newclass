@@ -182,6 +182,9 @@ class _DayAgenda extends StatelessWidget {
                     HomeModule.calendar => CalendarCard(now: now),
                     HomeModule.power => _HomePower(onTap: onPower),
                     HomeModule.pickup => _HomePickup(
+                      key: ValueKey(
+                        context.select((SettingsStore store) => store.revision),
+                      ),
                       active: active,
                       onTap: onPickup,
                     ),
@@ -573,7 +576,7 @@ class _HomePower extends StatelessWidget {
 }
 
 class _HomePickup extends StatefulWidget {
-  const _HomePickup({required this.onTap, required this.active});
+  const _HomePickup({super.key, required this.onTap, required this.active});
   final VoidCallback? onTap;
   final bool active;
   @override

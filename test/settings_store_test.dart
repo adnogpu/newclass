@@ -32,6 +32,24 @@ ScheduleData _schedule() => ScheduleData(
   fetchedAt: DateTime(2026, 11, 25, 18, 12),
 );
 
+class _SwitchCredentials extends FakeCredentialStore {
+  final writes = <(String?, String?, String?)>[];
+  bool failPassword = false;
+
+  @override
+  Future<void> saveAccount(String value) async {
+    await super.saveAccount(value);
+    writes.add((account, password, cookies));
+  }
+
+  @override
+  Future<void> savePassword(String value) async {
+    if (failPassword && value == 'pass-b') throw StateError('storage failure');
+    await super.savePassword(value);
+    writes.add((account, password, cookies));
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -118,12 +136,91 @@ void main() {
 
     await store.updateAccount('otheruser');
     expect(store.account, 'otheruser');
+    expect(store.password, isEmpty);
+    expect(store.isConfigured, isFalse);
+    final restarted = SettingsStore(prefs, credentials);
+    await restarted.load();
+    expect(restarted.password, isEmpty);
+    expect(restarted.isConfigured, isFalse);
+    expect(await restarted.readScheduleCookies(), isNull);
     expect(store.schedule, isNull);
     expect(prefs.getString(SettingsStore.scheduleKey), isNull);
     expect(prefs.getString(SettingsStore.scheduleAutoSyncAttemptKey), isNull);
     expect(credentials.cookies, isNull);
     expect(store.roomNo, '2620');
   });
+
+  test(
+    'switch isolates credentials across writes, restarts and engines',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final credentials = _SwitchCredentials();
+      final store = SettingsStore(prefs, credentials);
+      await store.saveSetup(account: 'a', password: 'pass-a', roomNo: '2620');
+      await store.saveSchedule(_schedule(), cookies: 'cookie-a');
+      await store.setResolvedRoom(_room);
+      final previous = SettingsStore(prefs, credentials);
+      await previous.load();
+      credentials.writes.clear();
+
+      await store.updateAccount(' b ', password: 'pass-b');
+      for (final (account, password, cookies) in credentials.writes) {
+        expect(cookies, isNull);
+        if (password != null && password.isNotEmpty) {
+          expect(password, 'pass-$account');
+        }
+      }
+      final restarted = SettingsStore(prefs, credentials);
+      await restarted.load();
+      expect(restarted.account, 'b');
+      expect(restarted.password, 'pass-b');
+      expect(restarted.isConfigured, isTrue);
+      expect(restarted.resolvedRoom?.roomid, _room.roomid);
+      expect(restarted.schedule, isNull);
+      expect(restarted.scheduleArchives, isEmpty);
+      expect(await restarted.readScheduleCookies(), isNull);
+      await restarted.saveScheduleCookies('cookie-b');
+      expect(await previous.readScheduleCookies(), isNull);
+      await expectLater(previous.saveScheduleCookies('late'), throwsStateError);
+      await expectLater(previous.updatePassword('late'), throwsStateError);
+      expect(credentials.password, 'pass-b');
+      await expectLater(
+        previous.saveSchedule(_schedule(), cookies: 'late'),
+        throwsStateError,
+      );
+      expect(await restarted.readScheduleCookies(), 'cookie-b');
+
+      await restarted.updateAccount('a', password: 'pass-a');
+      expect(await restarted.readScheduleCookies(), isNull);
+      expect(restarted.scheduleArchives.single.semester, _schedule().semester);
+    },
+  );
+
+  test(
+    'failed switch restores the original login without reusing cookies',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final credentials = _SwitchCredentials();
+      final store = SettingsStore(prefs, credentials);
+      await store.saveSetup(account: 'a', password: 'pass-a', roomNo: '2620');
+      await store.saveSchedule(_schedule(), cookies: 'cookie-a');
+      credentials.failPassword = true;
+      await expectLater(
+        store.updateAccount('b', password: 'pass-b'),
+        throwsStateError,
+      );
+      final restarted = SettingsStore(prefs, credentials);
+      await restarted.load();
+      for (final active in [store, restarted]) {
+        expect(active.account, 'a');
+        expect(active.password, 'pass-a');
+        expect(active.schedule?.semester, _schedule().semester);
+        expect(await active.readScheduleCookies(), isNull);
+      }
+    },
+  );
 
   test('changing the password clears the saved login session', () async {
     SharedPreferences.setMockInitialValues({});

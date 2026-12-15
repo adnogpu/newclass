@@ -1,8 +1,11 @@
 import 'dart:convert';
 
 import 'package:campus_bridge/campus_bridge.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/storage/settings_store.dart';
 import 'pickup_api.dart';
 
 enum PickupGroup {
@@ -102,27 +105,62 @@ class PickupHistoryEntry {
   };
 }
 
-// Preferences are cached per Flutter engine. Always reload after taking the
-// shared lock, and keep network requests outside this operation.
-Future<T> withPickupStore<T>(
-  Future<T> Function(SharedPreferences prefs) action,
-) => withCacheLock(() async {
+typedef PickupOwner = ({String suffix, int revision});
+typedef PickupStore = ({SharedPreferences prefs, PickupOwner owner});
+
+// Preferences are cached per engine. Resolve the identity under the same lock
+// as SettingsStore, including on a cold background launch without a UI store.
+Future<T?> withPickupStore<T>(
+  Future<T> Function(PickupStore store) action, {
+  PickupOwner? expected,
+}) => withCacheLock(() async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.reload();
-  return action(prefs);
+  var owner = _legacyOwner;
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+    // Unowned legacy keys cannot safely be attributed to the current account.
+    // A locked Keychain must not cause a fallback to those keys either.
+    try {
+      final account = (await SecureCredentialStore().readAccount())?.trim();
+      if (account == null || account.isEmpty) return null;
+      owner = (
+        suffix: '.${sha256.convert(utf8.encode(account))}',
+        revision: prefs.getInt('settings.identity_revision') ?? 0,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+  if (expected != null && expected != owner) return null;
+  return action((prefs: prefs, owner: owner));
 });
+
+const _legacyOwner = (suffix: '', revision: 0);
+
+Future<PickupOwner?> currentPickupOwner() async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) {
+    return _legacyOwner;
+  }
+  return withPickupStore((store) async => store.owner);
+}
 
 class PickupHistoryStore {
   static const key = 'pickup_history';
   static const lastOrderKey = 'pickup_order_sn';
   static const limit = 10;
 
-  Future<List<PickupHistoryEntry>> load() =>
-      withPickupStore((prefs) async => _read(prefs));
+  String _key(PickupStore store) => '$key${store.owner.suffix}';
+  String _last(PickupStore store) => '$lastOrderKey${store.owner.suffix}';
 
-  List<PickupHistoryEntry> _read(SharedPreferences prefs) {
+  Future<List<PickupHistoryEntry>> load() async =>
+      await withPickupStore((store) async => readLocked(store)) ?? const [];
+
+  String lastLocked(PickupStore store) =>
+      store.prefs.getString(_last(store)) ?? '';
+
+  List<PickupHistoryEntry> readLocked(PickupStore store) {
     try {
-      final decoded = jsonDecode(prefs.getString(key) ?? '[]');
+      final decoded = jsonDecode(store.prefs.getString(_key(store)) ?? '[]');
       if (decoded is! List) return const [];
       final entries = <PickupHistoryEntry>[];
       for (final item in decoded.whereType<Map<String, dynamic>>()) {
@@ -140,12 +178,16 @@ class PickupHistoryStore {
     }
   }
 
-  Future<List<PickupHistoryEntry>> add(PickupResult result, {DateTime? at}) =>
-      withPickupStore((prefs) => addLocked(prefs, result, at: at));
+  Future<List<PickupHistoryEntry>> add(
+    PickupResult result, {
+    DateTime? at,
+  }) async =>
+      await withPickupStore((store) => addLocked(store, result, at: at)) ??
+      const [];
 
   /// Also used when completing a watch under the same cache lock.
   Future<List<PickupHistoryEntry>> addLocked(
-    SharedPreferences prefs,
+    PickupStore store,
     PickupResult result, {
     DateTime? at,
     bool rememberInput = true,
@@ -161,25 +203,28 @@ class PickupHistoryStore {
     );
     final next = [
       entry,
-      ..._read(prefs).where((item) => item.orderSn != result.orderSn),
+      ...readLocked(store).where((item) => item.orderSn != result.orderSn),
     ].take(limit).toList();
-    await prefs.setString(key, jsonEncode(next));
-    if (rememberInput) await prefs.setString(lastOrderKey, result.orderSn);
+    await store.prefs.setString(_key(store), jsonEncode(next));
+    if (rememberInput) {
+      await store.prefs.setString(_last(store), result.orderSn);
+    }
     return next;
   }
 
-  Future<void> remove(String orderSn) => withPickupStore((prefs) async {
-    final next = _read(prefs)
-        .where((entry) => entry.orderSn != orderSn)
-        .toList();
-    await prefs.setString(key, jsonEncode(next));
-    if (prefs.getString(lastOrderKey) == orderSn) {
-      await prefs.remove(lastOrderKey);
-    }
-  });
+  Future<void> remove(String orderSn, {PickupOwner? expected}) =>
+      withPickupStore((store) async {
+        final next = readLocked(store)
+            .where((entry) => entry.orderSn != orderSn)
+            .toList();
+        await store.prefs.setString(_key(store), jsonEncode(next));
+        if (store.prefs.getString(_last(store)) == orderSn) {
+          await store.prefs.remove(_last(store));
+        }
+      }, expected: expected);
 
-  Future<void> clear() => withPickupStore((prefs) async {
-    await prefs.remove(key);
-    await prefs.remove(lastOrderKey);
-  });
+  Future<void> clear({PickupOwner? expected}) => withPickupStore((store) async {
+    await store.prefs.remove(_key(store));
+    await store.prefs.remove(_last(store));
+  }, expected: expected);
 }

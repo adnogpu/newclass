@@ -4,15 +4,16 @@ import UIKit
 
 struct IOSFileStore {
   typealias Failure = SharePayload.Failure
-  private let support: URL
+  private let support: URL?
 
   // Match path_provider_foundation's exact spelling, including any sandbox aliases.
-  init(support: URL = URL(fileURLWithPath: NSSearchPathForDirectoriesInDomains(
-    .applicationSupportDirectory, .userDomainMask, true)[0], isDirectory: true)) {
-    self.support = support
+  init(support: URL? = nil) {
+    self.support = support ?? NSSearchPathForDirectoriesInDomains(
+      .applicationSupportDirectory, .userDomainMask, true).first.map { URL(fileURLWithPath: $0, isDirectory: true) }
   }
 
   private func folder(_ name: String) throws -> URL {
+    guard let support = support else { throw Failure.invalid }
     let root = try SharePayload.directory(support, create: true)
     return try SharePayload.directory(root.appendingPathComponent(name, isDirectory: true), create: true)
   }

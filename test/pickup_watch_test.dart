@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:newclass/data/pickup_api.dart';
 import 'package:newclass/data/pickup_history.dart';
@@ -49,6 +51,75 @@ void main() {
         tasks.add(name);
       },
       unschedule: (name) async => cancelled.add(name),
+    );
+  });
+
+  group('iOS account isolation', () {
+    void account(String value) =>
+        FlutterSecureStorage.setMockInitialValues({'academic_account': value});
+
+    setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      account('fixture-a');
+    });
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    test('history, last input and watches stay with their owner', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final history = PickupHistoryStore();
+      Future<String?> last() =>
+          withPickupStore((store) async => history.lastLocked(store));
+      await prefs.setString('pickup_order_sn', '2026121400000001');
+      await prefs.setString(
+        'pickup_history',
+        '[{"orderSn":"2026121400000001"}]',
+      );
+      expect(await history.load(), isEmpty);
+      expect(await last(), isEmpty);
+      await history.add(_result(_order));
+      await watch.start(_order);
+      clock = clock.add(PickupWatch.interval);
+      account('fixture-b');
+      expect(await history.load(), isEmpty);
+      expect(await last(), isEmpty);
+      expect(await watch.active(), isEmpty);
+      await watch.checkDue((_) => fail('Queried another account'));
+      await history.clear();
+      await watch.cancel();
+      account('');
+      expect(await history.add(_result(_order)), isEmpty);
+      expect(await watch.start(_order), isFalse);
+      account(' fixture-a ');
+      expect((await history.load()).single.orderSn, _order);
+      expect(await last(), _order);
+      expect((await watch.active()).single.order, _order);
+      expect(prefs.getString('pickup_order_sn'), '2026121400000001');
+      expect(prefs.getString('pickup_history'), contains('2026121400000001'));
+      expect(prefs.getKeys().join(), isNot(contains('fixture-')));
+    });
+
+    test(
+      'switch during HTTP rejects alerts and writes, even on return',
+      () async {
+        final prefs = await SharedPreferences.getInstance();
+        await watch.start(_order);
+        clock = clock.add(PickupWatch.interval);
+        final owner = await currentPickupOwner();
+        await watch.checkDue((order) async {
+          account('fixture-b');
+          await prefs.setInt('settings.identity_revision', 1);
+          await watch.start(order);
+          return _result(order);
+        });
+        expect(alerts, 0);
+        expect(await PickupHistoryStore().load(), isEmpty);
+        expect(await watch.active(), hasLength(1));
+        account('fixture-a');
+        await prefs.setInt('settings.identity_revision', 2);
+        expect(await watch.record(_result(_order), expected: owner), isFalse);
+        expect(await PickupHistoryStore().load(), isEmpty);
+        expect(alerts, 0);
+      },
     );
   });
 

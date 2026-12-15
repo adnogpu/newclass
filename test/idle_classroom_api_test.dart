@@ -293,7 +293,7 @@ void main() {
       api.query(portal.day, '0102'),
       throwsA(isA<ScheduleException>()),
     );
-    await store.updateAccount('mock-user-two');
+    await store.updateAccount('mock-user-two', password: 'test-only');
     await expectLater(
       api.query(portal.day, '0102'),
       throwsA(isA<ScheduleException>()),
@@ -457,12 +457,12 @@ void main() {
     }
     expect(portal.count('getIdleClassroom'), 1);
     expect(prefs.getKeys().any((key) => key.contains(store.account)), isFalse);
-    await store.updateAccount('mock-user-two');
+    await store.updateAccount('mock-user-two', password: 'test-only');
     await t.pumpAndSettle();
     expect(find.text('E201'), findsNothing);
     await tap(t, '查询空教室');
     expect(find.byTooltip('取消收藏'), findsNothing);
-    await store.updateAccount('mock-user-one');
+    await store.updateAccount('mock-user-one', password: 'test-only');
     await t.pumpAndSettle();
     await tap(t, '查询空教室');
     expect(find.byTooltip('取消收藏'), findsOneWidget);

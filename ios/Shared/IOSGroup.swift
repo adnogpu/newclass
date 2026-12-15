@@ -3,7 +3,9 @@ import Foundation
 /// The standalone build never requests a shared container. The extension
 /// build and its host must be re-signed with the same App Group.
 enum IOSGroup {
-  static let identifier = "group.com.adnogpu.newclass"
+  // Re-signers can supply their team's group without rebuilding the binaries.
+  static let identifier = Bundle.main.object(forInfoDictionaryKey: "NewClassAppGroup") as? String
+    ?? "group.com.adnogpu.newclass"
   static var container: URL? {
     #if NEWCLASS_EXTENDED
     return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier)

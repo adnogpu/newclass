@@ -608,19 +608,32 @@ class SettingsStore extends ChangeNotifier {
   }) => _write(() async {
     final trimmedAccount = account.trim();
     final trimmedRoom = roomNo.trim();
-    if (this.account != trimmedAccount || this.password != password) {
-      if (this.account != trimmedAccount) await _archiveCurrent();
-      await _invalidateSession();
-      if (this.account != trimmedAccount &&
-          (this.account.isNotEmpty ||
-              schedule != null ||
-              _prefs.containsKey(scheduleKey))) {
+    if (!_current) throw StateError('教务账号已更改');
+    final switched = this.account != trimmedAccount;
+    if (switched) await _archiveCurrent();
+    if (switched || this.password != password) await _invalidateSession();
+    if (switched) {
+      // The secure store writes separate keys. An interrupted switch must
+      // never leave one account paired with the other account's password.
+      await _credentials.savePassword('');
+      try {
+        await _credentials.saveAccount(trimmedAccount);
+        if (password.isNotEmpty) await _credentials.savePassword(password);
+      } catch (_) {
+        await _credentials.savePassword('');
+        await _credentials.saveAccount(this.account);
+        await _credentials.savePassword(this.password);
+        notifyListeners();
+        rethrow;
+      }
+      if (this.account.isNotEmpty ||
+          schedule != null ||
+          _prefs.containsKey(scheduleKey)) {
         await _clearScheduleCache();
       }
+    } else {
+      await _credentials.savePassword(password);
     }
-    await _credentials.saveAccount(trimmedAccount);
-    await _credentials.savePassword(password);
-    final switched = this.account != trimmedAccount;
     this.account = trimmedAccount;
     if (switched) {
       _loadPreferences();
@@ -635,26 +648,24 @@ class SettingsStore extends ChangeNotifier {
     notifyListeners();
   });
 
-  Future<void> updateAccount(String value) => _write(() async {
+  // An account-only change leaves setup incomplete until a password is set.
+  Future<void> updateAccount(String value, {String password = ''}) async {
     final trimmed = value.trim();
     if (trimmed.isEmpty || trimmed == account) return;
-    await _archiveCurrent();
-    await _credentials.saveAccount(trimmed);
-    account = trimmed;
-    await _invalidateSession();
-    await _clearScheduleCache();
-    _loadPreferences();
-    _loadArchives();
-    notifyListeners();
-  });
+    await saveSetup(account: trimmed, password: password, roomNo: roomNo);
+  }
 
-  Future<void> updatePassword(String value) => _write(() async {
-    if (value.isEmpty || value == password) return;
-    await _credentials.savePassword(value);
-    password = value;
-    await _invalidateSession();
-    notifyListeners();
-  });
+  Future<void> updatePassword(String value) {
+    final owner = revision;
+    return _write(() async {
+      if (!_current || owner != revision) throw StateError('教务账号已更改');
+      if (value.isEmpty || value == password) return;
+      await _invalidateSession();
+      await _credentials.savePassword(value);
+      password = value;
+      notifyListeners();
+    });
+  }
 
   Future<void> updateRoomNo(String value) => _write(() async {
     final trimmed = value.trim();
@@ -699,10 +710,21 @@ class SettingsStore extends ChangeNotifier {
     return true;
   }
 
-  Future<String?> readScheduleCookies() => _credentials.readScheduleCookies();
+  Future<String?> readScheduleCookies() {
+    final owner = revision;
+    return _write(() async {
+      if (!_current || owner != revision) return null;
+      return _credentials.readScheduleCookies();
+    });
+  }
 
-  Future<void> saveScheduleCookies(String value) =>
-      _credentials.saveScheduleCookies(value);
+  Future<void> saveScheduleCookies(String value) {
+    final owner = revision;
+    return _write(() async {
+      if (!_current || owner != revision) throw StateError('教务账号已更改');
+      await _credentials.saveScheduleCookies(value);
+    });
+  }
 
   Future<void> _clearRoomCache() async {
     resolvedRoom = null;

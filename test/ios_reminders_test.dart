@@ -1,6 +1,7 @@
 import 'package:campus_bridge/campus_bridge.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:newclass/core/background/background_tasks_io.dart';
@@ -76,6 +77,9 @@ void main() {
   test(
     'iOS wake metadata contains just a timestamp and cancellation clears it',
     () async {
+      FlutterSecureStorage.setMockInitialValues({
+        'academic_account': 'fixture',
+      });
       const watch = PickupWatch();
       final before = DateTime.now();
       try {

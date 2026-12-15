@@ -126,12 +126,12 @@ void main() {
     final old = store.session;
     final task = TaskItem(title: '仅 A 可见', due: due);
     await store.save(old, task);
-    await settings.updateAccount('test-student-b');
+    await settings.updateAccount('test-student-b', password: 'sample-b');
     expect(store.items, isEmpty);
     await store.sync();
     expect(published.last, isEmpty);
     await store.save(store.session, TaskItem(title: '仅 B 可见', due: now));
-    await settings.updateAccount('test-student-a');
+    await settings.updateAccount('test-student-a', password: 'sample-a');
     await store.sync();
     expect(published[published.length - 2], isEmpty);
     expect(published.last, [task.projection()]);
@@ -236,10 +236,10 @@ void main() {
     await data.discardDraft([_name]);
     await data.toggle(data.session, task);
     await data.delete(data.session, data.items.first);
-    await settings.updateAccount('test-student-b');
+    await settings.updateAccount('test-student-b', password: 'sample-b');
     await data.sync();
     expect(await copy.exists(), isTrue);
-    await settings.updateAccount('test-student-a');
+    await settings.updateAccount('test-student-a', password: 'sample-a');
     await data.sync();
     await data.delete(data.session, data.items.single);
     expect(await copy.exists(), isFalse);
@@ -402,7 +402,7 @@ void main() {
       await settings.saveSchedule(_schedule([]));
       await tester.pumpAndSettle();
       expect(find.textContaining('关联已失效'), findsOneWidget);
-      await settings.updateAccount('test-student-b');
+      await settings.updateAccount('test-student-b', password: 'sample-b');
       await syncTasks(settings);
       await tester.pumpAndSettle();
       expect(find.text('私人作业'), findsNothing);

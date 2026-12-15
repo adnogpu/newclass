@@ -223,10 +223,10 @@ void main() {
     await data.discardDraft(share.files);
     expect(await image.exists(), isFalse);
     await data.toggle(data.session, task);
-    await settings.updateAccount('tasks-b');
+    await settings.updateAccount('tasks-b', password: 'sample-b');
     await data.sync();
     expect(await doc.exists(), isTrue);
-    await settings.updateAccount('tasks-a');
+    await settings.updateAccount('tasks-a', password: 'sample-a');
     await data.sync();
     await data.delete(data.session, data.items.single);
     expect(await doc.exists(), isFalse);
@@ -384,7 +384,7 @@ void main() {
     );
     receiver.start(key, settings);
     await tester.pump();
-    await settings.updateAccount('tasks-b');
+    await settings.updateAccount('tasks-b', password: 'sample-b');
     copying.complete({'text': '上个账号的分享', 'files': []});
     await tester.pumpAndSettle();
     expect(find.text('分享草稿'), findsNothing);

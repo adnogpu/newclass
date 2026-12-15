@@ -234,14 +234,63 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _editAccount(BuildContext context, SettingsStore store) async {
-    final value = await _showTextEditor(
-      context,
-      title: '教务账号',
-      initial: store.account,
-      validator: (value) => value.trim().isEmpty ? '请输入教务账号' : null,
+    final initial = store.account;
+    final revision = store.revision;
+    var account = initial;
+    var password = '';
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => StatefulBuilder(
+        builder: (sheet, refresh) {
+          bool valid() =>
+              account.isNotEmpty &&
+              account != initial &&
+              password.trim().isNotEmpty;
+          void submit() {
+            if (valid()) Navigator.pop(sheet, true);
+          }
+
+          return _SettingsSheet(
+            title: '切换教务账号',
+            icon: Icons.badge_outlined,
+            onPressed: valid() ? submit : null,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  initialValue: initial,
+                  autofocus: true,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(labelText: '教务账号'),
+                  onChanged: (value) => refresh(() => account = value.trim()),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(labelText: '新账号密码'),
+                  onChanged: (value) => refresh(() => password = value),
+                  onFieldSubmitted: (_) => submit(),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
-    if (value == null || !context.mounted) return;
-    await store.updateAccount(value);
+    if (confirmed != true || !context.mounted) return;
+    try {
+      if (store.revision != revision) throw StateError('教务账号已更改');
+      await store.updateAccount(account, password: password);
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('切换账号失败，请重试')));
+      }
+    }
   }
 
   Future<void> _editPassword(BuildContext context, SettingsStore store) async {

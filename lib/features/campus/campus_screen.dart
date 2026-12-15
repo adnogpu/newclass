@@ -43,6 +43,7 @@ class _CampusScreenState extends State<CampusScreen> {
   final _tabPositions = {for (final tab in CampusTab.values) tab: GlobalKey()};
   final _historyStore = PickupHistoryStore();
   Future<List<PickupHistoryEntry>>? _pickupHistory;
+  int? _pickupRevision;
 
   @override
   void initState() {
@@ -82,6 +83,7 @@ class _CampusScreenState extends State<CampusScreen> {
 
   Widget _buildPage(CampusTab tab) => switch (tab) {
     CampusTab.overview => _CampusOverview(
+      key: ValueKey(_pickupRevision),
       pickupHistory: _pickupHistory!,
       onSelected: widget.onSelected,
     ),
@@ -91,6 +93,7 @@ class _CampusScreenState extends State<CampusScreen> {
     ),
     CampusTab.identity => const _CampusIdentity(),
     CampusTab.pickup => PickupScreen(
+      key: ValueKey(_pickupRevision),
       embedded: true,
       onHistoryChanged: _refreshPickupHistory,
     ),
@@ -129,6 +132,16 @@ class _CampusScreenState extends State<CampusScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_isIOS) {
+      final revision = context.select((SettingsStore store) => store.revision);
+      // IndexedStack keeps both pages alive, including the old FutureBuilder data.
+      if (_pickupRevision != null &&
+          _pickupRevision != revision &&
+          _pickupHistory != null) {
+        _pickupHistory = _historyStore.load();
+      }
+      _pickupRevision = revision;
+    }
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Material(
@@ -196,6 +209,7 @@ class _CampusScreenState extends State<CampusScreen> {
 
 class _CampusOverview extends StatelessWidget {
   const _CampusOverview({
+    super.key,
     required this.pickupHistory,
     required this.onSelected,
   });

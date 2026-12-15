@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/ui/app_ui.dart';
 import '../../data/pickup_api.dart';
@@ -35,6 +34,7 @@ class _PickupScreenState extends State<PickupScreen> {
   final _api = PickupApi();
   final _historyStore = PickupHistoryStore();
   final _results = <String, ({PickupResult? result, String? error})>{};
+  PickupOwner? _owner;
   List<PickupHistoryEntry> _history = const [];
   List<PickupCheck> _checks = const [];
   late final AppLifecycleListener _lifecycle;
@@ -54,20 +54,32 @@ class _PickupScreenState extends State<PickupScreen> {
 
   Future<void> _restoreLocalState({bool initial = false}) async {
     try {
-      final checks = await widget.watch.active();
-      final history = await _historyStore.load();
-      final prefs = await SharedPreferences.getInstance();
+      final watch = widget.watch;
+      final local = await withPickupStore(
+        (store) async => (
+          owner: store.owner,
+          history: _historyStore.readLocked(store),
+          last: _historyStore.lastLocked(store),
+          checks: await watch.activeLocked(store),
+        ),
+      );
       if (!mounted) return;
+      final history = local?.history ?? const <PickupHistoryEntry>[];
+      final checks = local?.checks ?? const <PickupCheck>[];
       final ended = _checks
           .where((c) => !checks.any((next) => c.id == next.id))
           .toList();
       setState(() {
         _checks = checks;
         _history = history;
-        if (initial && _controller.text.isEmpty) {
-          _controller.text =
-              prefs.getString(PickupHistoryStore.lastOrderKey) ?? '';
+        if (!initial && _owner != local?.owner) {
+          _results.clear();
+          _error = null;
+          _controller.text = local?.last ?? '';
+        } else if (initial && _controller.text.isEmpty) {
+          _controller.text = local?.last ?? '';
         }
+        _owner = local?.owner;
         for (final check in ended) {
           // Replace stale pending cards if a background check resolved the order.
           final entry = history
@@ -198,6 +210,7 @@ class _PickupScreenState extends State<PickupScreen> {
   }
 
   Future<void> _query(List<String> orders, {bool retry = false}) async {
+    final owner = _owner;
     if (_busy) return;
     setState(() {
       _loading = true;
@@ -212,17 +225,25 @@ class _PickupScreenState extends State<PickupScreen> {
     });
     // Query sequentially to avoid a burst against the cabinet API.
     for (final order in orders) {
+      if (owner != await currentPickupOwner() || !mounted) break;
       try {
         final result = await _api.query(order);
         if (!mounted) return;
-        setState(() => _results[order] = (result: result, error: null));
         try {
-          await widget.watch.record(result);
+          // A manual lookup still works without Keychain access, in memory only.
+          if (owner == null) {
+            if (await currentPickupOwner() != null) break;
+          } else if (!await widget.watch.record(result, expected: owner)) {
+            break;
+          }
         } catch (_) {
+          if (owner != await currentPickupOwner()) break;
           _message('无法保存本次查询');
         }
+        if (!mounted || _owner != owner) break;
+        setState(() => _results[order] = (result: result, error: null));
       } catch (error) {
-        if (!mounted) return;
+        if (owner != await currentPickupOwner() || !mounted) break;
         setState(
           () => _results[order] = (
             result: null,
@@ -230,8 +251,8 @@ class _PickupScreenState extends State<PickupScreen> {
           ),
         );
       }
-      if (!mounted) return;
     }
+    if (!mounted) return;
     await _restoreLocalState();
     if (!mounted) return;
     setState(() => _loading = false);
@@ -239,6 +260,8 @@ class _PickupScreenState extends State<PickupScreen> {
   }
 
   Future<void> _delete([String? order]) async {
+    final owner = _owner;
+    if (owner == null) return;
     final all = order == null;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -259,11 +282,11 @@ class _PickupScreenState extends State<PickupScreen> {
     );
     if (!mounted || confirmed != true) return;
     try {
-      await widget.watch.cancel(order);
+      await widget.watch.cancel(order, owner);
       if (all) {
-        await _historyStore.clear();
+        await _historyStore.clear(expected: owner);
       } else {
-        await _historyStore.remove(order);
+        await _historyStore.remove(order, expected: owner);
       }
       if (!mounted) return;
       setState(() {
@@ -290,7 +313,7 @@ class _PickupScreenState extends State<PickupScreen> {
     try {
       if (_checks.length >= PickupWatch.limit) {
         _message('最多同时检查 ${PickupWatch.limit} 单');
-      } else if (!await widget.watch.start(order)) {
+      } else if (!await widget.watch.start(order, expected: _owner)) {
         _message('未开启检查，请确认通知权限');
       }
       if (mounted) await _restoreLocalState();
@@ -303,7 +326,7 @@ class _PickupScreenState extends State<PickupScreen> {
 
   Future<void> _cancel(String order) async {
     try {
-      await widget.watch.cancel(order);
+      await widget.watch.cancel(order, _owner);
       if (mounted) await _restoreLocalState();
     } catch (_) {
       _message('取消失败，请重试');
@@ -336,6 +359,7 @@ class _PickupScreenState extends State<PickupScreen> {
                       ),
               ),
             if (pending &&
+                _owner != null &&
                 (error != null || result != null) &&
                 PickupOrders.isCandidate(order) &&
                 !kIsWeb &&

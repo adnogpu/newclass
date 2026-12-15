@@ -31,6 +31,7 @@ import 'package:newclass/features/tasks/task_model.dart';
 import 'package:newclass/features/tasks/task_store.dart';
 import 'package:newclass/features/tasks/tasks.dart';
 import 'package:newclass/features/wallpaper/wallpaper.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fakes.dart';
@@ -208,6 +209,67 @@ void main() {
     expect(find.text('订单号'), findsOneWidget);
     expect(find.text('查询').hitTestable(), findsOneWidget);
   });
+
+  testWidgets(
+    'account switch requires a fresh password and preserves setup',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = SettingsStore(
+        await SharedPreferences.getInstance(),
+        FakeCredentialStore(),
+      );
+      await store.saveSetup(
+        account: 'testuser',
+        password: 'secret',
+        roomNo: '2620',
+      );
+      await store.saveScheduleCookies('session-a');
+      final revision = store.revision;
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: store,
+          child: const MaterialApp(home: Scaffold(body: SettingsScreen())),
+        ),
+      );
+      await _tap(tester, find.text('教务账号'));
+      final fields = find.byType(TextFormField);
+      expect(fields, findsNWidgets(2));
+      expect(tester.widget<TextFormField>(fields.last).initialValue, isEmpty);
+      expect(
+        tester.widget<TextField>(find.byType(TextField).last).obscureText,
+        isTrue,
+      );
+      await tester.enterText(fields.first, ' student-b ');
+      await tester.pump();
+      await tester.tap(find.text('保存'));
+      await tester.pump();
+      expect(find.text('切换教务账号'), findsOneWidget);
+      await tester.enterText(fields.last, 'discard-me');
+      await tester.pump();
+      await _tap(tester, find.text('取消'));
+      expect(store.revision, revision);
+      expect(store.account, 'testuser');
+      expect(store.password, 'secret');
+      expect(await store.readScheduleCookies(), 'session-a');
+
+      await _tap(tester, find.text('教务账号'));
+      await tester.enterText(fields.first, ' student-b ');
+      await tester.enterText(fields.last, ' sample-b ');
+      await tester.pump();
+      await _tap(tester, find.text('保存'));
+      expect(store.account, 'student-b');
+      expect(store.password, ' sample-b ');
+      expect(store.roomNo, '2620');
+      expect(store.revision, revision + 1);
+      expect(await store.readScheduleCookies(), isNull);
+      expect(find.text('student-b'), findsOneWidget);
+      expect(store.isConfigured, isTrue);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
 
   testWidgets(
     'search opens the matching course and clears results on account switch',
@@ -464,7 +526,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('1 项待完成'), findsOneWidget);
       expect(find.text('今日到期 0 项'), findsOneWidget);
-      await store.updateAccount('second-student');
+      await store.updateAccount('second-student', password: 'sample-b');
       await tester.pump();
       expect(find.text('1 项待完成'), findsNothing);
       await tester.pumpAndSettle();

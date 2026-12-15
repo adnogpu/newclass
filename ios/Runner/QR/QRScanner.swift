@@ -102,7 +102,7 @@ final class QRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
         }
     }
 
-    @objc private func cameraFailed() {
+    @objc private func cameraFailed(_ notification: Notification? = nil) {
         DispatchQueue.main.async { [weak self] in self?.finish(.failure(.camera)) }
     }
 

@@ -87,6 +87,8 @@ void main() {
         expect(config['accessibility'], 'unlocked_this_device');
         expect(config['synchronizable'], 'false');
       }
+      await restored.updatePassword('sample-change');
+      expect(await restored.readScheduleCookies(), isNull);
       var created = false;
       final service = ScheduleService(
         store: restored,
@@ -101,8 +103,7 @@ void main() {
         isFalse,
       );
       expect(created, isFalse);
-      await restored.updatePassword('sample-change');
-      expect(await restored.readScheduleCookies(), isNull);
+      expect(restored.scheduleAutoSyncAttempt, isNull);
     },
     variant: _ios,
   );

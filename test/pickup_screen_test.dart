@@ -1,10 +1,15 @@
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:newclass/core/storage/settings_store.dart';
 import 'package:newclass/data/pickup_api.dart';
+import 'package:newclass/data/pickup_history.dart';
+import 'package:newclass/features/campus/campus_screen.dart';
+import 'package:provider/provider.dart';
 import 'package:newclass/data/pickup_watch.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:newclass/features/pickup/pickup_screen.dart';
@@ -17,6 +22,88 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
+
+  for (final switched in [true, false]) {
+    testWidgets(
+      switched
+          ? 'iOS drops a manual response after switching accounts'
+          : 'iOS manual query stays in memory without a readable account',
+      (tester) async {
+        FlutterSecureStorage.setMockInitialValues({
+          if (switched) 'academic_account': 'fixture-a',
+        });
+        var requests = 0;
+        final client = MockClient((request) async {
+          requests++;
+          if (switched) {
+            FlutterSecureStorage.setMockInitialValues({
+              'academic_account': 'fixture-b',
+            });
+          }
+          return http.Response(
+            '{"code":200,"data":{"saved":0,"code_pick":"309618"}}',
+            200,
+          );
+        });
+        await http.runWithClient(() async {
+          await tester.pumpWidget(
+            const MaterialApp(home: Scaffold(body: PickupScreen())),
+          );
+          await tester.pumpAndSettle();
+          await tester.enterText(find.byType(TextField), '20261214000008');
+          await tester.tap(find.text('查询'));
+          await tester.pumpAndSettle();
+          expect(requests, 1);
+          expect(find.text('309618'), switched ? findsNothing : findsOneWidget);
+          if (switched) expect(find.text('20261214000008'), findsNothing);
+          expect(await PickupHistoryStore().load(), isEmpty);
+          expect((await SharedPreferences.getInstance()).getKeys(), isEmpty);
+        }, () => client);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+  }
+
+  testWidgets(
+    'iOS retained campus page resets input when the account changes',
+    (tester) async {
+      FlutterSecureStorage.setMockInitialValues({
+        'academic_account': 'fixture-a',
+      });
+      final store = SettingsStore(
+        await SharedPreferences.getInstance(),
+        SecureCredentialStore(),
+      );
+      await store.load();
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: store,
+          child: MaterialApp(
+            home: Scaffold(
+              body: CampusScreen(
+                tab: CampusTab.pickup,
+                onSelected: (_) {},
+                active: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '20261214000008');
+      await store.saveSetup(
+        account: 'fixture-b',
+        password: 'demo',
+        roomNo: '1234',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
 
   testWidgets('shows saved pickup history for quick lookup', (tester) async {
     SharedPreferences.setMockInitialValues({

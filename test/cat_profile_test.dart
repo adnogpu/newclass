@@ -74,7 +74,7 @@ void main() {
     expect(key, isNot(contains(account)));
     expect(prefs.getString(key), isNot(contains(task.id)));
     expect(prefs.getString(key), isNot(contains(task.title)));
-    await settings.updateAccount('student-b');
+    await settings.updateAccount('student-b', password: 'sample-b');
     await rewardTask(settings, task);
     expect(read('student-b').fish, 1);
     expect(read().fish, 2);
@@ -86,7 +86,7 @@ void main() {
   test(
     'account switch ahead of queued reward discards stale completion',
     () async {
-      final change = settings.updateAccount('student-b');
+      final change = settings.updateAccount('student-b', password: 'sample-b');
       await Future.wait([change, rewardTask(settings, task)]);
       expect(
         prefs.getKeys().where((key) => key.startsWith('cat.v1.')),
@@ -196,7 +196,7 @@ void main() {
         tester.widget<CampusCat>(find.byType(CampusCat)).role,
         CatRole.silver,
       );
-      await settings.updateAccount('other-account');
+      await settings.updateAccount('other-account', password: 'sample-b');
       await tester.pumpAndSettle();
       expect(
         tester.widget<CampusCat>(find.byType(CampusCat)).role,
@@ -213,7 +213,7 @@ void main() {
     await tester.tap(find.text('小橘'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), '旧账号草稿');
-    await settings.updateAccount('other-account');
+    await settings.updateAccount('other-account', password: 'sample-b');
     await tester.pumpAndSettle();
     expect(find.text('旧账号草稿'), findsNothing);
     expect(find.text('账号已变化，请重新编辑'), findsOneWidget);
