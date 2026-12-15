@@ -32,6 +32,7 @@ enum CampusKind: String {
 
     var destination: String {
         switch self {
+        case .week: return "week"
         case .power: return "electricity"
         case .tasks: return "tasks"
         case .countdown: return "calendar"
@@ -87,7 +88,7 @@ struct NewClassWidgets: WidgetBundle {
     var body: some Widget {
         ScheduleWidgets().body
         LifeWidgets().body
-        if #available(iOS 16.1, *) {
+        if #available(iOSApplicationExtension 16.1, *) {
             LiveCourse()
         }
     }

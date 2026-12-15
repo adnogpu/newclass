@@ -28,7 +28,7 @@ const _reminders = {
   'morningMinute': 440,
   'eveningMinute': 1200,
 };
-const _android = {
+final _android = {
   'widgets': {
     'palette': 'system',
     'opacity': 90,
@@ -41,7 +41,7 @@ const _android = {
     'trend': false,
   },
   'updates': {'automatic': false, 'route': ''},
-  'reminders': _reminders,
+  'reminders': {..._reminders, 'live': true},
 };
 
 void main() {
@@ -111,7 +111,7 @@ void main() {
         reminderCalls
             .singleWhere((call) => call.method == 'configure')
             .arguments,
-        _reminders,
+        {..._reminders}..remove('live'),
       );
       expect(prefs.getBool('update.automatic'), isTrue);
       expect(prefs.containsKey('update.route'), isFalse);

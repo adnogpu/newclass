@@ -238,12 +238,13 @@ extension IOSFiles: PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UI
   private func cancel() { finish(pending?.operation == .export ? false : nil) }
 }
 
-extension IOSFiles: QLPreviewControllerDataSource, QLPreviewControllerDelegate {
-  func numberOfPreviewItems(in controller: QLPreviewController) -> Int { previewURL == nil ? 0 : 1 }
+extension IOSFiles: QLPreviewControllerDelegate {
+  func previewControllerDidDismiss(_ controller: QLPreviewController) { previewSource = nil }
+}
 
-  func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
-    (previewURL ?? URL(fileURLWithPath: "/dev/null")) as NSURL
-  }
-
-  func previewControllerDidDismiss(_ controller: QLPreviewController) { previewURL = nil }
+private final class DocumentPreview: NSObject, QLPreviewControllerDataSource {
+  private let item: NSURL
+  init(_ url: URL) { item = url as NSURL }
+  func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+  func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { item }
 }

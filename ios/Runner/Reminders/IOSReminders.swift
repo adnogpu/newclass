@@ -2,6 +2,7 @@ import BackgroundTasks
 import Flutter
 import UIKit
 import UserNotifications
+import WidgetKit
 
 /// All engines use the same main-queue state. The notification center owns delivery
 /// when the process is asleep. Neither a widget extension nor a timer is required.
@@ -176,7 +177,11 @@ final class IOSReminders {
             Self.refresh { Self.status(result) }
         case "schedule", "tasks": Self.refresh { result(true) }
         case "weatherDemand":
-            result(["widget": false, "briefing": Self.options.enabled("morningBriefing") || Self.options.enabled("eveningBriefing")])
+            let briefing = Self.options.enabled("morningBriefing") || Self.options.enabled("eveningBriefing")
+            WidgetCenter.shared.getCurrentConfigurations { response in
+                let widget = (try? response.get())?.contains { $0.kind == "newclass.weather" || $0.kind == "newclass.combined" } ?? false
+                DispatchQueue.main.async { result(["widget": widget, "briefing": briefing]) }
+            }
         case "changes":
             guard let count = call.arguments as? Int, count > 0 else { result(false); return }
             Self.post("changes", title: "课表有 \(count) 处变动", body: "点击查看课程变动详情", target: "changes", result: result)

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:campus_bridge/campus_bridge.dart';
+import 'package:flutter/foundation.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -260,8 +261,14 @@ Future<void> _save(SharedPreferences prefs, String key, Object? value) async {
 }
 
 Future<void> _configure(_Json options) async {
-  final saved = BackupData.reminderOptions(await Reminders.configure(options));
-  if (jsonEncode(saved) != jsonEncode(options)) throw StateError('提醒保存失败');
+  // iOS reports a placeholder for Android's persistent notification. Ignore it
+  // during both restore and rollback, but keep it in the shared wire format.
+  final ios = defaultTargetPlatform == TargetPlatform.iOS;
+  final changes = {...options};
+  if (ios) changes.remove('live');
+  final saved = BackupData.reminderOptions(await Reminders.configure(changes));
+  if (ios) saved.remove('live');
+  if (jsonEncode(saved) != jsonEncode(changes)) throw StateError('提醒保存失败');
 }
 
 Future<void> _saveWidgets(
