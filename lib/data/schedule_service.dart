@@ -1,5 +1,6 @@
 import '../core/models/schedule_data.dart';
 import '../core/storage/settings_store.dart';
+import '../core/schedule/sync_window.dart';
 import '../core/widgets/widget_data.dart';
 import 'captcha_ocr.dart';
 import 'schedule_api.dart';
@@ -9,7 +10,10 @@ class ScheduleService {
     required this.store,
     required this.widgets,
     ScheduleApi Function()? apiFactory,
-  }) : _apiFactory = apiFactory ?? ScheduleApi.new;
+    this.clock = DateTime.now,
+  }) : _apiFactory = apiFactory ?? (() => ScheduleApi(clock: clock));
+
+  final DateTime Function() clock;
 
   final SettingsStore store;
   final WidgetPublisher widgets;
@@ -21,6 +25,7 @@ class ScheduleService {
 
   Future<void> begin() async {
     await end();
+    if (ScheduleWindow.paused(clock())) throw const SchedulePausedException();
     _sessionRevision = store.revision;
     final api = _apiFactory();
     final raw = await store.readScheduleCookies();
@@ -49,7 +54,8 @@ class ScheduleService {
   /// OCR solver can log in again without interrupting the user.
   Future<bool> maybeDailySilentSync({DateTime? now}) async {
     if (!store.isConfigured || _dailySyncInProgress) return false;
-    final current = now ?? DateTime.now();
+    final current = now ?? clock();
+    if (ScheduleWindow.paused(current)) return false;
     if (!SettingsStore.scheduleAutoSyncDue(
       now: current,
       fetchedAt: store.schedule?.fetchedAt,
@@ -84,6 +90,9 @@ class ScheduleService {
       }
       await _save(data, api, revision);
       return true;
+    } on SchedulePausedException {
+      await store.releasePausedAttempt(current, revision);
+      return false;
     } catch (_) {
       if (revision == store.revision) {
         await widgets.setError(schedule: true, failed: true);
@@ -112,6 +121,8 @@ class ScheduleService {
         return await api.fetchSchedule();
       } on CaptchaRejectedException {
         continue;
+      } on SchedulePausedException {
+        rethrow;
       } on ScheduleException {
         return null;
       } catch (_) {

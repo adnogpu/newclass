@@ -90,6 +90,93 @@ class CoursePlanTest {
     }
 
     @Test
+    fun previewAndInClassShareOneDismissalIdentityAndRespectEarlierReminders() {
+        val raw = schedule(lesson.replace("\"startTime\"", "\"endTime\":\"09:40\",\"startTime\""))
+        val start = monday.plusHours(8)
+        val preview = start.minusMinutes(10)
+        val early = coursePlan(raw, start.minusMinutes(30), 30, true)
+        assertEquals(1, early.due.size)
+        assertNull(early.current)
+        assertEquals(preview.millis(), early.nextAt)
+        assertEquals(preview.millis(), coursePlan(raw, preview.minusSeconds(1), null, true).nextAt)
+        val active = coursePlan(raw, start, 10, true).current!!
+        assertTrue(!active.upcoming)
+        assertEquals(start.plusMinutes(100), active.target)
+        for (lead in listOf(5, 10, 30, null)) {
+            val plan = coursePlan(raw, preview, lead, true)
+            val live = plan.current!!
+            assertTrue(live.upcoming)
+            assertEquals(start, live.target)
+            assertEquals(if (lead == 5) start.minusMinutes(5).millis() else start.millis(), plan.nextAt)
+            assertTrue(plan.due.isEmpty())
+            assertTrue(coursePlan(raw, start.minusMinutes(4), lead, true).due.isEmpty())
+            assertEquals(active.course.parameters(), live.course.parameters())
+            assertEquals(early.due.single(), live.course)
+        }
+    }
+
+    @Test
+    fun previewCrossesMidnightAndDoesNotSuppressParallelCourses() {
+        val first = """{"name":"实验","start":1,"day":1,"startTime":"00:05","endTime":"01:00"}"""
+        val raw = schedule(first, first.replace("实验", "化学"))
+        val plan = coursePlan(raw, monday.minusMinutes(5), 10, true)
+        assertTrue(plan.current!!.upcoming)
+        assertEquals(monday.plusMinutes(5).millis(), plan.nextAt)
+        assertEquals(setOf("实验", "化学"), setOf(plan.current.course.name, plan.due.single().name))
+    }
+
+    @Test
+    fun liveOnlyUsesOneBlockAndRetainsOriginalSectionForTheDeepLink() {
+        val first = lesson.replace("\"startTime\"", "\"endTime\":\"09:40\",\"startTime\"")
+        val second = first.replace("\"start\":1,\"end\":2", "\"start\":3,\"end\":4")
+            .replace("8:00", "10:00").replace("09:40", "12:00")
+        val other = first.replace("A#1", "B#2").replace("\"day\":1", "\"day\":2")
+        val raw = schedule(second, second, first, other)
+        val start = monday.plusHours(8)
+        val before = coursePlan(raw, start.minusMinutes(1), null, true)
+        assertTrue(before.due.isEmpty())
+        assertEquals(start.millis(), before.nextAt)
+        val middle = start.plusHours(2)
+        val plan = coursePlan(raw, middle, null, true)
+        val active = plan.current!!
+        assertEquals("2", active.course.parameters()["end"])
+        assertEquals(50, active.progress(middle))
+        assertEquals(middle.plusMinutes(10).millis(), active.nextProgress(middle))
+        assertEquals("B#2", active.next?.room)
+        assertEquals(start.plusHours(4).millis(), plan.nextAt)
+        assertNull(coursePlan(raw, start.plusHours(4), null, true).current)
+        assertNull(coursePlan(raw, middle, 10).current)
+    }
+
+    @Test
+    fun crossWeekEndRetainsSundayLessonAndMondayAdvanceAlarm() {
+        val sunday = """{"name":"实验","start":1,"day":7,"startTime":"23:30","endTime":"00:20","weeks":[2]}"""
+        val next = """{"name":"讨论","room":"B","start":2,"day":1,"startTime":"00:25","endTime":"01:00","weeks":[3]}"""
+        val raw = schedule(sunday, next)
+        val midnight = monday.plusWeeks(1)
+        val plan = coursePlan(raw, midnight.minusMinutes(5), 30, true)
+        assertEquals("讨论", plan.due.single().name)
+        assertEquals("B", plan.current!!.next?.room)
+        assertEquals(midnight.plusMinutes(15).millis(), plan.nextAt)
+        val overlap = coursePlan(raw, midnight.plusMinutes(15), 30, true)
+        assertEquals("实验", overlap.current!!.course.name)
+        assertEquals(midnight.plusMinutes(20).millis(), overlap.nextAt)
+        assertTrue(coursePlan(raw, midnight.plusMinutes(20), 30, true).current!!.upcoming)
+        assertEquals("实验", coursePlan(raw, midnight, 10, true).current!!.course.name)
+        assertEquals(midnight.plusMinutes(15).millis(), coursePlan(raw, midnight, 10, true).nextAt)
+        assertEquals(CoursePlan(), coursePlan(raw, midnight.plusHours(1), 30, true))
+    }
+
+    @Test
+    fun noMadeUpLiveDurationWhenEndIsMissingOrMalformed() {
+        val invalid = lesson.replace("\"startTime\"", "\"endTime\":\"07:30\",\"startTime\"")
+        assertEquals(CoursePlan(), coursePlan(schedule(invalid, lesson), monday, null, true))
+        val plan = coursePlan(schedule(lesson), monday.plusHours(8).minusMinutes(1), 10, true)
+        assertEquals(1, plan.due.size)
+        assertNull(plan.current)
+    }
+
+    @Test
     fun skipsMalformedSnapshotsAndEntriesWithoutInventingLessonTimes() {
         for (raw in listOf(null, "{", """{"state":"unsynced"}""", schedule(lesson).replace("2026-12-09", "invalid"))) {
             assertEquals(CoursePlan(), coursePlan(raw, monday, 10))

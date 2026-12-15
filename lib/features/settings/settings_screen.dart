@@ -8,8 +8,11 @@ import '../../core/models/schedule_data.dart';
 import '../../core/ui/app_ui.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/widgets/widget_data.dart';
-import '../../data/update_service.dart';
-import '../update/update_dialog.dart';
+import '../../core/widgets/planner_bridge.dart';
+import '../../theme/appearance.dart';
+import '../schedule/home_layout.dart';
+import '../update/update_preferences.dart';
+import 'diagnostics.dart';
 import 'reminder_preferences.dart';
 import 'widget_preferences.dart';
 
@@ -30,7 +33,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final store = context.watch<SettingsStore>();
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final dark = scheme.brightness == Brightness.dark;
+
     final start = store.semesterStart;
     const separator = Divider(indent: 58, endIndent: 14);
     return Material(
@@ -75,7 +78,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 12),
             _SettingsPanel(
               title: '教务登录',
-              color: dark ? scheme.surfaceContainer : const Color(0xFFF5F3EE),
+              color: scheme.surfaceContainer,
               children: [
                 _SettingsRow(
                   icon: Icons.badge_outlined,
@@ -95,9 +98,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 10),
             _SettingsPanel(
               title: '住宿与学期',
-              color: dark
-                  ? scheme.surfaceContainerHigh
-                  : const Color(0xFFFFEEC3),
+              color: scheme.primaryContainer.withValues(alpha: .52),
               children: [
                 _SettingsRow(
                   icon: Icons.meeting_room_outlined,
@@ -120,6 +121,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             const SizedBox(height: 10),
+            const AppearancePreferences(),
+            const SizedBox(height: 10),
+            _Paper(
+              color: scheme.surfaceContainerLowest,
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.dashboard_customize_outlined),
+                    title: const Text('自定义今日主页'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const HomeLayoutPage(),
+                      ),
+                    ),
+                  ),
+                  separator,
+                  ListTile(
+                    leading: const Icon(Icons.monitor_heart_outlined),
+                    title: const Text('后台运行与刷新诊断'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const DiagnosticsPage(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
             const ReminderPreferences(),
             const SizedBox(height: 14),
             const Padding(
@@ -130,6 +164,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _WidgetPreviews(
               onScheduleTap: () => _pinWidget(context, schedule: true),
               onElectricityTap: () => _pinWidget(context, schedule: false),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final tasks in [true, false])
+                  FilledButton.tonalIcon(
+                    onPressed: () => _pinWidget(context, tasks: tasks),
+                    icon: const Icon(Icons.add_rounded),
+                    label: Text(tasks ? '作业与待办' : '校历倒计时'),
+                  ),
+              ],
             ),
             const SizedBox(height: 10),
             const WidgetPreferences(),
@@ -144,9 +191,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     icon: Icons.system_update_alt_rounded,
                     label: '检查更新',
                     value: snapshot.data ?? 'newclass',
-                    onTap: () => _checkUpdate(context),
+                    onTap: () => openUpdateCenter(context),
                   ),
                 ),
+                const UpdatePreferences(),
               ],
             ),
           ],
@@ -213,10 +261,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _pinWidget(
     BuildContext context, {
-    required bool schedule,
+    bool schedule = false,
+    bool? tasks,
   }) async {
     final widgets = context.read<WidgetPublisher>();
-    final pinned = schedule
+    final pinned = tasks != null
+        ? await pinPlanner(tasks: tasks)
+        : schedule
         ? await widgets.pinSchedule()
         : await widgets.pinElectricity();
     if (!context.mounted) return;
@@ -229,7 +280,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       return;
     }
-    final name = schedule ? '今日课表' : '寝室电费';
+    final name = tasks != null
+        ? (tasks ? '作业与待办' : '校历倒计时')
+        : schedule
+        ? '今日课表'
+        : '寝室电费';
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -266,26 +321,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       await _nativeChannel.invokeMethod('openAppSettings');
     } catch (_) {}
-  }
-
-  Future<void> _checkUpdate(BuildContext context) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final service = UpdateService();
-    try {
-      final info = await service.check();
-      if (!context.mounted) return;
-      if (info == null) {
-        messenger.showSnackBar(const SnackBar(content: Text('已是最新版本')));
-      } else {
-        await showUpdateDialog(context, info);
-      }
-    } on UpdateException catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(error.message)));
-    } catch (_) {
-      messenger.showSnackBar(const SnackBar(content: Text('检查更新失败')));
-    } finally {
-      service.close();
-    }
   }
 
   Future<String?> _showTextEditor(
@@ -550,9 +585,11 @@ class _WidgetTile extends StatelessWidget {
                 SizedBox(
                   height: 78,
                   child: FittedBox(
-                    child: CustomPaint(
-                      size: const Size(124, 80),
-                      painter: _WidgetPreview(scheme, schedule),
+                    child: WidgetPreviewBuilder(
+                      builder: (context, colors) => CustomPaint(
+                        size: const Size(124, 80),
+                        painter: _WidgetPreview(colors, schedule),
+                      ),
                     ),
                   ),
                 ),
@@ -589,45 +626,55 @@ class _WidgetTile extends StatelessWidget {
 class _WidgetPreview extends CustomPainter {
   const _WidgetPreview(this.scheme, this.schedule);
 
-  final ColorScheme scheme;
+  final WidgetPreviewColors scheme;
   final bool schedule;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final dark = scheme.brightness == Brightness.dark;
-    Color pair(int day, int night) => Color(dark ? night : day);
-    final paper = pair(0xFFFFFCF3, 0xFF31291F);
-    final ink = pair(0xFF412C20, 0xFFFFF3DF);
-    final sub = pair(0xFF745C47, 0xFFD0BCA6);
-    final accent = pair(0xFF994617, 0xFFFFB559);
+    final paper = scheme.paper;
+    final ink = scheme.ink;
+    final sub = scheme.muted;
+    final accent = scheme.accent;
     final bounds = Offset.zero & size;
     final gradient = LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
-      colors: schedule
-          ? [pair(0xFFFFE1A2, 0xFF543D25), pair(0xFFFFF6DC, 0xFF34291F)]
-          : [paper, pair(0xFFFFF2D1, 0xFF382D1E)],
+      colors: schedule ? [scheme.header, paper] : [paper, scheme.header],
     );
     canvas.save();
     canvas.clipRRect(
       RRect.fromRectAndRadius(bounds, const Radius.circular(12)),
     );
-    canvas.drawRect(bounds, Paint()..shader = gradient.createShader(bounds));
-    final wave = schedule
-        ? (Path()
-            ..moveTo(0, 24)
-            ..cubicTo(32, 19, 69, 34, 124, 20))
-        : (Path()
-            ..moveTo(0, 55)
-            ..cubicTo(33, 43, 53, 59, 85, 51)
-            ..quadraticBezierTo(108, 44, 124, 49));
-    canvas.drawPath(
-      wave
-        ..lineTo(124, 80)
-        ..lineTo(0, 80)
-        ..close(),
-      Paint()..color = schedule ? paper : pair(0xFFFFE3AB, 0xFF503923),
+    canvas.drawRect(
+      bounds,
+      Paint()..shader = scheme.wallpaper.createShader(bounds),
     );
+    if (scheme.original) {
+      canvas.drawRect(bounds, Paint()..shader = gradient.createShader(bounds));
+      final wave = schedule
+          ? (Path()
+              ..moveTo(0, 24)
+              ..cubicTo(32, 19, 69, 34, 124, 20))
+          : (Path()
+              ..moveTo(0, 55)
+              ..cubicTo(33, 43, 53, 59, 85, 51)
+              ..quadraticBezierTo(108, 44, 124, 49));
+      canvas.drawPath(
+        wave
+          ..lineTo(124, 80)
+          ..lineTo(0, 80)
+          ..close(),
+        Paint()..color = schedule ? paper : scheme.header,
+      );
+    } else {
+      canvas.drawRect(bounds, Paint()..color = paper);
+      if (schedule) {
+        canvas.drawRect(
+          const Rect.fromLTWH(0, 0, 124, 24),
+          Paint()..color = scheme.header,
+        );
+      }
+    }
 
     void label(
       String value,
@@ -682,7 +729,7 @@ class _WidgetPreview extends CustomPainter {
       canvas.drawCircle(
         const Offset(109, 11),
         7,
-        Paint()..color = pair(0xFFFCECCF, 0xFF53422F),
+        Paint()..color = scheme.header,
       );
       label('↻', 104.5, 11, 11, accent, bold: true);
       label('188.78', 8, 30, 21, ink, bold: true);

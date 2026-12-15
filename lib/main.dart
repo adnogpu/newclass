@@ -7,10 +7,14 @@ import 'core/widgets/widget_data.dart';
 import 'data/electricity_api.dart';
 import 'data/electricity_service.dart';
 import 'data/schedule_service.dart';
+import 'features/schedule/home_layout.dart';
+import 'theme/appearance.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
+  homeLayout.value = HomeLayout.load(prefs);
+  await loadAppearance();
   final widgets = WidgetPublisher();
   final store = SettingsStore(prefs, SecureCredentialStore(), widgets: widgets);
   await store.load();

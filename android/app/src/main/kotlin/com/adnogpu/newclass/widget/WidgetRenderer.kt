@@ -14,6 +14,7 @@ import com.adnogpu.newclass.MainActivity
 import com.adnogpu.newclass.R
 import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetPlugin
+import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
@@ -23,17 +24,49 @@ internal enum class WidgetPalette(
     CREAM(0xFFFFFCF3.toInt(), 0xFFFFE6B4.toInt(), 0xFF412C20.toInt(), 0xFF745C47.toInt(), 0xFF994617.toInt(), 0xFFAC3028.toInt()),
     MINT(0xFFF1FBF6.toInt(), 0xFFC8F0DD.toInt(), 0xFF143B32.toInt(), 0xFF44685C.toInt(), 0xFF07694F.toInt(), 0xFFA92E37.toInt()),
     SAKURA(0xFFFFF6F8.toInt(), 0xFFFFD9E3.toInt(), 0xFF492432.toInt(), 0xFF795463.toInt(), 0xFF9C305C.toInt(), 0xFFAA2E27.toInt()),
-    DARK(0xFF31291F.toInt(), 0xFF503923.toInt(), 0xFFFFF3DF.toInt(), 0xFFD0BCA6.toInt(), 0xFFFFA958.toInt(), 0xFFFFA59F.toInt());
+    DARK(0xFF31291F.toInt(), 0xFF503923.toInt(), 0xFFFFF3DF.toInt(), 0xFFD0BCA6.toInt(), 0xFFFFA958.toInt(), 0xFFFFA59F.toInt()),
+    MINT_DARK(0xFF152C25.toInt(), 0xFF20483B.toInt(), 0xFFE1FFF1.toInt(), 0xFFB0D3C4.toInt(), 0xFF7FE0B5.toInt(), 0xFFFFB4AA.toInt()),
+    SAKURA_DARK(0xFF321F28.toInt(), 0xFF552D40.toInt(), 0xFFFFEAF1.toInt(), 0xFFE1BACC.toInt(), 0xFFFFA6C6.toInt(), 0xFFFFB4A7.toInt()),
+    SKY(0xFFF3F9FF.toInt(), 0xFFD0E8FF.toInt(), 0xFF163451.toInt(), 0xFF425F7B.toInt(), 0xFF185D99.toInt(), 0xFFA73231.toInt()),
+    SKY_DARK(0xFF172838.toInt(), 0xFF223F5B.toInt(), 0xFFE1F1FF.toInt(), 0xFFB5CDE3.toInt(), 0xFF91CCFF.toInt(), 0xFFFFB4AB.toInt()),
+    LAVENDER(0xFFFAF7FF.toInt(), 0xFFE8DEFF.toInt(), 0xFF35274E.toInt(), 0xFF645578.toInt(), 0xFF66409A.toInt(), 0xFFA82C3B.toInt()),
+    LAVENDER_DARK(0xFF272137.toInt(), 0xFF42335E.toInt(), 0xFFF1EAFF.toInt(), 0xFFCEC0E5.toInt(), 0xFFD2AEFF.toInt(), 0xFFFFB3BA.toInt()),
+    MONO(0xFFFFFFFF.toInt(), 0xFFE6E6E6.toInt(), 0xFF101010.toInt(), 0xFF565656.toInt(), 0xFF202020.toInt(), 0xFFA52E2A.toInt()),
+    MONO_DARK(0xFF191919.toInt(), 0xFF343434.toInt(), 0xFFFFFFFF.toInt(), 0xFFCCCCCC.toInt(), 0xFFF5F5F5.toInt(), 0xFFFFB4AB.toInt());
 
     companion object {
-        fun resolve(key: String, night: Boolean) = when (key) {
-            "cream" -> CREAM
-            "mint" -> MINT
-            "sakura" -> SAKURA
-            "dark" -> DARK
-            else -> if (night) DARK else CREAM
+        private fun named(key: String?, night: Boolean) = when (key) {
+            "cream" -> if (night) DARK else CREAM
+            "mint" -> if (night) MINT_DARK else MINT
+            "sakura" -> if (night) SAKURA_DARK else SAKURA
+            "sky" -> if (night) SKY_DARK else SKY
+            "lavender" -> if (night) LAVENDER_DARK else LAVENDER
+            "mono" -> if (night) MONO_DARK else MONO
+            else -> null
+        }
+
+        fun resolve(key: String, night: Boolean, app: String? = null): WidgetPalette {
+            // Old unprefixed colors stay light, including on a dark system.
+            val independent = when {
+                key == "dark" -> DARK
+                key.startsWith("dark:") -> named(key.substringAfter(':'), true)
+                key.startsWith("auto:") -> named(key.substringAfter(':'), night)
+                else -> named(key, false)
+            }
+            return independent ?: named(app, night) ?: if (night) DARK else CREAM
         }
     }
+}
+
+internal class WidgetTheme(val style: WidgetStyle, val palette: WidgetPalette) {
+    val paper = palette.paper.withOpacity(style.opacity)
+    val header = palette.header.withOpacity(style.opacity)
+    val ink = palette.ink
+    val muted = palette.muted
+    val accent = palette.accent
+    val error = palette.error
+    val original = style.palette == "system" && style.opacity == 100 &&
+        (palette == WidgetPalette.CREAM || palette == WidgetPalette.DARK)
 }
 
 internal fun RemoteViews.show(id: Int, visible: Boolean) =
@@ -47,23 +80,42 @@ object WidgetRenderer {
 
     internal fun needsClock(scheduleCount: Int, combinedCount: Int) = scheduleCount > 0 || combinedCount > 0
 
+    internal fun themeFor(context: Context, data: Map<String, *> = HomeWidgetPlugin.getData(context).all): WidgetTheme {
+        val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        return themeFor(data, night)
+    }
+
+    internal fun themeFor(data: Map<String, *>, night: Boolean): WidgetTheme {
+        val style = WidgetStyle.from(data)
+        return WidgetTheme(style, WidgetPalette.resolve(style.palette, night, data["app_palette"] as? String))
+    }
+
+    // A frozen process cannot stop the launcher's Chronometer at zero. Allow
+    // Android's 10-minute alarm window plus a margin for the launcher to redraw.
+    private const val CLOCK_WINDOW = 15 * 60_000L
+
+    internal fun fixedClock(target: Long?, now: ZonedDateTime, exact: Boolean): String? {
+        if (target == null || exact || target - now.toInstant().toEpochMilli() > CLOCK_WINDOW) return null
+        return Instant.ofEpochMilli(target).atZone(now.zone).format(DateTimeFormatter.ofPattern("HH:mm"))
+    }
+
     internal fun updateAll(context: Context) {
         val manager = AppWidgetManager.getInstance(context)
         fun ids(provider: Class<*>) = manager.getAppWidgetIds(ComponentName(context, provider))
         val schedules = ids(TodayScheduleWidgetProvider::class.java)
         val powers = ids(ElectricityWidgetProvider::class.java)
         val combined = ids(CombinedWidgetProvider::class.java)
+        val plannerRefresh = PlannerWidgets.update(context, manager)
         val hasSchedule = needsClock(schedules.size, combined.size)
         if (!hasSchedule && powers.isEmpty()) {
-            TodayScheduleWidgetProvider.scheduleRefresh(context, null)
+            TodayScheduleWidgetProvider.scheduleRefresh(context, plannerRefresh)
             return
         }
 
         val data = HomeWidgetPlugin.getData(context).all
-        val style = WidgetStyle.from(data)
+        val theme = themeFor(context, data)
+        val style = theme.style
         val config = context.resources.configuration
-        val night = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val palette = WidgetPalette.resolve(style.palette, night)
         val now = ZonedDateTime.now()
         val elapsedOffset = SystemClock.elapsedRealtime() - now.toInstant().toEpochMilli()
         val schedule = if (hasSchedule) WidgetSnapshot.schedule(
@@ -72,7 +124,11 @@ object WidgetRenderer {
         val power = if (powers.isNotEmpty() || combined.isNotEmpty()) WidgetSnapshot.electricity(
             data["electricity_json"] as? String, now, data["electricity_error"] == true,
         ) else null
-        TodayScheduleWidgetProvider.scheduleRefresh(context, schedule?.nextRefresh)
+        val exact = TodayScheduleWidgetProvider.scheduleRefresh(
+            context, listOfNotNull(schedule?.nextRefresh, plannerRefresh).minOrNull(),
+            schedule?.countdownUntil?.minus(CLOCK_WINDOW),
+        )
+        val clock = fixedClock(schedule?.countdownUntil, ZonedDateTime.now(now.zone), exact)
 
         fun draw(id: Int, layout: Int, withSchedule: Boolean, withPower: Boolean) {
             val options = manager.getAppWidgetOptions(id)
@@ -82,12 +138,12 @@ object WidgetRenderer {
             val views = RemoteViews(context.packageName, layout)
             if (withSchedule && schedule != null) {
                 val size = WidgetSize.fromDp(if (withPower) (width - 5) * 11 / 20 else width, height)
-                ScheduleWidgetService.bind(context, views, id, schedule, size, palette, style.opacity)
-                renderSchedule(context, views, schedule, palette, style, elapsedOffset)
+                ScheduleWidgetService.bind(context, views, id, schedule, size, theme.palette, style.opacity)
+                renderSchedule(context, views, schedule, theme, elapsedOffset, clock)
             }
             if (withPower && power != null) {
                 val size = WidgetSize.fromDp(if (withSchedule) (width - 5) * 9 / 20 else width, height)
-                renderElectricity(context, views, power, palette, style, size)
+                renderElectricity(context, views, power, theme, size)
             }
             manager.updateAppWidget(id, views)
         }
@@ -96,18 +152,27 @@ object WidgetRenderer {
         combined.forEach { draw(it, R.layout.widget_combined, withSchedule = true, withPower = true) }
     }
 
+    private fun RemoteViews.styleIcon(id: Int, theme: WidgetTheme) {
+        setInt(id, "setColorFilter", theme.accent)
+        if (theme.original) {
+            setInt(id, "setBackgroundResource", R.drawable.widget_icon_soft)
+        } else {
+            setInt(id, "setBackgroundColor", theme.header)
+        }
+    }
+
     private fun renderSchedule(
-        context: Context, views: RemoteViews, snapshot: ScheduleSnapshot, palette: WidgetPalette,
-        style: WidgetStyle, elapsedOffset: Long,
+        context: Context, views: RemoteViews, snapshot: ScheduleSnapshot, palette: WidgetTheme,
+        elapsedOffset: Long, clock: String?,
     ) = with(views) {
-        val original = style.palette == "system" && style.opacity == 100
-        setInt(R.id.widget_schedule_content, "setBackgroundColor", palette.paper.withOpacity(style.opacity))
-        if (original) {
+        setInt(R.id.widget_schedule_content, "setBackgroundColor", palette.paper)
+        if (palette.original) {
             setInt(R.id.widget_schedule_header, "setBackgroundResource", R.drawable.widget_header_bg)
         } else {
-            setInt(R.id.widget_schedule_header, "setBackgroundColor", palette.header.withOpacity(style.opacity))
+            setInt(R.id.widget_schedule_header, "setBackgroundColor", palette.header)
         }
-        show(R.id.widget_schedule_wave, original)
+        show(R.id.widget_schedule_wave, palette.original)
+        styleIcon(R.id.widget_schedule_empty_icon, palette)
         val tomorrow = snapshot.showingTomorrow
         val date = snapshot.displayDate.format(DateTimeFormatter.ofPattern(
             context.getString(R.string.widget_schedule_date), context.resources.configuration.locales[0],
@@ -131,12 +196,26 @@ object WidgetRenderer {
 
         val target = snapshot.countdownUntil
         val timer = R.id.widget_schedule_countdown
-        show(timer, target != null)
+        // Some launchers display a Chronometer format literally. Keep the label out of it.
+        val label = R.id.widget_schedule_countdown_label
+        show(R.id.widget_schedule_timer_row, target != null)
+        setTextViewText(label, context.getString(when {
+            clock != null && snapshot.inClass -> R.string.widget_schedule_end
+            clock != null -> R.string.widget_schedule_start
+            snapshot.inClass -> R.string.widget_schedule_until_end
+            else -> R.string.widget_schedule_until_start
+        }))
+        setTextColor(label, palette.accent)
+        val fixed = R.id.widget_schedule_clock
+        show(fixed, clock != null)
+        setTextViewText(fixed, clock.orEmpty())
+        setTextColor(fixed, palette.accent)
+        val running = target != null && clock == null
+        show(timer, running)
         setTextColor(timer, palette.accent)
         setChronometerCountDown(timer, true)
-        setChronometer(timer, (target ?: 0L) + elapsedOffset, context.getString(
-            if (snapshot.inClass) R.string.widget_schedule_until_end else R.string.widget_schedule_until_start,
-        ), target != null)
+        // Round remaining fractional seconds up, so zero starts at the boundary.
+        setChronometer(timer, (target ?: 0L) + elapsedOffset + 999L, null, running)
 
         val empty = snapshot.rows.isEmpty()
         show(android.R.id.list, !empty)
@@ -161,16 +240,17 @@ object WidgetRenderer {
     }
 
     private fun renderElectricity(
-        context: Context, views: RemoteViews, power: ElectricitySnapshot, palette: WidgetPalette,
-        style: WidgetStyle, size: WidgetSize,
+        context: Context, views: RemoteViews, power: ElectricitySnapshot, palette: WidgetTheme,
+        size: WidgetSize,
     ) = with(views) {
-        val original = style.palette == "system" && style.opacity == 100
-        if (original) {
+        if (palette.original) {
             setInt(R.id.widget_electricity_content, "setBackgroundResource", R.drawable.widget_power_bg)
         } else {
-            setInt(R.id.widget_electricity_content, "setBackgroundColor", palette.paper.withOpacity(style.opacity))
+            setInt(R.id.widget_electricity_content, "setBackgroundColor", palette.paper)
         }
-        show(R.id.widget_electricity_wave, original && size != WidgetSize.WIDE)
+        styleIcon(R.id.widget_electricity_refresh_icon, palette)
+        setInt(R.id.widget_electricity_bolt, "setColorFilter", palette.accent)
+        show(R.id.widget_electricity_wave, palette.original && size != WidgetSize.WIDE)
         show(R.id.widget_electricity_side_cat, size == WidgetSize.WIDE)
         show(R.id.widget_electricity_cat, size != WidgetSize.WIDE)
         val inset = if (size == WidgetSize.LARGE) (context.resources.displayMetrics.density * 12).toInt() else 0

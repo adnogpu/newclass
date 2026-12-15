@@ -5,11 +5,13 @@ class _TodayHeader extends StatelessWidget {
     required this.now,
     required this.agenda,
     required this.sync,
+    required this.active,
   });
 
   final DateTime now;
   final TodayAgenda? agenda;
   final Widget sync;
+  final bool active;
 
   @override
   Widget build(BuildContext context) {
@@ -40,25 +42,37 @@ class _TodayHeader extends StatelessWidget {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 8, 14),
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          '今日课表',
-                          style: theme.textTheme.headlineSmall,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('今日课表', style: theme.textTheme.headlineSmall),
+                            const SizedBox(height: 4),
+                            Text(
+                              "${DateFormat('M月d日').format(now)} 周${_days[now.weekday - 1]}${week != null ? ' · 第 $week 周' : ''}",
+                              style: theme.textTheme.titleSmall,
+                            ),
+                          ],
                         ),
                       ),
+                      if (MediaQuery.sizeOf(context).width >= 340)
+                        CampusCat(
+                          CatScene.forDay(
+                            now,
+                            agenda,
+                            vacation: isVacation(now),
+                          ),
+                          active: active,
+                          size: 52,
+                        ),
                       sync,
                     ],
-                  ),
-                  Text(
-                    '${DateFormat('M月d日').format(now)} 周${_days[now.weekday - 1]}'
-                    '${week != null ? ' · 第 $week 周' : ''}',
-                    style: theme.textTheme.titleSmall,
                   ),
                   if (courses.isNotEmpty) ...[
                     const SizedBox(height: 10),
@@ -111,12 +125,106 @@ class _TodayHeader extends StatelessWidget {
 }
 
 class _DayAgenda extends StatelessWidget {
-  const _DayAgenda({super.key, required this.agenda, required this.onOpen});
-  final TodayAgenda agenda;
+  const _DayAgenda({
+    super.key,
+    required this.agenda,
+    required this.onOpen,
+    required this.active,
+    required this.now,
+    this.empty,
+    this.onPower,
+    this.onPickup,
+  });
+  final TodayAgenda? agenda;
   final void Function(Course, int) onOpen;
+  final bool active;
+  final DateTime now;
+  final Widget? empty;
+  final VoidCallback? onPower;
+  final VoidCallback? onPickup;
 
   @override
   Widget build(BuildContext context) {
+    final a = agenda;
+    return ValueListenableBuilder<HomeLayout>(
+      valueListenable: homeLayout,
+      builder: (context, layout, _) {
+        final hidden = layout.hidden;
+        final items = layout.visible.where(
+          (m) =>
+              !(a == null &&
+                  m == HomeModule.timer &&
+                  !hidden.contains(HomeModule.agenda)),
+        );
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final module in items)
+                Padding(
+                  key: ValueKey('home-${module.name}'),
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: switch (module) {
+                    HomeModule.timer =>
+                      a == null ? empty! : _countdown(context, a),
+                    HomeModule.agenda =>
+                      a == null ? empty! : _lessons(context, a),
+                    HomeModule.weather => CampusWeather(
+                      now: now,
+                      agenda: a,
+                      active: active,
+                    ),
+                    HomeModule.tasks => TasksCard(now: now),
+                    HomeModule.calendar => CalendarCard(now: now),
+                    HomeModule.power => _HomePower(onTap: onPower),
+                    HomeModule.pickup => _HomePickup(
+                      active: active,
+                      onTap: onPickup,
+                    ),
+                  },
+                ),
+              if (items.isEmpty)
+                FilledButton.tonalIcon(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const HomeLayoutPage(),
+                    ),
+                  ),
+                  icon: const Icon(Icons.dashboard_customize_outlined),
+                  label: const Text('选择主页内容'),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _countdown(BuildContext context, TodayAgenda agenda) {
+    final lesson = agenda.focus;
+    if (lesson != null) {
+      return _LessonCountdown(
+        lesson: lesson,
+        onTap: () => onOpen(lesson.course, agenda.week!),
+      );
+    }
+    return Text(
+      agenda.beforeTerm
+          ? '本学期尚未开始'
+          : agenda.week == null
+          ? '本学期已结束'
+          : agenda.finished
+          ? '今日课程已全部结束'
+          : agenda.today.isEmpty
+          ? '今天没有课程'
+          : '部分课程时间待确认',
+      style: Theme.of(context).textTheme.titleMedium,
+    );
+  }
+
+  Widget _lessons(BuildContext context, TodayAgenda agenda) {
     final theme = Theme.of(context);
     final focus = agenda.focus;
     final next = agenda.nextClassDate;
@@ -135,68 +243,45 @@ class _DayAgenda extends StatelessWidget {
           onTap: () => onOpen(lesson.course, agenda.week!),
         ),
     ];
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (focus != null)
-            _LessonCountdown(
-              lesson: focus,
-              onTap: () => onOpen(focus.course, agenda.week!),
-            )
-          else
-            Text(
-              afterTerm
-                  ? '本学期已结束'
-                  : agenda.beforeTerm
-                  ? '本学期尚未开始'
-                  : finished
-                  ? '今日课程已全部结束'
-                  : today.isEmpty
-                  ? '今天没有课程'
-                  : '部分课程时间待确认',
-              style: theme.textTheme.titleMedium,
-            ),
-          const SizedBox(height: 16),
-          if (!finished) ...timeline,
-          if (focus == null && !afterTerm) ...[
-            if (tomorrow.isNotEmpty) ...[
-              SectionLabel(
-                text: '明日课表',
-                trailing: StatusBadge(
-                  label: switch (agenda.earlyTomorrow) {
-                    true => '明天有早八',
-                    false => '明天没有早八',
-                    null => '早八时间待确认',
-                  },
-                  background: theme.colorScheme.secondaryContainer,
-                  foreground: theme.colorScheme.onSecondaryContainer,
-                ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!finished) ...timeline,
+        if (focus == null && !afterTerm) ...[
+          if (tomorrow.isNotEmpty) ...[
+            SectionLabel(
+              text: '明日课表',
+              trailing: StatusBadge(
+                label: switch (agenda.earlyTomorrow) {
+                  true => '明天有早八',
+                  false => '明天没有早八',
+                  null => '早八时间待确认',
+                },
+                background: theme.colorScheme.secondaryContainer,
+                foreground: theme.colorScheme.onSecondaryContainer,
               ),
-              for (final (i, lesson) in tomorrow.indexed)
-                _AgendaEntry(
-                  lesson: lesson,
-                  preview: true,
-                  first: i == 0,
-                  last: i == tomorrow.length - 1,
-                  onTap: () => onOpen(lesson.course, agenda.tomorrowWeek!),
-                ),
-            ] else ...[
-              if (agenda.tomorrowWeek != null)
-                const SectionLabel(text: '明天没有课程'),
-              if (next != null)
-                Text(
-                  '下次有课 · ${DateFormat('M月d日').format(next)} 周${_days[next.weekday - 1]}',
-                )
-              else
-                const Text('本学期暂无后续课程'),
-            ],
-            const SizedBox(height: 16),
+            ),
+            for (final (i, lesson) in tomorrow.indexed)
+              _AgendaEntry(
+                lesson: lesson,
+                preview: true,
+                first: i == 0,
+                last: i == tomorrow.length - 1,
+                onTap: () => onOpen(lesson.course, agenda.tomorrowWeek!),
+              ),
+          ] else ...[
+            if (agenda.tomorrowWeek != null) const SectionLabel(text: '明天没有课程'),
+            if (next != null)
+              Text(
+                '下次有课 · ${DateFormat('M月d日').format(next)} 周${_days[next.weekday - 1]}',
+              )
+            else
+              const Text('本学期暂无后续课程'),
           ],
-          if (finished) ...timeline,
+          const SizedBox(height: 16),
         ],
-      ),
+        if (finished) ...timeline,
+      ],
     );
   }
 }
@@ -452,4 +537,102 @@ class _AgendaEntry extends StatelessWidget {
       ),
     );
   }
+}
+
+class _HomePower extends StatelessWidget {
+  const _HomePower({required this.onTap});
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) {
+    final balance = context.select((SettingsStore store) => store.balance);
+    final low = (double.tryParse(balance?.displayDegree ?? '') ?? 30) < 30;
+    return Card(
+      margin: EdgeInsets.zero,
+      elevation: 0,
+      color: Theme.of(context).colorScheme.surfaceContainerLowest,
+      child: ListTile(
+        onTap: onTap,
+        leading: low
+            ? const CampusCat(CatScene.battery, size: 46)
+            : const IconBadge(icon: Icons.bolt_rounded),
+        title: Text(
+          balance == null ? '宿舍电量' : '宿舍剩余 ${balance.displayDegree} 度',
+        ),
+        subtitle: Text(
+          balance == null
+              ? '查看宿舍电费'
+              : "${DateFormat('M/d HH:mm').format(balance.fetchedAt.toLocal())} 查询 · 读数可能延迟",
+        ),
+        trailing: const Icon(Icons.chevron_right),
+      ),
+    );
+  }
+}
+
+class _HomePickup extends StatefulWidget {
+  const _HomePickup({required this.onTap, required this.active});
+  final VoidCallback? onTap;
+  final bool active;
+  @override
+  State<_HomePickup> createState() => _HomePickupState();
+}
+
+class _HomePickupState extends State<_HomePickup> with WidgetsBindingObserver {
+  int count = 0;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refresh();
+  }
+
+  @override
+  void didUpdateWidget(_HomePickup oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.active && widget.active) _refresh();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    if (!widget.active) return;
+    final history = await PickupHistoryStore().load().catchError(
+      (_) => <PickupHistoryEntry>[],
+    );
+    if (!mounted || !widget.active) return;
+    final recent = DateTime.now().subtract(const Duration(hours: 24));
+    setState(
+      () => count = history
+          .where(
+            (e) =>
+                e.group == PickupGroup.available && e.queriedAt.isAfter(recent),
+          )
+          .length,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Card(
+    margin: EdgeInsets.zero,
+    elevation: 0,
+    color: Theme.of(context).colorScheme.surfaceContainerLowest,
+    child: ListTile(
+      onTap: widget.onTap,
+      leading: count > 0
+          ? const CampusCat(CatScene.meal, size: 46)
+          : const IconBadge(icon: Icons.takeout_dining_outlined),
+      title: const Text('外卖柜'),
+      subtitle: Text(count == 0 ? '查看取餐信息' : '最近查询有 $count 单在柜'),
+      trailing: const Icon(Icons.chevron_right),
+    ),
+  );
 }

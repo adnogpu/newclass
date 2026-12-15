@@ -42,9 +42,7 @@ class _Skyline extends CustomPainter {
       const Offset(263, 45),
       27,
       Paint()
-        ..color = scheme.brightness == Brightness.light
-            ? const Color(0xFFFFCC75)
-            : const Color(0xFFFFBC70),
+        ..color = Color.lerp(scheme.primaryContainer, scheme.primary, .44)!,
     );
     for (final (x, y) in [(86.0, 29.0), (102.0, 21.0), (219.0, 40.0)]) {
       canvas.drawPath(

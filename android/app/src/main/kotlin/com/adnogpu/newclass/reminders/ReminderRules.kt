@@ -12,6 +12,8 @@ internal data class ReminderConfig(
     val thresholds: List<Int> = listOf(30, 15, 8),
     val forecast: Boolean = false,
     val pickup: Boolean = false,
+    val live: Boolean = false,
+    val changes: Boolean = false,
 ) {
     fun updated(values: Map<*, *>): ReminderConfig {
         val levels = (values["thresholds"] as? List<*>)
@@ -24,6 +26,8 @@ internal data class ReminderConfig(
             thresholds = levels ?: thresholds,
             forecast = values["forecast"] as? Boolean ?: forecast,
             pickup = values["pickup"] as? Boolean ?: pickup,
+            live = values["live"] as? Boolean ?: live,
+            changes = values["changes"] as? Boolean ?: changes,
         )
     }
 
@@ -35,6 +39,7 @@ internal data class ReminderConfig(
     fun asMap(): Map<String, Any> = mapOf(
         "course" to course, "minutes" to minutes, "power" to power,
         "thresholds" to thresholds, "forecast" to forecast, "pickup" to pickup,
+        "live" to live, "changes" to changes,
     )
 }
 

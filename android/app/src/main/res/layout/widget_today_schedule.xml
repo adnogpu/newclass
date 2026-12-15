@@ -123,23 +123,59 @@
             </LinearLayout>
         </FrameLayout>
 
-        <Chronometer
-            android:id="@+id/widget_schedule_countdown"
+        <LinearLayout
+            android:id="@+id/widget_schedule_timer_row"
             android:layout_width="match_parent"
             android:layout_height="16dp"
             android:layout_marginHorizontal="10dp"
-            android:autoSizeMaxTextSize="12sp"
-            android:autoSizeMinTextSize="7dp"
-            android:autoSizeStepGranularity="0.5dp"
-            android:autoSizeTextType="uniform"
-            android:countDown="true"
-            android:fontFeatureSettings="tnum"
-            android:gravity="center_vertical"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:textColor="@color/widget_accent"
-            android:textStyle="bold"
-            android:visibility="gone" />
+            android:orientation="horizontal"
+            android:baselineAligned="false"
+            android:visibility="gone">
+            <TextView
+                android:id="@+id/widget_schedule_countdown_label"
+                android:layout_width="40dp"
+                android:layout_height="16dp"
+                android:autoSizeMaxTextSize="12sp"
+                android:autoSizeMinTextSize="7dp"
+                android:autoSizeStepGranularity="0.5dp"
+                android:autoSizeTextType="uniform"
+                android:gravity="center_vertical"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="@color/widget_accent"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/widget_schedule_clock"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="16dp"
+                android:autoSizeMaxTextSize="12sp"
+                android:autoSizeMinTextSize="7dp"
+                android:autoSizeStepGranularity="0.5dp"
+                android:autoSizeTextType="uniform"
+                android:gravity="center_vertical"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="@color/widget_accent"
+                android:textStyle="bold"
+                android:visibility="gone" />
+            <Chronometer
+                android:id="@+id/widget_schedule_countdown"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="16dp"
+                android:autoSizeMaxTextSize="12sp"
+                android:autoSizeMinTextSize="7dp"
+                android:autoSizeStepGranularity="0.5dp"
+                android:autoSizeTextType="uniform"
+                android:countDown="true"
+                android:fontFeatureSettings="tnum"
+                android:gravity="center_vertical"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="@color/widget_accent"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <FrameLayout
             android:layout_width="match_parent"
@@ -165,6 +201,7 @@
                 android:visibility="gone">
 
                 <ImageView
+                    android:id="@+id/widget_schedule_empty_icon"
                     android:layout_width="26dp"
                     android:layout_height="26dp"
                     android:background="@drawable/widget_icon_soft"

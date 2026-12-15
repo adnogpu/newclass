@@ -98,7 +98,7 @@ void main() {
       password: 'sample',
       roomNo: '0000',
     );
-    final now = DateTime(2026, 12, 12);
+    final now = DateTime.utc(2026, 12, 12, 4);
     final api = _LoginApi(_schedule(now));
     final service = ScheduleService(
       store: store,
@@ -125,7 +125,7 @@ void main() {
         roomNo: '2620',
       );
 
-      final now = DateTime(2026, 11, 27, 12);
+      final now = DateTime.utc(2026, 11, 27, 4);
       final api = _FakeScheduleApi(_schedule(now));
       final service = ScheduleService(
         store: store,
@@ -153,7 +153,7 @@ void main() {
       password: 'secret',
       roomNo: '2620',
     );
-    final now = DateTime(2026, 11, 27, 12);
+    final now = DateTime.utc(2026, 11, 27, 4);
     await store.saveSchedule(_schedule(now.subtract(const Duration(hours: 2))));
 
     final api = _FakeScheduleApi(_schedule(now));

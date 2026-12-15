@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -27,6 +29,28 @@ class ReleaseHistoryEntry {
   }
 }
 
+enum UpdateRoute {
+  automatic(''),
+  ipv4('v4.gh-proxy.org'),
+  standard('gh-proxy.org'),
+  ipv6('v6.gh-proxy.org'),
+  cdn('cdn.gh-proxy.org');
+
+  const UpdateRoute(this.host);
+  final String host;
+  String get label => this == automatic ? '自动' : host;
+  Iterable<UpdateRoute> get candidates =>
+      this == automatic ? values.skip(1) : [this];
+
+  static UpdateRoute parse(String? host) =>
+      values.firstWhere((route) => route.host == host, orElse: () => automatic);
+
+  Uri asset(String file) => Uri.https(
+    candidates.first.host,
+    '/https://github.com/adnogpu/newclass/releases/download/latest/$file',
+  );
+}
+
 class UpdateInfo {
   const UpdateInfo({
     required this.versionName,
@@ -50,30 +74,74 @@ class UpdateInfo {
 
   double get sizeMb => size <= 0 ? 0 : size / (1024 * 1024);
 
-  String get downloadUrl => UpdateService.proxyDownloadUrl(apk);
+  String get downloadUrl => UpdateRoute.automatic.asset(apk).toString();
 
-  String get directDownloadUrl => UpdateService.directDownloadUrl(apk);
+  Map<String, dynamic> toJson() => {
+    'versionName': versionName,
+    'versionCode': versionCode,
+    'apk': apk,
+    'sha256': sha256,
+    'size': size,
+    'notes': notes,
+    'publishedAt': publishedAt?.toIso8601String(),
+    'history': [
+      for (final e in history) {'versionName': e.versionName, 'notes': e.notes},
+    ],
+  };
+
+  bool samePackage(UpdateInfo other) =>
+      versionCode == other.versionCode &&
+      versionName == other.versionName &&
+      size == other.size &&
+      sha256 == other.sha256;
+
+  String get fullHistory => [
+    for (final entry in _allEntries)
+      '## ${entry.versionName}\n\n${entry.notes}',
+  ].join('\n\n');
+
+  List<ReleaseHistoryEntry> get _allEntries {
+    final entries = [...history];
+    if (notes.isNotEmpty &&
+        !entries.any(
+          (entry) =>
+              UpdateService.compareVersionNames(
+                entry.versionName,
+                versionName,
+              ) ==
+              0,
+        )) {
+      entries.add(ReleaseHistoryEntry(versionName: versionName, notes: notes));
+    }
+    entries.sort(
+      (a, b) => UpdateService.compareVersionNames(b.versionName, a.versionName),
+    );
+    return entries;
+  }
 
   factory UpdateInfo.fromJson(Map<String, dynamic> json) {
-    final apk = '${json['apk'] ?? 'newclass.apk'}';
-    if (!RegExp(r'^[A-Za-z0-9._-]+\.apk$').hasMatch(apk)) {
+    final apk = json['apk'];
+    if (apk != 'newclass.apk') {
       throw const UpdateException('更新包文件名无效');
     }
     final sha = '${json['sha256'] ?? ''}'.toLowerCase();
     if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(sha)) {
       throw const UpdateException('更新包校验值无效');
     }
-    final codeValue = json['versionCode'];
-    final code = codeValue is num
-        ? codeValue.toInt()
-        : int.tryParse('$codeValue');
-    if (code == null || code <= 0) {
+    final name = json['versionName'];
+    final code = int.tryParse('${json['versionCode']}');
+    if (name is! String ||
+        name.trim().isEmpty ||
+        name.length > 100 ||
+        code == null ||
+        code <= 0 ||
+        code > 2147483647) {
       throw const UpdateException('更新版本号无效');
     }
-    final sizeValue = json['size'];
-    final size = sizeValue is num
-        ? sizeValue.toInt()
-        : int.tryParse('$sizeValue') ?? 0;
+    final size = int.tryParse('${json['size']}');
+    if (size == null || size < 4 || size > 1024 * 1024 * 1024) {
+      throw const UpdateException('安装包大小无效');
+    }
     final history = <ReleaseHistoryEntry>[];
     final seenVersions = <String>{};
     final historyValue = json['history'];
@@ -89,7 +157,7 @@ class UpdateInfo {
       }
     }
     return UpdateInfo(
-      versionName: '${json['versionName'] ?? '新版本'}',
+      versionName: name.trim(),
       versionCode: code,
       apk: apk,
       sha256: sha,
@@ -107,16 +175,7 @@ class UpdateInfo {
     final current = currentVersionName.trim();
     if (current.isEmpty) return this;
 
-    final entries = <ReleaseHistoryEntry>[...history];
-    final hasLatest = entries.any(
-      (entry) =>
-          UpdateService.compareVersionNames(entry.versionName, versionName) ==
-          0,
-    );
-    if (!hasLatest && notes.isNotEmpty) {
-      entries.add(ReleaseHistoryEntry(versionName: versionName, notes: notes));
-    }
-    final newer = entries.where((entry) {
+    final newer = _allEntries.where((entry) {
       final afterCurrent = UpdateService.compareVersionNames(
         entry.versionName,
         current,
@@ -128,9 +187,6 @@ class UpdateInfo {
       return afterCurrent > 0 && atOrBeforeLatest <= 0;
     }).toList();
     if (newer.isEmpty) return this;
-    newer.sort(
-      (a, b) => UpdateService.compareVersionNames(b.versionName, a.versionName),
-    );
     final combined = newer.length == 1
         ? newer.single.notes
         : newer
@@ -144,7 +200,7 @@ class UpdateInfo {
       size: size,
       notes: combined,
       publishedAt: publishedAt,
-      history: history,
+      history: _allEntries,
     );
   }
 }
@@ -155,52 +211,78 @@ class UpdateService {
     this.timeout = const Duration(seconds: 15),
   }) : _client = client ?? http.Client();
 
-  static const proxyBase = 'https://v4.gh-proxy.org/';
-  static const repoBase = 'https://github.com/adnogpu/newclass';
-  static const _versionPath = '/releases/download/latest/version.json';
-  static const _downloadPath = '/releases/download/latest/';
   static const _channel = MethodChannel('newclass/native');
-
+  static const _maxMetadata = 1024 * 1024;
   final http.Client _client;
   final Duration timeout;
 
-  static String proxyDownloadUrl(String apk) =>
-      '$proxyBase$repoBase$_downloadPath$apk';
-
-  static String directDownloadUrl(String apk) => '$repoBase$_downloadPath$apk';
-
-  Future<UpdateInfo> fetchLatest() async {
-    final urls = ['$proxyBase$repoBase$_versionPath', '$repoBase$_versionPath'];
-    for (final url in urls) {
-      try {
-        final uri = Uri.parse(url).replace(
+  Future<UpdateInfo> _read(UpdateRoute route, Future<void> abort) async {
+    final uri = route
+        .asset('version.json')
+        .replace(
           queryParameters: {'_t': '${DateTime.now().millisecondsSinceEpoch}'},
         );
-        final response = await _client
-            .get(uri, headers: {'Accept': 'application/json'})
-            .timeout(timeout);
-        if (response.statusCode != 200) continue;
-        final decoded = jsonDecode(utf8.decode(response.bodyBytes));
-        if (decoded is Map) {
-          return UpdateInfo.fromJson(Map<String, dynamic>.from(decoded));
-        }
-      } catch (_) {
-        // Try the next endpoint.
+    final request = http.AbortableRequest('GET', uri, abortTrigger: abort)
+      ..followRedirects = false
+      ..headers.addAll({
+        'Accept': 'application/json',
+        'Cache-Control': 'no-cache',
+      });
+    final response = await _client.send(request);
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in response.stream) {
+      if (response.statusCode != 200 ||
+          bytes.length + chunk.length > _maxMetadata) {
+        throw const UpdateException('更新信息异常');
       }
+      bytes.add(chunk);
     }
-    throw const UpdateException('检查更新失败');
+    return UpdateInfo.fromJson(
+      jsonDecode(utf8.decode(bytes.takeBytes())) as Map<String, dynamic>,
+    );
   }
 
-  Future<UpdateInfo?> check() async {
-    final latest = await fetchLatest();
-    final current = await _currentVersion();
+  Future<UpdateInfo> fetchLatest({
+    UpdateRoute route = UpdateRoute.automatic,
+    int minimumCode = 0,
+    UpdateInfo? cached,
+  }) async {
+    for (final candidate in route.candidates) {
+      final abort = Completer<void>();
+      try {
+        final info = await _read(candidate, abort.future).timeout(timeout);
+        // A proxy may still serve the previous release after assets change.
+        if (info.versionCode < minimumCode ||
+            (cached != null &&
+                (info.versionCode < cached.versionCode ||
+                    (info.versionCode == cached.versionCode &&
+                        !info.samePackage(cached))))) {
+          continue;
+        }
+        return info;
+      } on Object {
+        // A timed-out, malformed or unavailable mirror cannot be trusted.
+      } finally {
+        abort.complete();
+      }
+    }
+    throw UpdateException(
+      route == UpdateRoute.automatic
+          ? '四条线路均未获取到有效更新信息，请稍后重试'
+          : '${route.label} 未获取到有效更新信息，请更换线路',
+    );
+  }
+
+  Future<UpdateInfo?> check({UpdateRoute route = UpdateRoute.automatic}) async {
+    final current = await currentVersion();
+    final latest = await fetchLatest(route: route, minimumCode: current.code);
     if (!isNewer(latest.versionCode, current.code)) return null;
     return latest.forUpgradeFrom(current.name);
   }
 
-  Future<_InstalledVersion> _currentVersion() async {
+  Future<InstalledVersion> currentVersion() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
-      return const _InstalledVersion(0, '');
+      return const InstalledVersion(0, '');
     }
     try {
       final result = await _channel.invokeMapMethod<String, dynamic>(
@@ -210,9 +292,9 @@ class UpdateService {
       final code = codeValue is num
           ? codeValue.toInt()
           : int.tryParse('$codeValue') ?? 0;
-      return _InstalledVersion(code, '${result?['name'] ?? ''}'.trim());
+      return InstalledVersion(code, '${result?['name'] ?? ''}'.trim());
     } catch (_) {
-      return const _InstalledVersion(0, '');
+      throw const UpdateException('无法读取当前应用版本');
     }
   }
 
@@ -246,8 +328,8 @@ class UpdateService {
   void close() => _client.close();
 }
 
-class _InstalledVersion {
-  const _InstalledVersion(this.code, this.name);
+class InstalledVersion {
+  const InstalledVersion(this.code, this.name);
 
   final int code;
   final String name;

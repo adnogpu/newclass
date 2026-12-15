@@ -212,7 +212,7 @@ class _CampusOverview extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
         _CampusSummary(
-          tone: _CampusTone.yellow,
+          tone: _CampusTone.primary,
           title: '剩余电量',
           icon: Icons.bolt_rounded,
           onTap: () => onSelected(CampusTab.electricity),
@@ -223,7 +223,7 @@ class _CampusOverview extends StatelessWidget {
               Text(
                 '${degree.isEmpty ? '—' : degree} 度',
                 style: type.headlineSmall?.copyWith(
-                  color: _CampusTone.yellow.of(context).ink,
+                  color: _CampusTone.primary.of(context).ink,
                 ),
               ),
               Text('最近查询 ${format.format(balance.fetchedAt.toLocal())}'),
@@ -253,7 +253,7 @@ class _CampusOverview extends StatelessWidget {
             final latest = snapshot.data?.firstOrNull;
             final loading = snapshot.connectionState == ConnectionState.waiting;
             return _CampusSummary(
-              tone: _CampusTone.pink,
+              tone: _CampusTone.tertiary,
               title: '外卖柜查询',
               icon: Icons.inventory_2_outlined,
               onTap: () => onSelected(CampusTab.pickup),
@@ -289,7 +289,7 @@ class _CampusIdentity extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
         const _CampusSummary(
-          tone: _CampusTone.cream,
+          tone: _CampusTone.surface,
           title: '打开应用查看身份码',
           icon: Icons.qr_code_rounded,
           details: [Text('需安装对应的 Android 应用')],
@@ -314,42 +314,22 @@ class _CampusIdentity extends StatelessWidget {
 }
 
 enum _CampusTone {
-  cream,
-  yellow,
+  surface,
+  primary,
   neutral,
-  pink,
-  peach;
+  tertiary,
+  secondary;
 
   ({Color panel, Color badge, Color ink}) of(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    Color pair(int light, int night) => Color(dark ? night : light);
-    return switch (this) {
-      cream => (
-        panel: pair(0xFFFFFCF4, 0xFF31281E),
-        badge: pair(0xFFF4E8CF, 0xFF4C3926),
-        ink: pair(0xFF624B2E, 0xFFFFE5BD),
-      ),
-      yellow => (
-        panel: pair(0xFFFFEDB7, 0xFF443618),
-        badge: pair(0xFFFFDA79, 0xFF604A21),
-        ink: pair(0xFF543806, 0xFFFFE5A0),
-      ),
-      neutral => (
-        panel: pair(0xFFF3F0EC, 0xFF322E2A),
-        badge: pair(0xFFE7E1DA, 0xFF484039),
-        ink: pair(0xFF4B433C, 0xFFF0E7DF),
-      ),
-      pink => (
-        panel: pair(0xFFFCBDC4, 0xFF4B2A32),
-        badge: pair(0xFFFFDEE2, 0xFF653845),
-        ink: pair(0xFF652737, 0xFFFFD9E1),
-      ),
-      peach => (
-        panel: pair(0xFFFFE4CE, 0xFF453024),
-        badge: pair(0xFFFBD1AE, 0xFF643E29),
-        ink: pair(0xFF69371B, 0xFFFFDFC7),
-      ),
+    final colors = Theme.of(context).colorScheme;
+    final (panel, ink) = switch (this) {
+      surface => (colors.surfaceContainerLowest, colors.onSurface),
+      primary => (colors.primaryContainer, colors.onPrimaryContainer),
+      neutral => (colors.surfaceContainer, colors.onSurface),
+      tertiary => (colors.tertiaryContainer, colors.onTertiaryContainer),
+      secondary => (colors.secondaryContainer, colors.onSecondaryContainer),
     };
+    return (panel: panel, badge: Color.lerp(panel, ink, .09)!, ink: ink);
   }
 }
 
@@ -474,8 +454,8 @@ class _CampusBadge extends StatelessWidget {
 }
 
 enum _IdentityTarget {
-  pinduoduo('拼多多', Icons.shopping_bag_rounded, _CampusTone.pink),
-  taobao('淘宝', Icons.shopping_cart_rounded, _CampusTone.peach);
+  pinduoduo('拼多多', Icons.shopping_bag_rounded, _CampusTone.tertiary),
+  taobao('淘宝', Icons.shopping_cart_rounded, _CampusTone.secondary);
 
   const _IdentityTarget(this.label, this.icon, this.tone);
 

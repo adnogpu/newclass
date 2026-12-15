@@ -15,7 +15,11 @@ import 'package:newclass/core/widgets/widget_data.dart';
 import 'package:newclass/data/electricity_api.dart';
 import 'package:newclass/data/electricity_service.dart';
 import 'package:newclass/data/schedule_service.dart';
+import 'package:newclass/features/calendar/campus_calendar.dart';
 import 'package:newclass/features/campus/campus_screen.dart';
+import 'package:newclass/features/schedule/home_layout.dart';
+import 'package:newclass/features/schedule/insights.dart';
+import 'package:newclass/features/tasks/tasks.dart';
 import 'package:newclass/features/schedule/schedule_screen.dart';
 import 'package:newclass/features/settings/settings_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -179,6 +183,35 @@ void main() {
     await _tap(tester, _campusTab('pickup'));
     expect(find.text('订单号'), findsOneWidget);
     expect(find.text('查询').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('hidden cards stay reachable before the first school sync', (
+    tester,
+  ) async {
+    final original = homeLayout.value;
+    addTearDown(() => homeLayout.value = original);
+    homeLayout.value = HomeLayout(hidden: HomeModule.values.toSet());
+    await _pumpApp(tester, configured: true);
+    expect(find.text('选择主页内容'), findsOneWidget);
+    for (final (title, page) in [
+      ('作业与待办', TasksPage),
+      ('课表变动', ChangesPage),
+      ('校历与倒计时', CalendarPage),
+      ('自定义今日主页', HomeLayoutPage),
+    ]) {
+      await _tap(tester, find.byTooltip('课表工具'));
+      await _tap(tester, find.text(title));
+      expect(find.byType(page), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+    await _tap(tester, find.text('选择主页内容'));
+    await _tap(tester, find.text('恢复默认'));
+    await _tap(tester, find.text('保存'));
+    expect(find.byType(TasksCard), findsOneWidget);
+    expect(find.byType(CalendarCard), findsOneWidget);
+    expect(find.text('尚未同步课表'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-pickup')), findsNothing);
   });
 
   testWidgets('bottom indicator slides while the campus page enters once', (

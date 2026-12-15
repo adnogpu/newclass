@@ -14,6 +14,12 @@ import '../../core/ui/campus_drawing.dart';
 import '../../data/captcha_ocr.dart';
 import '../../data/schedule_api.dart';
 import '../../data/schedule_service.dart';
+import '../../data/pickup_history.dart';
+import '../calendar/campus_calendar.dart';
+import '../tasks/tasks.dart';
+import '../weather/campus_weather.dart';
+import 'campus_cat.dart';
+import 'home_layout.dart';
 import 'captcha_sheet.dart';
 import 'schedule_tools.dart';
 
@@ -65,10 +71,16 @@ class ScheduleScreen extends StatefulWidget {
   const ScheduleScreen({
     super.key,
     this.showToday = false,
+    this.active = true,
+    this.onPower,
+    this.onPickup,
     this.now = DateTime.now,
   });
 
   final bool showToday;
+  final bool active;
+  final VoidCallback? onPower;
+  final VoidCallback? onPickup;
   final DateTime Function() now;
 
   @override
@@ -193,6 +205,8 @@ class _ScheduleScreenState extends State<ScheduleScreen>
       ScheduleData? data;
       try {
         data = await _scheduleService.trySilentSync();
+      } on SchedulePausedException {
+        rethrow;
       } on ScheduleException catch (error) {
         _snack(error.message);
         return;
@@ -248,6 +262,9 @@ class _ScheduleScreenState extends State<ScheduleScreen>
         succeeded = true;
         _snack('课表已同步');
       }
+    } on SchedulePausedException catch (error) {
+      cancelled = true;
+      _snack(error.message);
     } on LoginException catch (error) {
       _snack(error.message);
     } on ScheduleException catch (error) {
@@ -305,47 +322,44 @@ class _ScheduleScreenState extends State<ScheduleScreen>
   Widget _emptySchedule(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 18),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.surfaceContainerLowest,
-          borderRadius: BorderRadius.circular(26),
-          border: Border.all(color: colors.outlineVariant),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              IconBadge(
-                icon: Icons.event_note_rounded,
-                size: 46,
-                radius: 17,
-                color: colors.onTertiaryContainer,
-                background: colors.tertiaryContainer,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _syncing ? '正在同步课表…' : '尚未同步课表',
-                      style: theme.textTheme.titleMedium,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: colors.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            IconBadge(
+              icon: Icons.event_note_rounded,
+              size: 46,
+              radius: 17,
+              color: colors.onTertiaryContainer,
+              background: colors.tertiaryContainer,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _syncing ? '正在同步课表…' : '尚未同步课表',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  if (!_syncing) ...[
+                    const SizedBox(height: 8),
+                    FilledButton.tonal(
+                      onPressed: _sync,
+                      child: const Text('同步课表'),
                     ),
-                    if (!_syncing) ...[
-                      const SizedBox(height: 8),
-                      FilledButton.tonal(
-                        onPressed: _sync,
-                        child: const Text('同步课表'),
-                      ),
-                    ],
                   ],
-                ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -392,6 +406,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
             _TodayHeader(
               now: now,
               agenda: agenda,
+              active: widget.active,
               sync: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -484,29 +499,38 @@ class _ScheduleScreenState extends State<ScheduleScreen>
               ),
             ),
           Expanded(
-            child: agenda == null
-                ? _emptySchedule(context)
-                : IndexedStack(
-                    index: _showToday ? 0 : 1,
-                    sizing: StackFit.expand,
-                    children: [
-                      _DayAgenda(
-                        key: ValueKey(DateUtils.dateOnly(now)),
-                        agenda: agenda,
-                        onOpen: _showCourse,
-                      ),
-                      ColoredBox(
-                        color: colors.surfaceContainerLowest,
-                        child: _WeekGrid(
-                          start: first,
-                          slots: _slots,
-                          courses: _weekCourses,
-                          onOpen: (course) => _showCourse(course, _week),
-                          now: now,
-                        ),
-                      ),
-                    ],
+            child: IndexedStack(
+              index: _showToday ? 0 : 1,
+              sizing: StackFit.expand,
+              children: [
+                _DayAgenda(
+                  key: ValueKey(DateUtils.dateOnly(now)),
+                  agenda: agenda,
+                  active: _showToday && widget.active,
+                  now: now,
+                  onPower: widget.onPower,
+                  onPickup: widget.onPickup,
+                  empty: agenda == null ? _emptySchedule(context) : null,
+                  onOpen: _showCourse,
+                ),
+                if (agenda == null)
+                  SingleChildScrollView(
+                    padding: const EdgeInsets.all(20),
+                    child: _emptySchedule(context),
+                  )
+                else
+                  ColoredBox(
+                    color: colors.surfaceContainerLowest,
+                    child: _WeekGrid(
+                      start: first,
+                      slots: _slots,
+                      courses: _weekCourses,
+                      onOpen: (course) => _showCourse(course, _week),
+                      now: now,
+                    ),
                   ),
+              ],
+            ),
           ),
         ],
       ),

@@ -9,9 +9,7 @@ class _PickupEmptyCard extends StatelessWidget {
     final scheme = theme.colorScheme;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: scheme.brightness == Brightness.light
-            ? const Color(0xFFFFEED5)
-            : scheme.surfaceContainerLow,
+        color: scheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(22),
       ),
       child: Padding(
@@ -190,12 +188,7 @@ class _PickupTicket extends StatelessWidget {
       color: scheme.onSurfaceVariant,
     );
     return Material(
-      color: scheme.brightness == Brightness.light
-          ? const Color(0xFFFCE0DC)
-          : Color.alphaBlend(
-              scheme.tertiary.withValues(alpha: .12),
-              scheme.surface,
-            ),
+      color: Color.lerp(scheme.surface, scheme.tertiaryContainer, .7),
       borderRadius: BorderRadius.circular(22),
       clipBehavior: Clip.antiAlias,
       child: Column(

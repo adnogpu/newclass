@@ -161,6 +161,17 @@ class _CourseDetails extends StatelessWidget {
                   ),
                 ),
             const SizedBox(height: 22),
+            if (context.watch<SettingsStore>().schedule?.courses.contains(
+                  course,
+                ) ==
+                true) ...[
+              FilledButton.icon(
+                onPressed: () => openCourseTask(context, course),
+                icon: const Icon(Icons.add_task_rounded),
+                label: const Text('添加作业'),
+              ),
+              const SizedBox(height: 12),
+            ],
             CourseActions(course: course, week: week),
           ],
         ),

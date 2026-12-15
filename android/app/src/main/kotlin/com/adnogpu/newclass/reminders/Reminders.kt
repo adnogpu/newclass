@@ -5,12 +5,20 @@ import android.net.Uri
 import es.antonborri.home_widget.HomeWidgetPlugin
 import java.math.BigDecimal
 import java.security.MessageDigest
+import java.time.Instant
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Base64
 
 /** Shared by the foreground and background Flutter engines and the system broadcast receiver. */
 object Reminders {
     private const val ARMED = "armed"
+    private const val TASKS_ARMED = "tasks.armed"
+    private const val TASKS_SENT = "tasks.sent"
+    private const val TASKS_SHOWN = "tasks.shown"
+    private const val LIVE_EVENT = "live.event"
+    private const val LIVE_RENDER = "live.render"
+    private const val DISMISSED = "live.dismissed"
     private const val POWER_KEY = "power."
 
     private fun settings(context: Context) = context.getSharedPreferences("reminder_options", Context.MODE_PRIVATE)
@@ -36,12 +44,10 @@ object Reminders {
             .putString("thresholds", options.thresholds.joinToString(","))
             .putBoolean("forecast", options.forecast)
             .putBoolean("pickup", options.pickup)
+            .putBoolean("live", options.live)
+            .putBoolean("changes", options.changes)
             .apply()
-        if (old.course && !options.course) {
-            CourseTimer.replace(context, null)
-            state(context).edit().remove(ARMED).apply()
-            SilentNotifications.cancel(context, SilentNotifications.COURSE)
-        }
+        if (old.changes && !options.changes) SilentNotifications.cancel(context, SilentNotifications.CHANGES)
         if (old.power && !options.power) clearPower(context)
         if (old.pickup && !options.pickup) SilentNotifications.cancel(context, SilentNotifications.PICKUP)
         return options.asMap()
@@ -54,6 +60,8 @@ object Reminders {
             "channelEnabled" to access.channelEnabled, "channelSilent" to access.channelSilent,
             "canNotify" to access.canNotify, "channelId" to SilentNotifications.CHANNEL,
             "exact" to CourseTimer.exact(context),
+            "promoted" to (access.canNotify && SilentNotifications.canPromote(context)),
+            "taskReminders" to state(context).getBoolean(TASKS_ARMED, false),
         )
     }
 
@@ -67,16 +75,18 @@ object Reminders {
     fun refreshSchedule(context: Context): Boolean {
         val options = config(context)
         val now = ZonedDateTime.now()
-        val plan = if (options.course) runCatching {
+        val plan = if (options.course || options.live) runCatching {
             val raw = HomeWidgetPlugin.getData(context).getString("today_schedule_json", null)
-            coursePlan(raw, now, options.minutes)
+            coursePlan(raw, now, options.minutes.takeIf { options.course }, options.live)
         }.getOrDefault(CoursePlan()) else CoursePlan()
-        val armed = CourseTimer.replace(context, plan.nextAt)
+        val dismissed = state(context).getString(DISMISSED, null)?.split(',').orEmpty().toSet()
+        val due = plan.due.associateWith { it.uri() }.filterValues { digest(it.toString()) !in dismissed }
+        SilentNotifications.cancel(context, SilentNotifications.COURSE,
+            due.values.mapTo(mutableSetOf()) { SilentNotifications.COURSE + digest(it.toString()) })
+        val progressAt = refreshLive(context, plan.current, now, dismissed)
+        val armed = CourseTimer.replace(context, listOfNotNull(plan.nextAt, progressAt).minOrNull())
         state(context).edit().putBoolean(ARMED, armed).apply()
-        for (course in plan.due) {
-            val builder = Uri.parse("newclass://schedule").buildUpon()
-            for ((key, value) in course.parameters()) builder.appendQueryParameter(key, value)
-            val uri = builder.build()
+        for ((course, uri) in due) {
             val remaining = course.startsAt.toInstant().toEpochMilli() - System.currentTimeMillis()
             if (remaining <= 0L) continue
             val details = listOf(course.startsAt.toLocalTime().toString(), course.room, course.teacher)
@@ -84,6 +94,105 @@ object Reminders {
             postOnce(context, SilentNotifications.COURSE, uri.toString(), uri, course.name, details, remaining)
         }
         return armed
+    }
+
+    private fun CourseAlarm.uri(): Uri {
+        val builder = Uri.parse("newclass://schedule").buildUpon()
+        for ((key, value) in parameters()) builder.appendQueryParameter(key, value)
+        return builder.build()
+    }
+
+    @Synchronized
+    internal fun dismissed(context: Context, event: String) {
+        val prefs = state(context)
+        val recent = prefs.getString(DISMISSED, null)?.split(',').orEmpty()
+        prefs.edit().putString(DISMISSED, (recent + event).takeLast(32).joinToString(",")).apply()
+        if (prefs.getString(LIVE_EVENT, null) == event) SilentNotifications.cancel(context, SilentNotifications.LIVE)
+    }
+
+    private fun refreshLive(
+        context: Context,
+        live: LiveCourse?,
+        now: ZonedDateTime,
+        dismissed: Set<String>,
+    ): Long? {
+        val prefs = state(context)
+        val previous = prefs.getString(LIVE_EVENT, null)
+        fun clear() {
+            if (previous != null) {
+                SilentNotifications.cancel(context, SilentNotifications.LIVE)
+                prefs.edit().remove(LIVE_EVENT).remove(LIVE_RENDER).apply()
+            }
+        }
+        if (live == null || !SilentNotifications.access(context).canNotify) {
+            clear()
+            return null
+        }
+        val uri = live.course.uri()
+        val event = digest(uri.toString())
+        if (event in dismissed) {
+            clear()
+            return null
+        }
+        val render = digest("$live|${live.progress(now)}|${SilentNotifications.canPromote(context)}")
+        if (previous == event && SilentNotifications.isActive(context, SilentNotifications.LIVE) &&
+            prefs.getString(LIVE_RENDER, null) == render) return live.nextProgress(now)
+        if (!SilentNotifications.postLive(context, event, uri, live, now)) {
+            clear()
+            return null
+        }
+        prefs.edit().putString(LIVE_EVENT, event).putString(LIVE_RENDER, render).apply()
+        return live.nextProgress(now)
+    }
+
+    @Synchronized
+    internal fun onTasksAlarm(context: Context) {
+        if (state(context).getBoolean(TASKS_ARMED, false)) refreshTasks(context)
+    }
+
+    @Synchronized
+    fun refreshTasks(context: Context): Boolean {
+        val now = ZonedDateTime.now()
+        val plan = runCatching {
+            taskPlan(HomeWidgetPlugin.getData(context).getString("planner_tasks", null), now)
+        }.getOrDefault(TaskPlan())
+        val armed = CourseTimer.replace(context, plan.nextAt, CourseTimer.TASKS)
+        val prefs = state(context)
+        val edit = prefs.edit().putBoolean(TASKS_ARMED, armed)
+        // An edit invalidates the displayed text, but renaming a task must not re-alert it.
+        fun TaskAlarm.version() = digest(toString())
+        fun TaskAlarm.event() = digest("$id|$remind")
+        val shown = prefs.getStringSet(TASKS_SHOWN, null).orEmpty()
+        if (shown.isNotEmpty() && !plan.current.map { it.version() }.containsAll(shown)) {
+            SilentNotifications.cancel(context, SilentNotifications.TASK)
+            edit.remove(TASKS_SHOWN)
+        }
+        val sent = prefs.getStringSet(TASKS_SENT, null).orEmpty()
+        val time = System.currentTimeMillis()
+        val due = plan.current.filter { it.isDue(time) && it.event() !in sent }
+        if (due.isNotEmpty()) {
+            val first = due.first()
+            val deadline = Instant.ofEpochMilli(first.due).atZone(now.zone)
+                .format(DateTimeFormatter.ofPattern("M月d日 HH:mm"))
+            val title = if (due.size == 1) first.title else "${due.size} 项待办提醒"
+            val body = if (due.size == 1) "$deadline 截止" else due.take(4).joinToString("、") { it.title }
+            val timeout = due.minOf { it.expires } - System.currentTimeMillis()
+            if (timeout > 0 && SilentNotifications.post(context, SilentNotifications.TASK,
+                    Uri.parse("newclass://tasks"), title, body, timeout)) {
+                edit.putStringSet(TASKS_SHOWN, due.mapTo(mutableSetOf()) { it.version() })
+                edit.putStringSet(TASKS_SENT, (sent + due.map { it.event() })
+                    .intersect(plan.current.map { it.event() }.toSet()))
+            }
+        }
+        edit.apply()
+        return armed
+    }
+
+    @Synchronized
+    fun changes(context: Context, count: Int): Boolean {
+        if (count <= 0 || !config(context).changes) return false
+        return SilentNotifications.post(context, SilentNotifications.CHANGES, Uri.parse("newclass://changes"),
+            "课表有 $count 处变动", "点击查看课程变动详情")
     }
 
     @Synchronized
@@ -132,7 +241,10 @@ object Reminders {
         val prefs = state(context)
         val recent = prefs.getString(category, null)?.split(',').orEmpty()
         if (key != null && key in recent) return false
-        if (!SilentNotifications.post(context, category + key.orEmpty(), uri, title, body, timeout)) return false
+        val dismiss = if (category == SilentNotifications.COURSE && key != null) {
+            SilentNotifications.dismissIntent(context, key, System.currentTimeMillis() + timeout)
+        } else null
+        if (!SilentNotifications.post(context, category + key.orEmpty(), uri, title, body, timeout, dismiss)) return false
         if (key != null) {
             prefs.edit().putString(category, (recent + key).takeLast(64).joinToString(",")).apply()
         }
@@ -155,6 +267,7 @@ object Reminders {
     fun cancelAll(context: Context) {
         state(context).edit().clear().apply()
         CourseTimer.replace(context, null)
+        CourseTimer.replace(context, null, CourseTimer.TASKS)
         SilentNotifications.cancel(context, "newclass.reminders.")
     }
 }

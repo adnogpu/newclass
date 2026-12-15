@@ -9,23 +9,24 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
-import androidx.core.content.FileProvider
+import com.adnogpu.newclass.update.UpdateJobs
 import com.adnogpu.newclass.widget.TodayScheduleWidgetProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import java.io.File
 import java.util.ArrayDeque
 
 class MainActivity : FlutterActivity() {
     private val permissionIntents = ArrayDeque<Intent>()
     private val permissionRequestCode = 2001
+    private val taskImages = TaskImages()
 
     override fun onResume() {
         super.onResume()
         // Reconcile missed midnight/end-of-lesson alarms without a network sync.
         sendBroadcast(TodayScheduleWidgetProvider.refreshIntent(this))
         Reminders.refreshSchedule(this)
+        Reminders.refreshTasks(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -54,14 +55,8 @@ class MainActivity : FlutterActivity() {
                             )
                         }
                     }
-                    "installApk" -> {
-                        val path = call.argument<String>("path")
-                        if (path.isNullOrBlank()) {
-                            result.error("bad_args", "missing path", null)
-                        } else {
-                            installApk(path, result)
-                        }
-                    }
+                    "updateStatus", "startUpdate", "cancelUpdate", "clearUpdate", "installApk" ->
+                        UpdateJobs.handle(this, call, result)
                     "appVersion" -> {
                         try {
                             val info = packageManager.getPackageInfo(packageName, 0)
@@ -82,6 +77,16 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "openCampusIdentity", "pinCampusIdentity" -> CampusShortcuts.handle(this, call, result)
+                    "backgroundDiagnostics", "openDiagnosticSettings" -> BackgroundDiagnostics.handle(this, call, result)
+                    "pickTaskImage" -> taskImages.pick(this, result)
+                    "openWeatherSource" -> {
+                        val url = if (call.argument<Boolean>("license") == true)
+                            "https://creativecommons.org/licenses/by/4.0/" else "https://open-meteo.com/"
+                        result.success(runCatching {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            true
+                        }.getOrDefault(false))
+                    }
                     "saveExport" -> saveExport(call.argument("name"), call.argument("bytes"), result)
                     "requestNotifications" -> requestNotifications(result)
                     "notificationSettings" -> {
@@ -207,7 +212,9 @@ class MainActivity : FlutterActivity() {
         data: Intent?,
     ) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 2004) {
+        if (requestCode == TaskImages.REQUEST) {
+            taskImages.finish(this, if (resultCode == RESULT_OK) data?.data else null)
+        } else if (requestCode == 2004) {
             val (bytes, result) = exportRequest ?: return
             exportRequest = null
             val uri = data?.data
@@ -222,35 +229,6 @@ class MainActivity : FlutterActivity() {
             }.start()
         } else if (requestCode == permissionRequestCode) {
             launchNextPermission()
-        }
-    }
-
-    private fun installApk(path: String, result: MethodChannel.Result) {
-        try {
-            val file = File(path).canonicalFile
-            val cacheRoot = cacheDir.canonicalFile
-            if (!file.path.startsWith(cacheRoot.path + File.separator)) {
-                throw IllegalArgumentException("invalid path")
-            }
-            if (!file.exists()) {
-                throw IllegalArgumentException("file missing")
-            }
-            val uri = FileProvider.getUriForFile(
-                this,
-                "$packageName.fileprovider",
-                file,
-            )
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_ACTIVITY_NEW_TASK,
-                )
-            }
-            startActivity(intent)
-            result.success(true)
-        } catch (error: Exception) {
-            result.error("install_failed", error.message, null)
         }
     }
 

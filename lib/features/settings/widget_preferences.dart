@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/widgets/widget_bridge.dart';
 import '../../core/widgets/widget_data.dart';
+import '../../theme/appearance.dart';
+import '../../theme/palette.dart';
 
 const _combined = 'CombinedWidgetProvider';
 const _prefix = '${WidgetPublisher.androidPackage}.widget';
@@ -11,19 +13,128 @@ const _paletteKey = 'widget_palette';
 const _opacityKey = 'widget_opacity';
 const _tomorrowKey = 'widget_show_tomorrow';
 
-enum _Palette {
-  system('跟随系统', 0xfffffcf3, 0xffffe6b4, 0xff412c20, 0xff994617),
-  cream('奶油', 0xfffffcf3, 0xffffe6b4, 0xff412c20, 0xff994617),
-  mint('薄荷', 0xfff1fbf6, 0xffc8f0dd, 0xff143b32, 0xff07694f),
-  sakura('樱花', 0xfffff6f8, 0xffffd9e3, 0xff492432, 0xff9c305c),
-  dark('深色', 0xff31291f, 0xff503923, 0xfffff3df, 0xffffa958);
+// Store color and mode together so a launcher refresh never sees a partial
+// selection. Legacy unprefixed names are fixed light colors, 'dark' is cream.
+({AppPalette? palette, ThemeMode mode}) _readPalette(String? key) {
+  if (key == 'dark') return (palette: AppPalette.cream, mode: ThemeMode.dark);
+  final parts = key?.split(':');
+  return switch (parts) {
+    ['auto', final name] => (
+      palette: AppPalette.lookup(name),
+      mode: ThemeMode.system,
+    ),
+    ['dark', final name] => (
+      palette: AppPalette.lookup(name),
+      mode: ThemeMode.dark,
+    ),
+    _ => (palette: AppPalette.lookup(key), mode: ThemeMode.light),
+  };
+}
 
-  const _Palette(this.label, this.paper, this.header, this.ink, this.accent);
-  final String label;
-  final int paper;
-  final int header;
-  final int ink;
-  final int accent;
+typedef WidgetPreviewColors = ({
+  Color paper,
+  Color header,
+  Color ink,
+  Color accent,
+  Color muted,
+  String label,
+  Brightness brightness,
+  int opacity,
+  bool original,
+});
+
+extension WidgetWallpaper on WidgetPreviewColors {
+  LinearGradient get wallpaper => LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: brightness == Brightness.dark
+        ? const [Color(0xff304355), Color(0xff56435c)]
+        : const [Color(0xffb4d4dc), Color(0xffead5c5)],
+  );
+}
+
+typedef _Look = ({AppPalette? palette, ThemeMode mode, int opacity});
+final _look = ValueNotifier<_Look>((
+  palette: null,
+  mode: ThemeMode.light,
+  opacity: 100,
+));
+
+Brightness _brightness(BuildContext context, _Look look) =>
+    switch (look.palette == null ? ThemeMode.system : look.mode) {
+      ThemeMode.system => MediaQuery.platformBrightnessOf(context),
+      ThemeMode.light => Brightness.light,
+      ThemeMode.dark => Brightness.dark,
+    };
+
+Future<void>? _loading;
+Future<void> _loadLook() =>
+    _loading ??= _readLook().whenComplete(() => _loading = null);
+
+Future<void> _readLook() async {
+  final previous = _look.value;
+  try {
+    final (key, opacity) = await (
+      HomeWidget.getWidgetData<String>(_paletteKey),
+      HomeWidget.getWidgetData<int>(_opacityKey),
+    ).wait;
+    if (_look.value != previous) return;
+    final saved = _readPalette(key);
+    _look.value = (
+      palette: saved.palette,
+      mode: saved.mode,
+      opacity: (opacity ?? 100).clamp(0, 100),
+    );
+  } catch (_) {
+    // Preview the default when the launcher plugin is unavailable.
+  }
+}
+
+/// The individual previews can enter the viewport before WidgetPreferences.
+class WidgetPreviewBuilder extends StatefulWidget {
+  const WidgetPreviewBuilder({super.key, required this.builder});
+  final Widget Function(BuildContext context, WidgetPreviewColors colors)
+  builder;
+
+  @override
+  State<WidgetPreviewBuilder> createState() => _WidgetPreviewBuilderState();
+}
+
+class _WidgetPreviewBuilderState extends State<WidgetPreviewBuilder> {
+  @override
+  void initState() {
+    super.initState();
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) _loadLook();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([_look, appPalette]),
+    builder: (context, _) {
+      final look = _look.value;
+      final brightness = _brightness(context, look);
+      final palette =
+          look.palette ??
+          AppPalette.lookup(appPalette.value) ??
+          AppPalette.cream;
+      final colors = palette.colors(brightness);
+      final alpha = look.opacity * 255 ~/ 100;
+      return widget.builder(context, (
+        paper: colors.paper.withAlpha(alpha),
+        header: colors.header.withAlpha(alpha),
+        ink: colors.ink,
+        muted: colors.muted,
+        accent: colors.accent,
+        label: palette.label,
+        brightness: brightness,
+        opacity: look.opacity,
+        original:
+            look.palette == null &&
+            palette == AppPalette.cream &&
+            look.opacity == 100,
+      ));
+    },
+  );
 }
 
 class WidgetPreferences extends StatefulWidget {
@@ -34,8 +145,9 @@ class WidgetPreferences extends StatefulWidget {
 }
 
 class _WidgetPreferencesState extends State<WidgetPreferences> {
-  _Palette _palette = _Palette.system;
-  int _opacity = 100;
+  AppPalette? get _palette => _look.value.palette;
+  ThemeMode get _mode => _look.value.mode;
+  int get _opacity => _look.value.opacity;
   bool _tomorrow = true;
   bool _ready = false;
 
@@ -50,18 +162,12 @@ class _WidgetPreferencesState extends State<WidgetPreferences> {
 
   Future<void> _load() async {
     try {
-      final (name, opacity, tomorrow) = await (
-        HomeWidget.getWidgetData<String>(_paletteKey),
-        HomeWidget.getWidgetData<int>(_opacityKey),
+      final (_, tomorrow) = await (
+        _loadLook(),
         HomeWidget.getWidgetData<bool>(_tomorrowKey),
       ).wait;
       if (!mounted) return;
       setState(() {
-        _palette = _Palette.values.firstWhere(
-          (p) => p.name == name,
-          orElse: () => _Palette.system,
-        );
-        _opacity = (opacity ?? 100).clamp(0, 100);
         _tomorrow = tomorrow ?? true;
         _ready = true;
       });
@@ -76,23 +182,27 @@ class _WidgetPreferencesState extends State<WidgetPreferences> {
       if (await HomeWidget.saveWidgetData<T>(key, value) != true) {
         throw StateError('无法保存桌面组件设置');
       }
-      await Future.wait([
-        for (final provider in [
-          WidgetPublisher.scheduleProvider,
-          WidgetPublisher.electricityProvider,
-          _combined,
-        ])
-          HomeWidget.updateWidget(
-            androidName: provider,
-            qualifiedAndroidName: '$_prefix.$provider',
-          ),
-      ]);
+      await refreshAppearanceWidgets();
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('组件设置未能生效，请重试')));
       await _load();
     }
+  }
+
+  void _select(AppPalette? palette, ThemeMode mode) {
+    setState(() {
+      _look.value = (palette: palette, mode: mode, opacity: _opacity);
+    });
+    final key = palette == null
+        ? 'system'
+        : switch (mode) {
+            ThemeMode.light => palette.name,
+            ThemeMode.dark => 'dark:${palette.name}',
+            ThemeMode.system => 'auto:${palette.name}',
+          };
+    _save(_paletteKey, key);
   }
 
   Future<void> _pin() async {
@@ -117,11 +227,7 @@ class _WidgetPreferencesState extends State<WidgetPreferences> {
     if (!_android) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final preview =
-        _palette == _Palette.system &&
-            MediaQuery.platformBrightnessOf(context) == Brightness.dark
-        ? _Palette.dark
-        : _palette;
+    final brightness = _brightness(context, _look.value);
     return Material(
       color: scheme.surfaceContainerLowest,
       shape: RoundedRectangleBorder(
@@ -135,10 +241,9 @@ class _WidgetPreferencesState extends State<WidgetPreferences> {
           children: [
             Text('校园综合 · 4×2', style: theme.textTheme.titleSmall),
             const SizedBox(height: 8),
-            _CombinedPreview(
-              palette: preview,
-              opacity: _opacity,
-              tomorrow: _tomorrow,
+            WidgetPreviewBuilder(
+              builder: (context, colors) =>
+                  _CombinedPreview(colors: colors, tomorrow: _tomorrow),
             ),
             const SizedBox(height: 6),
             FilledButton.tonalIcon(
@@ -152,23 +257,41 @@ class _WidgetPreferencesState extends State<WidgetPreferences> {
             Wrap(
               spacing: 6,
               children: [
-                for (final p in _Palette.values)
+                ChoiceChip(
+                  selected: _palette == null,
+                  label: const Text('跟随应用'),
+                  avatar: const Icon(Icons.palette_outlined, size: 18),
+                  onSelected: !_ready ? null : (_) => _select(null, _mode),
+                ),
+                for (final p in AppPalette.values)
                   ChoiceChip(
                     selected: _palette == p,
-                    label: Text(p.label),
-                    avatar: p == _Palette.system
-                        ? const Icon(Icons.brightness_auto_outlined, size: 18)
-                        : CircleAvatar(backgroundColor: Color(p.header)),
-                    onSelected: !_ready
-                        ? null
-                        : (selected) {
-                            if (!selected) return;
-                            setState(() => _palette = p);
-                            _save(_paletteKey, p.name);
-                          },
+                    label: Text(p.shortLabel),
+                    avatar: CircleAvatar(
+                      backgroundColor: p.colors(brightness).accent,
+                    ),
+                    onSelected: !_ready ? null : (_) => _select(p, _mode),
                   ),
               ],
             ),
+            if (_palette != null)
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (final (mode, label) in const [
+                    (ThemeMode.light, '浅色'),
+                    (ThemeMode.dark, '深色'),
+                    (ThemeMode.system, '跟随系统'),
+                  ])
+                    ChoiceChip(
+                      selected: _mode == mode,
+                      label: Text(label),
+                      onSelected: !_ready
+                          ? null
+                          : (_) => _select(_palette, mode),
+                    ),
+                ],
+              ),
             const SizedBox(height: 6),
             Text('背景透明度 · ${100 - _opacity}%'),
             Slider(
@@ -179,7 +302,13 @@ class _WidgetPreferencesState extends State<WidgetPreferences> {
               onChanged: !_ready
                   ? null
                   : (value) {
-                      setState(() => _opacity = 100 - value.round());
+                      setState(() {
+                        _look.value = (
+                          palette: _palette,
+                          mode: _mode,
+                          opacity: 100 - value.round(),
+                        );
+                      });
                     },
               onChangeEnd: (value) => _save(_opacityKey, 100 - value.round()),
             ),
@@ -203,23 +332,19 @@ class _WidgetPreferencesState extends State<WidgetPreferences> {
 }
 
 class _CombinedPreview extends StatelessWidget {
-  const _CombinedPreview({
-    required this.palette,
-    required this.opacity,
-    required this.tomorrow,
-  });
+  const _CombinedPreview({required this.colors, required this.tomorrow});
 
-  final _Palette palette;
-  final int opacity;
+  final WidgetPreviewColors colors;
   final bool tomorrow;
 
   @override
   Widget build(BuildContext context) {
-    final paper = Color(palette.paper).withValues(alpha: opacity / 100);
-    final header = Color(palette.header).withValues(alpha: opacity / 100);
-    final accent = Color(palette.accent);
-    final ink = Color(palette.ink);
-    final dark = palette == _Palette.dark;
+    final paper = colors.paper;
+    final header = colors.header;
+    final accent = colors.accent;
+    final ink = colors.ink;
+    final muted = TextStyle(color: colors.muted);
+    final dark = colors.brightness == Brightness.dark;
     Widget panel(List<Widget> children) => Material(
       color: paper,
       borderRadius: BorderRadius.circular(22),
@@ -234,18 +359,13 @@ class _CombinedPreview extends StatelessWidget {
     );
     const bold = TextStyle(fontWeight: FontWeight.bold, fontSize: 15);
     return Semantics(
-      label: '校园综合组件示例，${palette.label}配色，背景透明度 ${100 - opacity}%',
+      label:
+          '校园综合组件示例，${colors.label}配色，${dark ? '深色' : '浅色'}，背景透明度 ${100 - colors.opacity}%',
       excludeSemantics: true,
       child: DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(16),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: dark
-                ? const [Color(0xff304355), Color(0xff625167)]
-                : const [Color(0xffb4d4dc), Color(0xffead5c5)],
-          ),
+          gradient: colors.wallpaper,
         ),
         child: Padding(
           padding: const EdgeInsets.all(10),
@@ -317,9 +437,9 @@ class _CombinedPreview extends StatelessWidget {
                             ],
                           ),
                         ),
-                        const Padding(
-                          padding: EdgeInsets.fromLTRB(12, 4, 0, 0),
-                          child: Text('12:10 同步'),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 4, 0, 0),
+                          child: Text('12:10 同步', style: muted),
                         ),
                       ]),
                     ),
@@ -363,9 +483,9 @@ class _CombinedPreview extends StatelessWidget {
                             ),
                           ),
                         ),
-                        const Padding(
-                          padding: EdgeInsets.fromLTRB(12, 2, 0, 5),
-                          child: Text('12:10 查询'),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 2, 0, 5),
+                          child: Text('12:10 查询', style: muted),
                         ),
                         const Padding(
                           padding: EdgeInsets.only(left: 12),

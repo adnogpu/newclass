@@ -26,9 +26,8 @@ class ElectricitySummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final light = scheme.brightness == Brightness.light;
-    final paper = light ? const Color(0xFFFCBDC4) : scheme.tertiaryContainer;
-    final ink = light ? const Color(0xFF492630) : scheme.onTertiaryContainer;
+    final paper = scheme.tertiaryContainer;
+    final ink = scheme.onTertiaryContainer;
     final degree = balance?.displayDegree ?? '';
     final roomName = room?.displayName ?? '';
     return Column(

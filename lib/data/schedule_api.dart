@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import '../core/models/schedule_data.dart';
 import '../core/schedule/schedule_parser.dart';
+import '../core/schedule/sync_window.dart';
 import 'cas_crypto.dart';
 import 'cookie_session.dart';
 
@@ -16,6 +17,10 @@ class ScheduleException implements Exception {
 
   @override
   String toString() => message;
+}
+
+class SchedulePausedException extends ScheduleException {
+  const SchedulePausedException() : super(ScheduleWindow.message);
 }
 
 class ScheduleNetworkException extends ScheduleException {
@@ -42,7 +47,15 @@ class CaptchaChallenge {
 }
 
 class ScheduleApi {
-  ScheduleApi({CookieSession? session}) : session = session ?? CookieSession();
+  ScheduleApi({
+    CookieSession? session,
+    DateTime Function() clock = DateTime.now,
+  }) : session = session ?? CookieSession() {
+    // A login or redirect chain can straddle the start of the night window.
+    this.session.beforeSend = () {
+      if (ScheduleWindow.paused(clock())) throw const SchedulePausedException();
+    };
+  }
 
   static const casBase = 'https://cas.nustti.edu.cn';
   static const jwBase = 'https://jwgl.nustti.edu.cn';
@@ -96,10 +109,7 @@ class ScheduleApi {
       }
       final comma = content.indexOf(',');
       final base64Part = comma >= 0 ? content.substring(comma + 1) : content;
-      return CaptchaChallenge(
-        uid: uid,
-        imageBytes: base64Decode(base64Part),
-      );
+      return CaptchaChallenge(uid: uid, imageBytes: base64Decode(base64Part));
     } on ScheduleException {
       rethrow;
     } on TimeoutException {
@@ -157,12 +167,8 @@ class ScheduleApi {
           throw const LoginException('密码错误，请检查后重试');
         }
         final meta = decoded['meta'];
-        final message = meta is Map
-            ? '${meta['message'] ?? ''}'
-            : '';
-        throw LoginException(
-          message.isEmpty ? '登录失败，请稍后重试' : message,
-        );
+        final message = meta is Map ? '${meta['message'] ?? ''}' : '';
+        throw LoginException(message.isEmpty ? '登录失败，请稍后重试' : message);
       }
 
       await _ssoToJw();
@@ -183,10 +189,7 @@ class ScheduleApi {
       if (response.statusCode >= 400) {
         throw const ScheduleException('课表请求失败');
       }
-      final html = utf8.decode(
-        response.bodyBytes,
-        allowMalformed: true,
-      );
+      final html = utf8.decode(response.bodyBytes, allowMalformed: true);
       if (!html.contains('kbtable')) {
         if (html.contains('lyuapServer') ||
             html.contains('login') ||
@@ -217,9 +220,8 @@ class ScheduleApi {
     final location = response.headers['location'] ?? '';
     final match =
         RegExp(r'ST-[A-Za-z0-9._-]+').firstMatch(location) ??
-        RegExp(r'ST-[A-Za-z0-9._-]+').firstMatch(
-          utf8.decode(response.bodyBytes, allowMalformed: true),
-        );
+        RegExp(r'ST-[A-Za-z0-9._-]+')
+            .firstMatch(utf8.decode(response.bodyBytes, allowMalformed: true));
     if (match == null) {
       throw const LoginException('换取登录票据失败');
     }
@@ -245,6 +247,8 @@ class ScheduleApi {
       final response = await session.get(Uri.parse('$casBase/'));
       final date = parseHttpDate(response.headers['date']);
       if (date != null) return date.millisecondsSinceEpoch;
+    } on SchedulePausedException {
+      rethrow;
     } catch (_) {}
     return DateTime.now().millisecondsSinceEpoch;
   }

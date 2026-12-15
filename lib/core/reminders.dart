@@ -58,6 +58,8 @@ abstract final class Reminders {
   }
 
   static Future<bool> schedule() => _send('schedule');
+  static Future<bool> refreshTasks() => _send('tasks');
+  static Future<bool> changes(int count) => _send('changes', count);
   static Future<bool> notifyPickup() => _send('pickup');
   static Future<void> clearPower() async {
     await _send('clearPower');

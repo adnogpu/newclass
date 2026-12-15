@@ -17,12 +17,14 @@ class CookieSession {
   final Map<String, Map<String, String>> _cookies = {};
 
   Uri? lastUri;
+  void Function()? beforeSend;
 
   void close() => _client.close();
 
   Map<String, dynamic> exportCookies() => {
     for (final entry in _cookies.entries)
-      if (entry.value.isNotEmpty) entry.key: Map<String, String>.from(entry.value),
+      if (entry.value.isNotEmpty)
+        entry.key: Map<String, String>.from(entry.value),
   };
 
   void importCookies(Map<String, dynamic> data) {
@@ -45,12 +47,7 @@ class CookieSession {
     Uri uri, {
     Map<String, String>? headers,
     bool followRedirects = true,
-  }) => request(
-    'GET',
-    uri,
-    headers: headers,
-    followRedirects: followRedirects,
-  );
+  }) => request('GET', uri, headers: headers, followRedirects: followRedirects);
 
   Future<http.Response> post(
     Uri uri, {
@@ -96,6 +93,7 @@ class CookieSession {
         request.bodyFields = currentForm;
       }
 
+      beforeSend?.call();
       final streamed = await _client.send(request).timeout(timeout);
       final bytes = await streamed.stream.toBytes().timeout(timeout);
       _captureCookies(

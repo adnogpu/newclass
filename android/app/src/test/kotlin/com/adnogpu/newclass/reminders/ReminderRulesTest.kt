@@ -15,7 +15,8 @@ class ReminderRulesTest {
     fun defaultsAreOptInAndPartialChangesPreserveOtherSwitches() {
         assertEquals(
             mapOf("course" to false, "minutes" to 10, "power" to false,
-                "thresholds" to listOf(30, 15, 8), "forecast" to false, "pickup" to false),
+                "thresholds" to listOf(30, 15, 8), "forecast" to false, "pickup" to false,
+                "live" to false, "changes" to false),
             ReminderConfig().asMap(),
         )
         val configured = power.updated(mapOf(
@@ -23,6 +24,9 @@ class ReminderRulesTest {
         ))
         assertEquals(power.copy(minutes = 15, thresholds = listOf(20, 5), pickup = true), configured)
         assertEquals(configured, configured.updated(mapOf("thresholds" to emptyList<Int>(), "minutes" to -1)))
+        val live = configured.updated(mapOf("live" to true, "changes" to true))
+        assertEquals(configured.copy(live = true, changes = true), live)
+        assertEquals(live.copy(changes = false), live.updated(mapOf("changes" to false)))
         assertNull(ReminderConfig(forecast = true).evaluatePower(null, 2.0, 1, "预警"))
     }
 

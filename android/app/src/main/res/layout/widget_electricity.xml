@@ -30,6 +30,7 @@
                 android:paddingEnd="5dp">
 
                 <ImageView
+                    android:id="@+id/widget_electricity_bolt"
                     android:layout_width="17dp"
                     android:layout_height="17dp"
                     android:layout_marginEnd="3dp"
@@ -59,6 +60,7 @@
                     android:contentDescription="@string/widget_electricity_refresh">
 
                     <ImageView
+                        android:id="@+id/widget_electricity_refresh_icon"
                         android:layout_width="23dp"
                         android:layout_height="23dp"
                         android:layout_gravity="center"

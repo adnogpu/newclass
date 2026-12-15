@@ -180,6 +180,9 @@ class _ReminderPreferencesState extends State<ReminderPreferences>
     final levels = (_values['thresholds'] as List? ?? [30, 15, 8]).join(' / ');
     final active = [
       'course',
+      'live',
+      'changes',
+      'taskReminders',
       'power',
       'pickup',
     ].any((key) => _values[key] == true);
@@ -220,12 +223,22 @@ class _ReminderPreferencesState extends State<ReminderPreferences>
             if (_values['course'] == true)
               ListTile(
                 title: const Text('提前时间'),
-                subtitle: _values['exact'] == false
-                    ? const Text('未允许精确闹钟，提醒可能延迟')
-                    : null,
                 trailing: Text('$minutes 分钟 ›'),
                 onTap: () => _editValues(true),
               ),
+            _toggle(
+              'live',
+              '实时课程通知',
+              _values['promoted'] == true
+                  ? '课前 10 分钟倒计时，课中显示进度和下节课教室，支持 Android 16 实时更新'
+                  : '课前 10 分钟倒计时，课中显示进度和下节课教室。支持时使用 Android 16 实时更新',
+            ),
+            _toggle('changes', '课表变动提醒', '同步发现课表变动时静音通知'),
+            if (_values['exact'] == false &&
+                (_values['course'] == true ||
+                    _values['live'] == true ||
+                    _values['taskReminders'] == true))
+              const ListTile(subtitle: Text('未允许精确闹钟，课程和待办提醒可能延迟或跳过')),
             _toggle('power', '低电量提醒', '低于 $levels 度时提醒，学校读数可能延迟'),
             if (_values['power'] == true) ...[
               ListTile(

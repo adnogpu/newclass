@@ -162,6 +162,9 @@ class _MainShellState extends State<_MainShell>
                         _scheduleTab == _MainTab.week ? 1160 : 680,
                         ScheduleScreen(
                           showToday: _scheduleTab == _MainTab.today,
+                          active: tab == _MainTab.today,
+                          onPower: () => _selectCampus(CampusTab.electricity),
+                          onPickup: () => _selectCampus(CampusTab.pickup),
                         ),
                       ),
                       if (_visited.contains(_MainTab.campus))

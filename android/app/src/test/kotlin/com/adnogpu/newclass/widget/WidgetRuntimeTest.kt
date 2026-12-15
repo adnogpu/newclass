@@ -57,6 +57,50 @@ class WidgetRuntimeTest {
     }
 
     @Test
+    fun widgetThemesFollowAppAndPreserveExplicitChoicesAcrossBrightnessChanges() {
+        val palettes = mapOf(
+            "cream" to (WidgetPalette.CREAM to WidgetPalette.DARK),
+            "mint" to (WidgetPalette.MINT to WidgetPalette.MINT_DARK),
+            "sakura" to (WidgetPalette.SAKURA to WidgetPalette.SAKURA_DARK),
+            "sky" to (WidgetPalette.SKY to WidgetPalette.SKY_DARK),
+            "lavender" to (WidgetPalette.LAVENDER to WidgetPalette.LAVENDER_DARK),
+            "mono" to (WidgetPalette.MONO to WidgetPalette.MONO_DARK),
+        )
+        for ((name, pair) in palettes) {
+            for (night in listOf(false, true)) {
+                val expected = if (night) pair.second else pair.first
+                val data = mapOf("app_palette" to name, "widget_opacity" to 50)
+                val theme = WidgetRenderer.themeFor(data, night)
+                assertEquals(expected, theme.palette)
+                assertEquals(expected.paper.withOpacity(50), theme.paper)
+                assertEquals(expected.header.withOpacity(50), theme.header)
+                assertEquals(expected.ink, theme.ink)
+                assertEquals(expected.accent, theme.accent)
+                assertFalse(theme.original)
+                assertEquals(expected, WidgetPalette.resolve("auto:$name", night, "sky"))
+                assertEquals(pair.first, WidgetPalette.resolve(name, night, "mint"))
+                assertEquals(pair.second, WidgetPalette.resolve("dark:$name", night, "cream"))
+            }
+        }
+        assertEquals(WidgetPalette.MONO_DARK, WidgetPalette.resolve("system", true, "mono"))
+        assertEquals(WidgetPalette.MINT, WidgetPalette.resolve("unknown", false, "mint"))
+        assertEquals(WidgetPalette.DARK, WidgetPalette.resolve("system", true, "unknown"))
+    }
+
+    @Test
+    fun tuesdayJustAfterMidnightCanCountDownOver24HoursFromCache() {
+        val tuesday = monday.plusDays(1).plusMinutes(4)
+        val input = raw.replace("\"day\":2", "\"day\":3")
+        val snapshot = WidgetRenderer.scheduleAt(input, tuesday)
+        assertTrue(snapshot.showingTomorrow)
+        assertFalse(snapshot.inClass)
+        assertEquals(monday.plusDays(2).toLocalDate(), snapshot.displayDate)
+        assertEquals(monday.plusDays(2).plusHours(9).ms(), snapshot.countdownUntil)
+        assertEquals(32 * 60 + 56L, (snapshot.countdownUntil!! - tuesday.ms()) / 60000)
+        assertEquals(monday.plusDays(2).ms(), snapshot.nextRefresh)
+    }
+
+    @Test
     fun countdownAndHighlightChangeAtExactStartsAndEnds() {
         val start = monday.plusHours(8)
         val end = monday.plusMinutes(570)
@@ -76,6 +120,42 @@ class WidgetRuntimeTest {
         assertEquals("英语", between.rows.single().name)
         assertEquals(monday.plusHours(10).ms(), between.countdownUntil)
         assertEquals(monday.plusHours(10).ms(), between.nextRefresh)
+    }
+
+    @Test
+    fun inexactAlarmsUseLocalClockOnlyNearStartOrEnd() {
+        val start = monday.plusHours(8)
+        val switch = start.minusMinutes(15)
+        assertNull(WidgetRenderer.fixedClock(null, switch, false))
+        assertNull(WidgetRenderer.fixedClock(start.ms(), switch.minusNanos(1_000_000), false))
+        assertEquals("08:00", WidgetRenderer.fixedClock(start.ms(), switch, false))
+        assertNull(WidgetRenderer.fixedClock(start.ms(), start.minusSeconds(1), true))
+        val inClass = WidgetRenderer.scheduleAt(raw, monday.plusMinutes(569))
+        assertEquals("09:30", WidgetRenderer.fixedClock(inClass.countdownUntil, monday.plusMinutes(569), false))
+        assertNull(WidgetRenderer.fixedClock(start.plusDays(1).ms(), switch, false))
+    }
+
+    @Test
+    fun delayedBoundaryCallbackAdvancesFromShortClassToTomorrow() {
+        val input = """{"state":"synced","courses":[
+            {"day":2,"name":"今日","startTime":"00:38","endTime":"00:39"},
+            {"day":3,"name":"明日","startTime":"18:00","endTime":"19:00"}
+        ]}"""
+        val tuesday = monday.plusDays(1)
+        val start = tuesday.plusMinutes(38)
+        val end = start.plusMinutes(1)
+        val before = WidgetRenderer.scheduleAt(input, start.minusSeconds(1))
+        assertEquals(start.ms(), before.nextRefresh)
+        val active = WidgetRenderer.scheduleAt(input, start.plusSeconds(1))
+        assertTrue(active.inClass)
+        assertEquals(end.ms(), active.countdownUntil)
+        assertEquals(end.ms(), active.nextRefresh)
+        val after = WidgetRenderer.scheduleAt(input, end.plusSeconds(1))
+        assertTrue(after.showingTomorrow)
+        assertFalse(after.inClass)
+        assertEquals("明日", after.rows.single().name)
+        assertEquals(tuesday.plusDays(1).plusHours(18).ms(), after.countdownUntil)
+        assertEquals(tuesday.plusDays(1).ms(), after.nextRefresh)
     }
 
     @Test

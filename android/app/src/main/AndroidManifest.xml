@@ -5,7 +5,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS"/>
     <application
+        android:allowBackup="false"
         android:label="newclass"
         android:name=".CampusApplication"
         android:icon="@mipmap/ic_launcher">
@@ -102,6 +104,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_combined_info" />
+        </receiver>
+        <receiver android:name=".widget.TasksWidgetProvider" android:exported="false" android:label="作业与待办">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_tasks_info" />
+        </receiver>
+        <receiver android:name=".widget.CountdownWidgetProvider" android:exported="false" android:label="校历倒计时">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_countdown_info" />
         </receiver>
         <receiver android:name=".reminders.ReminderReceiver" android:exported="false">
             <intent-filter>

@@ -13,8 +13,10 @@
     <string name="widget_schedule_tomorrow">明日课表</string>
     <string name="widget_schedule_total">共%1$d节</string>
     <string name="widget_schedule_current">上课中</string>
-    <string name="widget_schedule_until_start">距上课 %1$s</string>
-    <string name="widget_schedule_until_end">距下课 %1$s</string>
+    <string name="widget_schedule_start">上课</string>
+    <string name="widget_schedule_end">下课</string>
+    <string name="widget_schedule_until_start">距上课</string>
+    <string name="widget_schedule_until_end">距下课</string>
     <string name="widget_refresh_failed">刷新失败</string>
     <string name="widget_cached_after_error">刷新失败 · %1$s 缓存</string>
     <string name="widget_electricity_title">寝室电费</string>

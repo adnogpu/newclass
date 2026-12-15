@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:intl/intl.dart';
@@ -5,56 +6,163 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/ui/app_ui.dart';
 import '../../core/update/apk_installer.dart';
+import '../../core/update/update_settings.dart';
 import '../../data/update_service.dart';
 
-Future<void> showUpdateDialog(BuildContext context, UpdateInfo info) {
-  return showDialog<void>(
+bool updateDialogOpen = false;
+
+Future<void> showUpdateDialog(
+  BuildContext context,
+  UpdateInfo info, {
+  UpdateDownload? download,
+  bool available = true,
+  String? warning,
+}) async {
+  if (updateDialogOpen) return;
+  updateDialogOpen = true;
+  try {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _UpdateDialog(
+        info: info,
+        download: download,
+        available: available,
+        warning: warning,
+      ),
+    );
+  } finally {
+    updateDialogOpen = false;
+  }
+}
+
+Future<void> showReleaseHistory(BuildContext context, UpdateInfo info) =>
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('完整更新历史'),
+        content: SizedBox(
+          width: 440,
+          height: MediaQuery.sizeOf(context).height * 0.6,
+          child: _ReleaseNotes(notes: info.fullHistory),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+
+Future<void> chooseUpdateRoute(
+  BuildContext context,
+  UpdateSettings settings,
+) async {
+  final selection = await showDialog<UpdateRoute>(
     context: context,
-    barrierDismissible: false,
-    builder: (_) => _UpdateDialog(info: info),
+    builder: (context) => SimpleDialog(
+      title: const Text('更新线路'),
+      children: [
+        for (final option in UpdateRoute.values)
+          ListTile(
+            title: Text(option.label),
+            subtitle: option == UpdateRoute.automatic
+                ? const Text('按下列顺序切换线路')
+                : null,
+            trailing: settings.route == option
+                ? const Icon(Icons.check_rounded)
+                : null,
+            onTap: () => Navigator.pop(context, option),
+          ),
+      ],
+    ),
   );
+  if (selection != null) await settings.select(selection);
 }
 
 class _UpdateDialog extends StatefulWidget {
-  const _UpdateDialog({required this.info});
-
+  const _UpdateDialog({
+    required this.info,
+    required this.download,
+    required this.available,
+    this.warning,
+  });
   final UpdateInfo info;
+  final UpdateDownload? download;
+  final bool available;
+  final String? warning;
 
   @override
   State<_UpdateDialog> createState() => _UpdateDialogState();
 }
 
 class _UpdateDialogState extends State<_UpdateDialog> {
-  bool _downloading = false;
-  double? _progress;
+  Timer? _timer;
+  UpdateDownload? _download;
+  UpdateSettings? _settings;
+  bool _busy = false;
   String? _error;
+  bool get _active => _download?.active == true;
 
-  Future<void> _install() async {
+  @override
+  void initState() {
+    super.initState();
+    final task = widget.download;
+    if (task != null && widget.info.samePackage(task.info)) _download = task;
+    UpdateSettings.load().then((value) {
+      if (mounted) setState(() => _settings = value);
+    });
+    if (_active) _schedule();
+  }
+
+  void _schedule() {
+    _timer?.cancel();
+    if (_active && mounted) {
+      _timer = Timer(const Duration(seconds: 1), _refresh);
+    }
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final task = await ApkInstaller.status();
+      if (!mounted) return;
+      setState(() {
+        _download = task != null && widget.info.samePackage(task.info)
+            ? task
+            : null;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _error = '暂时无法读取下载进度');
+    }
+    _schedule();
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    _timer?.cancel();
     setState(() {
-      _downloading = true;
+      _busy = true;
       _error = null;
-      _progress = null;
     });
     try {
-      final started = await downloadAndInstallApk(
-        widget.info,
-        onProgress: (progress) {
-          if (mounted) setState(() => _progress = progress);
-        },
-      );
-      if (!mounted) return;
-      if (started) {
-        Navigator.of(context).pop();
-      } else {
-        setState(() => _error = '当前设备不支持自动安装');
+      await action();
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () =>
+              _error = error is UpdateException ? error.message : '更新失败，请稍后重试',
+        );
       }
-    } on UpdateException catch (error) {
-      if (mounted) setState(() => _error = error.message);
-    } catch (_) {
-      if (mounted) setState(() => _error = '下载失败，请稍后重试');
     } finally {
-      if (mounted) setState(() => _downloading = false);
+      if (mounted) await _refresh();
+      if (mounted) setState(() => _busy = false);
     }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -80,9 +188,23 @@ class _UpdateDialogState extends State<_UpdateDialog> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _ReleaseHeader(info: widget.info),
+                        _ReleaseHeader(
+                          info: widget.info,
+                          available: widget.available,
+                        ),
                         const SizedBox(height: 18),
-                        const SectionLabel(text: '更新内容'),
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            const SectionLabel(text: '更新内容'),
+                            TextButton(
+                              onPressed: () =>
+                                  showReleaseHistory(context, widget.info),
+                              child: const Text('完整历史'),
+                            ),
+                          ],
+                        ),
                         const SizedBox(height: 8),
                         ConstrainedBox(
                           constraints: BoxConstraints(
@@ -111,55 +233,91 @@ class _UpdateDialogState extends State<_UpdateDialog> {
   }
 
   Widget _actions(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final settings = _settings;
+    final task = _download;
+    final ready = task?.ready == true;
+    final error =
+        _error ??
+        (task?.error.isNotEmpty == true ? task?.error : widget.warning);
+    final route = settings?.route ?? UpdateRoute.automatic;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_downloading) ...[
-          const SizedBox(height: 16),
-          LinearProgressIndicator(
-            value: _progress,
-            borderRadius: BorderRadius.circular(4),
-            backgroundColor: scheme.surfaceContainerHighest,
-          ),
-          const SizedBox(height: 6),
-          Text(
-            _progress == null
-                ? '正在下载…'
-                : '下载中 ${(_progress! * 100).toStringAsFixed(0)}%',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-        ] else if (_error != null) ...[
-          const SizedBox(height: 14),
+        if (task != null) _Progress(task: task),
+        if (error != null)
           Semantics(
             liveRegion: true,
             child: Text(
-              _error!,
-              style: theme.textTheme.bodyMedium?.copyWith(color: scheme.error),
+              error,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
           ),
-        ],
-        const SizedBox(height: 16),
+        if (!_active && !ready && widget.available)
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            children: [
+              TextButton(
+                onPressed: _busy || settings == null
+                    ? null
+                    : () async {
+                        await chooseUpdateRoute(context, settings);
+                        if (mounted) setState(() {});
+                      },
+                child: Text('线路 · ${route.label}'),
+              ),
+              TextButton(
+                onPressed: _busy || settings == null
+                    ? null
+                    : () async {
+                        await settings.skip(widget.info.versionCode);
+                        if (context.mounted) Navigator.pop(context);
+                      },
+                child: const Text('跳过此版本'),
+              ),
+            ],
+          ),
+        const SizedBox(height: 8),
         OverflowBar(
           alignment: MainAxisAlignment.end,
           overflowAlignment: OverflowBarAlignment.end,
           spacing: 12,
           overflowSpacing: 6,
           children: [
+            if (_active)
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => _run(() => ApkInstaller.cancel(widget.info)),
+                child: const Text('取消下载'),
+              ),
             TextButton(
-              onPressed: _downloading
-                  ? null
-                  : () => Navigator.of(context).pop(),
-              child: const Text('稍后'),
+              onPressed: () => Navigator.pop(context),
+              child: Text(
+                _active
+                    ? '后台下载'
+                    : widget.available
+                    ? '稍后'
+                    : '关闭',
+              ),
             ),
-            PrimaryButton(
-              onPressed: _downloading ? null : _install,
-              label: _downloading ? '下载中' : '下载并安装',
-            ),
+            if (!_active && widget.available)
+              PrimaryButton(
+                onPressed: _busy || settings == null
+                    ? null
+                    : () => _run(
+                        () => ready
+                            ? ApkInstaller.install(widget.info)
+                            : ApkInstaller.start(widget.info, route),
+                      ),
+                label: _busy
+                    ? '处理中…'
+                    : ready
+                    ? '立即安装'
+                    : task == null
+                    ? '下载更新'
+                    : '重试下载',
+              ),
           ],
         ),
       ],
@@ -167,8 +325,50 @@ class _UpdateDialogState extends State<_UpdateDialog> {
   }
 }
 
+class _Progress extends StatelessWidget {
+  const _Progress({required this.task});
+  final UpdateDownload task;
+  @override
+  Widget build(BuildContext context) {
+    final seconds = task.remainingSeconds;
+    final speed = task.speed < 1024 * 1024
+        ? '${(task.speed / 1024).toStringAsFixed(1)} KB/s'
+        : '${(task.speed / 1048576).toStringAsFixed(1)} MB/s';
+    final status = switch (task.state) {
+      'queued' => '等待网络或系统调度',
+      'retrying' => '等待重试',
+      'verifying' => '正在校验安装包',
+      'ready' => '校验通过，请点击安装',
+      'cancelled' => '已取消，可断点续传',
+      'failed' => '下载失败',
+      _ => '正在下载',
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LinearProgressIndicator(value: task.progress),
+          const SizedBox(height: 6),
+          Text(
+            '$status · ${(task.progress * 100).floor()}% · ${(task.received / 1048576).toStringAsFixed(1)} MB',
+          ),
+          if (task.host.isNotEmpty) Text(task.host),
+          if (task.state == 'downloading')
+            Text(
+              seconds == null
+                  ? '正在估算速度与剩余时间'
+                  : '$speed · 约剩 ${seconds ~/ 60} 分 ${seconds % 60} 秒',
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ReleaseHeader extends StatelessWidget {
-  const _ReleaseHeader({required this.info});
+  const _ReleaseHeader({required this.info, required this.available});
+  final bool available;
 
   final UpdateInfo info;
 
@@ -198,7 +398,7 @@ class _ReleaseHeader extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '发现新版本',
+                    available ? '发现新版本' : '已是最新版本',
                     style: theme.textTheme.labelMedium?.copyWith(
                       color: scheme.primary,
                     ),

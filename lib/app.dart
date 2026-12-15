@@ -6,17 +6,21 @@ import 'package:provider/provider.dart';
 
 import 'core/background/background_tasks.dart';
 import 'core/startup_permissions.dart';
+import 'core/schedule/sync_window.dart';
 import 'core/storage/settings_store.dart';
 import 'core/widgets/widget_bridge.dart';
 import 'core/widgets/widget_data.dart';
 import 'data/electricity_service.dart';
 import 'data/schedule_service.dart';
-import 'data/update_service.dart';
+import 'features/calendar/campus_calendar.dart';
+import 'features/tasks/tasks.dart';
+import 'features/schedule/insights.dart';
+import 'theme/appearance.dart';
 import 'features/campus/campus_screen.dart';
 import 'features/schedule/schedule_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/setup/setup_screen.dart';
-import 'features/update/update_dialog.dart';
+import 'features/update/update_preferences.dart';
 import 'theme/app_theme.dart';
 
 part 'main_shell.dart';
@@ -53,12 +57,34 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   StreamSubscription<Uri?>? _widgetClickSubscription;
 
+  Timer? _morningSync;
+  int? _lastRevision;
+  bool _openedFromShortcut = false;
+
+  void _onIdentityChanged() {
+    if (_lastRevision == widget.store.revision) return;
+    _lastRevision = widget.store.revision;
+    unawaited(syncTasks(widget.store).catchError((_) {}));
+  }
+
+  void _refreshPlanner() {
+    if (!widget.enablePlatformServices) return;
+    _lastRevision = null;
+    _onIdentityChanged();
+    unawaited(refreshCalendar().catchError((_) {}));
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (widget.enablePlatformServices) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _initPlatform());
+      widget.store.addListener(_onIdentityChanged);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _refreshPlanner();
+        unawaited(_initPlatform());
+      });
     }
   }
 
@@ -83,7 +109,10 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     } catch (_) {}
     if (widget.store.isConfigured) {
       _refreshScheduleSilently();
-      await _checkForUpdate();
+      final context = _navigatorKey.currentState?.overlay?.context;
+      if (!_openedFromShortcut && context != null && context.mounted) {
+        await checkAutomaticUpdate(context).catchError((_) {});
+      }
     }
   }
 
@@ -94,6 +123,13 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
         !widget.store.isConfigured) {
       return;
     }
+    _morningSync?.cancel();
+    _morningSync = Timer(ScheduleWindow.untilMorning(DateTime.now()), () {
+      if (mounted &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        _refreshScheduleSilently();
+      }
+    });
     unawaited(
       widget.store
           .reloadCaches()
@@ -105,38 +141,50 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _refreshPlanner();
       _refreshScheduleSilently();
-    }
-  }
-
-  Future<void> _checkForUpdate() async {
-    final service = UpdateService();
-    try {
-      final info = await service.check();
-      if (!mounted || info == null) return;
-      final context = _navigatorKey.currentContext;
-      if (context == null || !context.mounted) return;
-      await showUpdateDialog(context, info);
-    } catch (_) {
-      // Update checks are best-effort and must not disturb startup.
-    } finally {
-      service.close();
     }
   }
 
   void _applyWidgetUri(Uri? uri) {
     if (uri?.scheme != 'newclass') return;
+    _openedFromShortcut = true;
     final previous = _destination.value;
     _destination.value = switch (uri!.host) {
       'electricity' => (main: _MainTab.campus, campus: CampusTab.electricity),
       'schedule' => (main: _MainTab.today, campus: previous.campus),
       'pickup' => (main: _MainTab.campus, campus: CampusTab.pickup),
-      'settings' => (main: _MainTab.settings, campus: previous.campus),
+      'settings' ||
+      'update' => (main: _MainTab.settings, campus: previous.campus),
       _ => previous,
     };
+    if (!widget.store.isConfigured) return;
+    if (const {'calendar', 'changes', 'tasks', 'update'}.contains(uri.host)) {
+      unawaited(_openPlanner(uri.host));
+    }
     if (uri.host == 'schedule' && uri.queryParameters.containsKey('name')) {
       unawaited(_openReminder(uri));
     }
+  }
+
+  Future<void> _openPlanner(String host) async {
+    await widget.store.reloadCaches();
+    final navigator = _navigatorKey.currentState;
+    if (!mounted || navigator == null || !widget.store.isConfigured) return;
+    final overlay = navigator.overlay;
+    if (host == 'update') {
+      if (overlay != null) await openUpdateCenter(overlay.context);
+      return;
+    }
+    await navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => switch (host) {
+          'calendar' => const CalendarPage(),
+          'changes' => const ChangesPage(),
+          _ => const TasksPage(),
+        },
+      ),
+    );
   }
 
   Future<void> _openReminder(Uri uri) async {
@@ -149,6 +197,8 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _morningSync?.cancel();
+    widget.store.removeListener(_onIdentityChanged);
     _widgetClickSubscription?.cancel();
     _destination.dispose();
     super.dispose();
@@ -163,17 +213,20 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
         Provider<ScheduleService>.value(value: widget.scheduleService),
         Provider<WidgetPublisher>.value(value: widget.widgets),
       ],
-      child: MaterialApp(
-        title: 'newclass',
-        debugShowCheckedModeBanner: false,
-        navigatorKey: _navigatorKey,
-        theme: AppTheme.light(),
-        darkTheme: AppTheme.dark(),
-        themeMode: ThemeMode.system,
-        locale: const Locale('zh', 'CN'),
-        supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: _RootGate(destination: _destination),
+      child: ValueListenableBuilder<String>(
+        valueListenable: appPalette,
+        builder: (_, palette, _) => MaterialApp(
+          title: 'newclass',
+          debugShowCheckedModeBanner: false,
+          navigatorKey: _navigatorKey,
+          theme: AppTheme.light(palette),
+          darkTheme: AppTheme.dark(palette),
+          themeMode: ThemeMode.system,
+          locale: const Locale('zh', 'CN'),
+          supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: _RootGate(destination: _destination),
+        ),
       ),
     );
   }
