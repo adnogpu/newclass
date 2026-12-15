@@ -255,18 +255,22 @@ class _CampusOverview extends StatelessWidget {
           details: const [Text('离线查看，双指缩放')],
         ),
         const SizedBox(height: 12),
-        const _CampusPanel(
+        _CampusPanel(
           tone: _CampusTone.neutral,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _CampusPanelTitle(
+              const _CampusPanelTitle(
                 tone: _CampusTone.neutral,
                 icon: Icons.qr_code_rounded,
                 title: '快递取件',
               ),
-              SizedBox(height: 12),
-              _IdentityButtons(compact: true),
+              const SizedBox(height: 12),
+              const _IdentityButtons(compact: true),
+              if (_isIOS) ...[
+                const SizedBox(height: 8),
+                const Text('若只打开首页，请在应用内搜索「身份码」。'),
+              ],
             ],
           ),
         ),
@@ -303,6 +307,8 @@ class _CampusOverview extends StatelessWidget {
 bool get _isAndroid =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
+bool get _isIOS => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
 class IdentityPage extends StatelessWidget {
   const IdentityPage({super.key});
 
@@ -322,11 +328,13 @@ class _CampusIdentity extends StatelessWidget {
       primary: false,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
-        const _CampusSummary(
+        _CampusSummary(
           tone: _CampusTone.surface,
           title: '打开应用查看身份码',
           icon: Icons.qr_code_rounded,
-          details: [Text('需安装对应的 Android 应用')],
+          details: [
+            Text(_isIOS ? '需安装对应应用。若只打开首页，请在应用内搜索「身份码」。' : '需安装对应的 Android 应用'),
+          ],
         ),
         const SizedBox(height: 16),
         const _IdentityButtons(),
@@ -510,11 +518,13 @@ class _IdentityButtons extends StatelessWidget {
     _IdentityTarget target, {
     bool pin = false,
   }) async {
-    if (!_isAndroid) {
-      _showMessage(context, '快递身份码仅支持在 Android 上打开');
+    if (!_isAndroid && !_isIOS) {
+      _showMessage(context, '请在${target.label}应用内查看身份码');
       return;
     }
-    final failure = pin
+    final failure = _isIOS
+        ? '无法打开${target.label}，请确认已安装应用并在应用内搜索「身份码」。'
+        : pin
         ? '无法将${target.label}身份码添加到桌面'
         : '无法打开${target.label}身份码';
     try {
@@ -531,6 +541,7 @@ class _IdentityButtons extends StatelessWidget {
     } on PlatformException catch (error) {
       if (!context.mounted) return;
       final message = switch (error.code) {
+        _ when _isIOS => failure,
         'activity_not_found' => '未找到可打开身份码的${target.label}应用',
         'security_error' => pin ? '请检查「桌面快捷方式」权限' : '系统限制打开${target.label}',
         'pin_unsupported' => '当前桌面不支持固定快捷方式',

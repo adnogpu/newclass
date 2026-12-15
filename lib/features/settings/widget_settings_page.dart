@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/widgets/ios_widgets.dart';
 import '../../core/widgets/widget_options.dart';
 import '../../theme/appearance.dart';
 import '../../theme/palette.dart';
@@ -16,6 +17,15 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage>
     with WidgetsBindingObserver {
   List<WidgetInstance>? _instances;
   bool _failed = false;
+  IOSWidgetStatus? _ios;
+  int _request = 0;
+
+  Future<void> _loadIOS({bool? live}) async {
+    final request = ++_request;
+    final status = await IOSWidgetBridge.status(live: live);
+    if (!mounted || request != _request) return;
+    setState(() => _ios = status);
+  }
 
   @override
   void initState() {
@@ -36,6 +46,7 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage>
   }
 
   Future<void> _refresh() async {
+    if (IOSWidgetBridge.isIOS) return _loadIOS();
     try {
       final values = await installedCampusWidgets();
       if (!mounted) return;
@@ -69,8 +80,79 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage>
     await _refresh();
   }
 
+  Widget _iosPage(BuildContext context) {
+    final status = _ios;
+    final title = Theme.of(context).textTheme.titleMedium;
+    return Scaffold(
+      appBar: AppBar(title: const Text('桌面组件与实时活动')),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+          children: [
+            if (status == null)
+              const LinearProgressIndicator()
+            else if (!status.available) ...[
+              Text('当前版本未启用组件扩展', style: title),
+              const SizedBox(height: 8),
+              const Text('桌面组件和实时活动需要带有组件扩展及共享容器的版本。应用内功能和本地提醒可继续使用。'),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: _refresh,
+                  child: const Text('重新检查'),
+                ),
+              ),
+            ] else ...[
+              Text('添加到主屏幕', style: title),
+              const SizedBox(height: 8),
+              const Text(
+                '长按主屏幕空白处，点「编辑」或「+」，选择「添加小组件」。搜索 newclass，左右滑动选择尺寸，再点「添加小组件」。',
+              ),
+              const Divider(height: 32),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('课程实时活动'),
+                subtitle: Text(
+                  !status.supported
+                      ? '需要 iOS 16.1 或更高版本。'
+                      : !status.authorized
+                      ? '请在系统设置中允许 newclass 使用实时活动。'
+                      : '上课前 15 分钟内或上课时打开应用，可在锁屏和支持灵动岛的设备上查看课程、时间和教室。返回应用时更新或结束。',
+                ),
+                value: status.enabled,
+                onChanged:
+                    status.supported && (status.authorized || status.enabled)
+                    ? (value) => _loadIOS(live: value)
+                    : null,
+              ),
+              const Divider(height: 32),
+              Text('可用组件', style: title),
+              for (final kind in CampusWidget.values)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(kind.title),
+                  subtitle: Text(switch (kind) {
+                    CampusWidget.schedule => '今天剩余的课程，结束后显示明日课程',
+                    CampusWidget.nextClass => '下一次上课的日期、时间和教室',
+                    CampusWidget.week => '本周七天的课程安排',
+                    CampusWidget.weather => '泰州校园气温、天气和降水概率',
+                    CampusWidget.power => '寝室剩余电量和最近一次变化',
+                    CampusWidget.combined => '课表与电量，大号组件还显示天气和待办',
+                    CampusWidget.tasks => '按截止时间排列的未完成任务',
+                    CampusWidget.countdown => '校历事件和自定义倒计时',
+                  }),
+                ),
+              const Text('组件使用应用最近同步的数据，刷新时间由系统决定。天气来自 Open-Meteo，观测超过一天后隐藏。'),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (IOSWidgetBridge.isIOS) return _iosPage(context);
     final style = Theme.of(context).textTheme.titleMedium;
     return Scaffold(
       appBar: AppBar(

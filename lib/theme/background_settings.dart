@@ -253,7 +253,7 @@ Future<void> loadAppBackground() async {
 }
 
 /// Throws on a failed commit. A false result means the new settings are live
-/// but Android could not remove the previous private image.
+/// but the platform could not remove the previous private image.
 Future<bool> saveAppBackground(BackgroundSettings draft) async {
   final prefs = await SharedPreferences.getInstance();
   final old = appBackground.value.photo?.name;

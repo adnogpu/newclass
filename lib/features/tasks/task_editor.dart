@@ -536,11 +536,11 @@ class _TaskEditorState extends State<_TaskEditor> {
                   title: Text(
                     '文档 ${i + 1} · ${name.split('.').last.toUpperCase()}',
                   ),
-                  subtitle: const Text('用其他应用只读打开'),
+                  subtitle: const Text('只读预览文档'),
                   onTap: () async {
                     final opened = await widget.store.images.openDocument(name);
                     if (!opened && context.mounted && _current) {
-                      _message(context, '文档已失效或未安装可打开此文档的应用');
+                      _message(context, '文档已失效或当前设备无法预览');
                     }
                   },
                   trailing: IconButton(
@@ -552,7 +552,7 @@ class _TaskEditorState extends State<_TaskEditor> {
               Text(
                 widget.store.images.supported
                     ? '附件每份限 20 MB，副本保存在本机私有目录。删除最后一条引用后，副本会自动清理。'
-                    : '请在 Android 端添加图片和文档。',
+                    : '请在 Android 或 iOS 端添加图片和文档。',
                 style: theme.textTheme.bodySmall,
               ),
               const SizedBox(height: 16),

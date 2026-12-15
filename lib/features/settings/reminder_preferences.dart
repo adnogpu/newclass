@@ -199,14 +199,15 @@ class _ReminderPreferencesState extends State<ReminderPreferences>
           await channel.invokeMethod<bool>('notificationSettings') != true) {
         await channel.invokeMethod<void>('openAppSettings');
       }
-    } on PlatformException {
+    } catch (_) {
       if (mounted) setState(() => _error = '请在系统设置中查看 newclass 通知权限');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+    final ios = defaultTargetPlatform == TargetPlatform.iOS;
+    if (kIsWeb || (!ios && defaultTargetPlatform != TargetPlatform.android)) {
       return const SizedBox.shrink();
     }
     final colors = Theme.of(context).colorScheme;
@@ -262,17 +263,25 @@ class _ReminderPreferencesState extends State<ReminderPreferences>
                 trailing: Text('$minutes 分钟 ›'),
                 onTap: () => _editValues(true),
               ),
-            _toggle(
-              'live',
-              '实时课程通知',
-              _values['promoted'] == true
-                  ? '课前 10 分钟倒计时，课中显示进度和下节课教室，支持 Android 16 实时更新'
-                  : '课前 10 分钟倒计时，课中显示进度和下节课教室。支持时使用 Android 16 实时更新',
-            ),
+            if (ios)
+              const ListTile(
+                subtitle: Text(
+                  '仅静音显示。iOS 会预排最近 60 条提醒，打开应用或后台刷新时补充。简报使用排程时的本机缓存。',
+                ),
+              ),
+            if (!ios)
+              _toggle(
+                'live',
+                '实时课程通知',
+                _values['promoted'] == true
+                    ? '课前 10 分钟倒计时，课中显示进度和下节课教室，支持 Android 16 实时更新'
+                    : '课前 10 分钟倒计时，课中显示进度和下节课教室。支持时使用 Android 16 实时更新',
+              ),
             _toggle('changes', '课表变动提醒', '同步发现课表变动时静音通知'),
             _briefing(morning: true),
             _briefing(morning: false),
-            if (_values['exact'] == false &&
+            if (!ios &&
+                _values['exact'] == false &&
                 (_values['course'] == true ||
                     _values['live'] == true ||
                     _values['morningBriefing'] == true ||
@@ -288,7 +297,11 @@ class _ReminderPreferencesState extends State<ReminderPreferences>
               ),
               _toggle('forecast', '用电估算提醒', '有足够记录时提示预计低电量或异常用量'),
             ],
-            _toggle('pickup', '外卖入柜提醒', '需在外卖查询页为订单开启限时检查'),
+            _toggle(
+              'pickup',
+              '外卖入柜提醒',
+              ios ? '需在外卖查询页单独开启，后台检查由 iOS 安排，可能跳过' : '需在外卖查询页为订单开启限时检查',
+            ),
             ListTile(
               title: const Text('系统通知设置'),
               trailing: const Icon(Icons.open_in_new),

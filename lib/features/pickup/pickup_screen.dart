@@ -339,7 +339,8 @@ class _PickupScreenState extends State<PickupScreen> {
                 (error != null || result != null) &&
                 PickupOrders.isCandidate(order) &&
                 !kIsWeb &&
-                defaultTargetPlatform == TargetPlatform.android &&
+                (defaultTargetPlatform == TargetPlatform.android ||
+                    defaultTargetPlatform == TargetPlatform.iOS) &&
                 !_checks.any((c) => c.order == order))
               TextButton.icon(
                 onPressed: _busy ? null : () => _start(order),
@@ -475,7 +476,9 @@ class _PickupScreenState extends State<PickupScreen> {
                 contentPadding: EdgeInsets.zero,
                 title: Text('尾号 ${pickupOrderTail(check.order)} · 检查中'),
                 subtitle: Text(
-                  '约每 ${PickupWatch.interval.inMinutes} 分钟一次，${DateFormat('HH:mm').format(check.until)} 结束',
+                  defaultTargetPlatform == TargetPlatform.iOS
+                      ? '前台约每 ${PickupWatch.interval.inMinutes} 分钟检查，后台由系统安排，可能跳过。${DateFormat('HH:mm').format(check.until)} 结束'
+                      : '约每 ${PickupWatch.interval.inMinutes} 分钟一次，${DateFormat('HH:mm').format(check.until)} 结束',
                 ),
                 onTap: _busy ? null : () => _query([check.order]),
                 trailing: TextButton(

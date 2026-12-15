@@ -9,6 +9,8 @@ import '../../core/update/apk_installer.dart';
 import '../../core/update/update_settings.dart';
 import '../../data/update_service.dart';
 
+part 'ios_update_dialog.dart';
+
 bool updateDialogOpen = false;
 
 Future<void> showUpdateDialog(

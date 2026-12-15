@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/widgets/ios_widgets.dart';
 import '../../core/widgets/widget_bridge.dart';
 import '../../core/widgets/widget_data.dart';
 import '../../theme/appearance.dart';
@@ -225,6 +226,19 @@ class _WidgetPreferencesState extends State<WidgetPreferences> {
 
   @override
   Widget build(BuildContext context) {
+    if (IOSWidgetBridge.isIOS) {
+      return Card(
+        child: ListTile(
+          leading: const Icon(Icons.widgets_outlined),
+          title: const Text('桌面组件与实时活动'),
+          subtitle: const Text('查看添加方法、设备支持与课程显示设置'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const WidgetSettingsPage()),
+          ),
+        ),
+      );
+    }
     if (!_android) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;

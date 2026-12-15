@@ -14,8 +14,15 @@ Future<T> withCacheLock<T>(Future<T> Function() write) async {
   final current = _tail = Completer<void>();
   if (previous != null) await previous.future;
   try {
-    if (kIsWeb || !Platform.isAndroid) return await write();
-    await backgroundChannel.invokeMethod<bool>('acquire');
+    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) {
+      return await write();
+    }
+    try {
+      await backgroundChannel.invokeMethod<bool>('acquire');
+    } on MissingPluginException {
+      if (!Platform.isIOS) rethrow;
+      return await write();
+    }
     try {
       return await write();
     } finally {

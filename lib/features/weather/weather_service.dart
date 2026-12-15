@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/reminders.dart';
+import '../../core/widgets/ios_widgets.dart';
 
 enum Sky {
   clear('晴'),
@@ -199,7 +200,8 @@ Future<void> refreshWeatherIfNeeded({
 
 class WeatherService extends ChangeNotifier {
   WeatherService({required this.createClient, bool? publishWidgets})
-    : _publishWidgets = publishWidgets ?? (!kIsWeb && Platform.isAndroid);
+    : _publishWidgets =
+          publishWidgets ?? (!kIsWeb && (Platform.isAndroid || Platform.isIOS));
   final http.Client? Function() createClient;
   final bool _publishWidgets;
 
@@ -253,6 +255,10 @@ class WeatherService extends ChangeNotifier {
   Future<void> _publish(String raw) async {
     if (!_publishWidgets) return;
     try {
+      if (!kIsWeb && Platform.isIOS) {
+        await IOSWidgetBridge.publish(cacheKey, raw);
+        return;
+      }
       if (await HomeWidget.getWidgetData<String>(cacheKey) == raw) return;
       if (await HomeWidget.saveWidgetData<String>(cacheKey, raw) != true) {
         return;

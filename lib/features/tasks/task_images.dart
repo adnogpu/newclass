@@ -13,7 +13,7 @@ class TaskShareData {
   final bool skipped;
 }
 
-/// Native copies each selection to `filesDir/task_images/<UUID>.<ext>`.
+/// Native copies each selection to `Application Support/task_images/<UUID>.<ext>`.
 /// Only the basename is persisted. Never follow links or traverse subdirectories.
 class TaskImages {
   TaskImages({this.supportDirectory});
@@ -35,7 +35,8 @@ class TaskImages {
   );
 
   bool get supported =>
-      !kIsWeb && (supportDirectory != null || Platform.isAndroid);
+      !kIsWeb &&
+      (supportDirectory != null || Platform.isAndroid || Platform.isIOS);
   static bool valid(String name) => _image.hasMatch(name);
   static bool validDocument(String name) => _document.hasMatch(name);
   static bool validAttachment(String name) =>

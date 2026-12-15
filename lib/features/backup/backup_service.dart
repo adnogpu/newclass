@@ -57,7 +57,7 @@ class BackupService {
     Set<BackupItem> selected, {
     required bool includeCredentials,
   }) async {
-    final selection = Set.of(selected);
+    final selection = selected.where((item) => item.supported).toSet();
     if (selection.isEmpty) {
       throw const BackupError('请至少选择一项设置');
     }
@@ -95,7 +95,7 @@ class BackupService {
   }
 
   Future<void> apply(BackupData data, Set<BackupItem> selected) async {
-    final selection = Set.of(selected);
+    final selection = selected.where((item) => item.supported).toSet();
     if (data.account != null && data.account != store.account) {
       throw const BackupError('设置码中的教务账号与当前账号不符');
     }
@@ -277,7 +277,8 @@ Future<void> _saveWidgets(
       'widget_opacity',
       'widget_show_tomorrow',
       WidgetOptions.globalKey,
-    ]) key: await HomeWidget.getWidgetData<Object>(key),
+    ])
+      key: await HomeWidget.getWidgetData<Object>(key),
   };
   undo.add(() async {
     final provider = CampusWidget.schedule;

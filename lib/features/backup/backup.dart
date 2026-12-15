@@ -10,7 +10,9 @@ import 'backup_service.dart';
 const _channel = MethodChannel('newclass/backup');
 
 bool get supportsSettingsCode =>
-    !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS);
 
 class SettingsRestore {
   SettingsRestore(this._data, Set<BackupItem> selected)
@@ -37,7 +39,7 @@ class BackupPage extends StatefulWidget {
 }
 
 class _BackupPageState extends State<BackupPage> {
-  final _items = BackupItem.values.toSet();
+  final _items = BackupItem.available.toSet();
   bool _includeLogin = false;
   bool _busy = false;
 
@@ -62,6 +64,8 @@ class _BackupPageState extends State<BackupPage> {
         'capacity' => '一张二维码放不下，请减少勾选项再生成',
         'invalid' => '未识别到有效的个人设置码，请使用清晰原图',
         'launch' || 'picker' => '无法打开系统选择器，请稍后重试',
+        'save' => '保存失败，请检查可用空间和文件权限',
+        'busy' => '请先完成上一次操作',
         _ => '无法处理设置码，请检查图片或稍后重试',
       });
     } on FormatException {
@@ -165,7 +169,9 @@ class _BackupPageState extends State<BackupPage> {
             data.account != store.account)) {
       throw const BackupError('教务账号不匹配，未修改设置');
     }
-    final selected = data.items.toSet();
+    final available = data.items.where((item) => item.supported).toList();
+    if (available.isEmpty) throw const BackupError('设置码中没有适用于当前设备的设置');
+    final selected = available.toSet();
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -184,7 +190,9 @@ class _BackupPageState extends State<BackupPage> {
                 const SizedBox(height: 8),
                 Text(widget.setup ? '将填入已解密的教务账号和密码。' : '已核对账号，保留当前登录信息。'),
               ],
-              for (final item in data.items) _itemTile(item, selected, change),
+              if (available.length != data.items.length)
+                const Text('已跳过不适用于 iOS 的桌面组件或更新设置。'),
+              for (final item in available) _itemTile(item, selected, change),
             ],
           ),
           actions: [
@@ -236,7 +244,7 @@ class _BackupPageState extends State<BackupPage> {
   Widget build(BuildContext context) {
     final enabled = supportsSettingsCode && !_busy;
     final theme = Theme.of(context);
-    final all = _items.length == BackupItem.values.length;
+    final all = _items.length == BackupItem.available.length;
     return PopScope(
       canPop: !_busy,
       child: Scaffold(
@@ -258,7 +266,7 @@ class _BackupPageState extends State<BackupPage> {
                       Text(
                         supportsSettingsCode
                             ? '只迁移设置。课表需登录教务同步，作业、图片等个人记录留在原设备。'
-                            : '请在 Android 设备上生成或恢复设置码。',
+                            : '请在 Android 或 iOS 设备上生成或恢复设置码。',
                       ),
                       const SizedBox(height: 16),
                       Wrap(
@@ -303,7 +311,7 @@ class _BackupPageState extends State<BackupPage> {
                               if (all) {
                                 _items.clear();
                               } else {
-                                _items.addAll(BackupItem.values);
+                                _items.addAll(BackupItem.available);
                               }
                             })
                           : null,
@@ -311,7 +319,7 @@ class _BackupPageState extends State<BackupPage> {
                     ),
                   ],
                 ),
-                for (final item in BackupItem.values)
+                for (final item in BackupItem.available)
                   _itemTile(item, _items, enabled ? setState : null),
                 const Divider(),
                 SwitchListTile(

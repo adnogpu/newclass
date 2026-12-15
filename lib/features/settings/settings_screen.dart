@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
@@ -187,24 +189,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: SectionLabel(text: '桌面组件'),
             ),
             const SizedBox(height: 8),
-            _WidgetPreviews(
-              onScheduleTap: () => _pinWidget(context, schedule: true),
-              onElectricityTap: () => _pinWidget(context, schedule: false),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                for (final tasks in [true, false])
-                  FilledButton.tonalIcon(
-                    onPressed: () => _pinWidget(context, tasks: tasks),
-                    icon: const Icon(Icons.add_rounded),
-                    label: Text(tasks ? '作业与待办' : '校历倒计时'),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
+            if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) ...[
+              _WidgetPreviews(
+                onScheduleTap: () => _pinWidget(context, schedule: true),
+                onElectricityTap: () => _pinWidget(context, schedule: false),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final tasks in [true, false])
+                    FilledButton.tonalIcon(
+                      onPressed: () => _pinWidget(context, tasks: tasks),
+                      icon: const Icon(Icons.add_rounded),
+                      label: Text(tasks ? '作业与待办' : '校历倒计时'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+            ],
             const WidgetPreferences(),
             const SizedBox(height: 10),
             _SettingsPanel(

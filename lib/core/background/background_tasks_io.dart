@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:campus_bridge/campus_bridge.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
@@ -198,7 +201,56 @@ Future<void> _refreshScheduleIfDue(
   }
 }
 
+// iOS uses BGAppRefreshTask, registered by Runner. The same handler serves
+// the UI isolate and the headless engine created for a cold background launch.
+@pragma('vm:entry-point')
+void iosBackgroundRefresh() {
+  WidgetsFlutterBinding.ensureInitialized();
+  unawaited(initIOSBackgroundRefresh());
+}
+
+Future<bool>? _refreshing;
+
+Future<bool> _runIOSRefresh(bool periodic) async {
+  final pickup = PickupWatch.run().catchError((_) {});
+  try {
+    if (periodic) {
+      await (_refreshing ??= _refreshWidgets()
+          .then((_) => true)
+          .whenComplete(() => _refreshing = null));
+    }
+    await pickup;
+    return true;
+  } catch (_) {
+    await pickup;
+    return false;
+  }
+}
+
+Future<void> initIOSBackgroundRefresh() async {
+  backgroundChannel.setMethodCallHandler((call) async {
+    switch (call.method) {
+      case 'resume':
+        // app.dart already refreshes weather and the daily schedule on resume.
+        return _runIOSRefresh(false);
+      case 'refresh':
+        return _runIOSRefresh(call.arguments != false);
+      default:
+        throw MissingPluginException();
+    }
+  });
+  try {
+    await backgroundChannel.invokeMethod<bool>('ready');
+  } on MissingPluginException {
+    // A missing native channel must not block startup or local expiry cleanup.
+    await PickupWatch.run().catchError((_) {});
+  } on PlatformException {
+    await PickupWatch.run().catchError((_) {});
+  }
+}
+
 Future<void> initBackgroundRefresh() async {
+  if (Platform.isIOS) return initIOSBackgroundRefresh();
   if (!Platform.isAndroid) return;
   await Workmanager().initialize(backgroundCallbackDispatcher);
   await Workmanager().registerPeriodicTask(

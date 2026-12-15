@@ -2,6 +2,23 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>扫描好友课表或个人设置二维码，仅在你主动扫码时使用相机。</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array><string>pinduoduo</string><string>taobao</string></array>
+	<key>CFBundleURLTypes</key>
+	<array><dict><key>CFBundleURLSchemes</key><array><string>newclass</string></array></dict></array>
+	<key>FlutterDeepLinkingEnabled</key><false/>
+	<key>UIBackgroundModes</key><array><string>fetch</string></array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key><array><string>com.adnogpu.newclass.refresh</string></array>
+	<key>NSSupportsLiveActivities</key><true/>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict><key>UIApplicationShortcutItemTitle</key><string>周课表</string><key>UIApplicationShortcutItemType</key><string>newclass://week</string><key>UIApplicationShortcutItemIconType</key><string>UIApplicationShortcutIconTypeDate</string></dict>
+		<dict><key>UIApplicationShortcutItemTitle</key><string>作业与待办</string><key>UIApplicationShortcutItemType</key><string>newclass://tasks</string><key>UIApplicationShortcutItemIconType</key><string>UIApplicationShortcutIconTypeTask</string></dict>
+		<dict><key>UIApplicationShortcutItemTitle</key><string>宿舍电量</string><key>UIApplicationShortcutItemType</key><string>newclass://electricity</string><key>UIApplicationShortcutItemIconType</key><string>UIApplicationShortcutIconTypeHome</string></dict>
+		<dict><key>UIApplicationShortcutItemTitle</key><string>快递身份码</string><key>UIApplicationShortcutItemType</key><string>newclass://identity</string><key>UIApplicationShortcutItemIconType</key><string>UIApplicationShortcutIconTypeShortcut</string></dict>
+	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

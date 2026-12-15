@@ -8,6 +8,7 @@ import '../models/course.dart';
 import '../models/electricity_balance.dart';
 import '../models/electricity_history.dart';
 import '../models/schedule_data.dart';
+import 'ios_widgets.dart';
 import 'widget_bridge.dart';
 
 class ScheduleWidgetData {
@@ -188,6 +189,10 @@ class WidgetPublisher {
     if (!enabled) return;
     try {
       final key = schedule ? 'schedule_error' : 'electricity_error';
+      if (IOSWidgetBridge.isIOS) {
+        await IOSWidgetBridge.publish(key, jsonEncode(failed));
+        return;
+      }
       await HomeWidget.saveWidgetData<bool>(key, failed);
       if (failed) {
         final provider = schedule ? scheduleProvider : electricityProvider;

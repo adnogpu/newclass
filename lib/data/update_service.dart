@@ -6,6 +6,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/app_version.dart';
+
+export '../core/app_version.dart' show InstalledVersion;
+
+part 'ios_update_service.dart';
+
 class UpdateException implements Exception {
   const UpdateException(this.message);
 
@@ -216,16 +222,14 @@ class UpdateService {
   final http.Client _client;
   final Duration timeout;
 
-  Future<UpdateInfo> _read(UpdateRoute route, Future<void> abort) async {
-    final uri = route
-        .asset('version.json')
-        .replace(
-          queryParameters: {'_t': '${DateTime.now().millisecondsSinceEpoch}'},
-        );
+  Future<String> _read(Uri url, Future<void> abort) async {
+    final uri = url.replace(
+      queryParameters: {'_t': '${DateTime.now().millisecondsSinceEpoch}'},
+    );
     final request = http.AbortableRequest('GET', uri, abortTrigger: abort)
       ..followRedirects = false
       ..headers.addAll({
-        'Accept': 'application/json',
+        'Accept': url.path.endsWith('.md') ? 'text/plain' : 'application/json',
         'Cache-Control': 'no-cache',
       });
     final response = await _client.send(request);
@@ -237,9 +241,7 @@ class UpdateService {
       }
       bytes.add(chunk);
     }
-    return UpdateInfo.fromJson(
-      jsonDecode(utf8.decode(bytes.takeBytes())) as Map<String, dynamic>,
-    );
+    return utf8.decode(bytes.takeBytes());
   }
 
   Future<UpdateInfo> fetchLatest({
@@ -247,19 +249,36 @@ class UpdateService {
     int minimumCode = 0,
     UpdateInfo? cached,
   }) async {
+    if (AppVersion.isIOS) throw const UpdateException('iOS 不支持 Android 更新');
+    return _fetch(route, (candidate) => candidate.asset('version.json'), (
+      body,
+    ) {
+      final info = UpdateInfo.fromJson(
+        jsonDecode(body) as Map<String, dynamic>,
+      );
+      // A proxy may still serve the previous release after assets change.
+      if (info.versionCode < minimumCode ||
+          (cached != null &&
+              (info.versionCode < cached.versionCode ||
+                  (info.versionCode == cached.versionCode &&
+                      !info.samePackage(cached))))) {
+        return null;
+      }
+      return info;
+    });
+  }
+
+  Future<T> _fetch<T extends Object>(
+    UpdateRoute route,
+    Uri Function(UpdateRoute) url,
+    T? Function(String) parse,
+  ) async {
     for (final candidate in route.candidates) {
       final abort = Completer<void>();
       try {
-        final info = await _read(candidate, abort.future).timeout(timeout);
-        // A proxy may still serve the previous release after assets change.
-        if (info.versionCode < minimumCode ||
-            (cached != null &&
-                (info.versionCode < cached.versionCode ||
-                    (info.versionCode == cached.versionCode &&
-                        !info.samePackage(cached))))) {
-          continue;
-        }
-        return info;
+        final body = await _read(url(candidate), abort.future).timeout(timeout);
+        final value = parse(body);
+        if (value != null) return value;
       } on Object {
         // A timed-out, malformed or unavailable mirror cannot be trusted.
       } finally {
@@ -281,10 +300,11 @@ class UpdateService {
   }
 
   Future<InstalledVersion> currentVersion() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
-      return const InstalledVersion(0, '');
-    }
     try {
+      if (AppVersion.isIOS) return await AppVersion.iosBundle();
+      if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+        return const InstalledVersion(0, '');
+      }
       final result = await _channel.invokeMapMethod<String, dynamic>(
         'appVersion',
       );
@@ -326,11 +346,4 @@ class UpdateService {
   }
 
   void close() => _client.close();
-}
-
-class InstalledVersion {
-  const InstalledVersion(this.code, this.name);
-
-  final int code;
-  final String name;
 }

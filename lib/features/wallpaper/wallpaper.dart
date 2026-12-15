@@ -25,7 +25,10 @@ class _WallpaperPageState extends State<WallpaperPage> {
   int? _week;
   bool _busy = false;
   bool _changed = false;
-  final _supported = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  final _supported =
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
   @override
   void dispose() {
@@ -273,7 +276,8 @@ class _WallpaperPageState extends State<WallpaperPage> {
                         ),
                       ],
                       const SizedBox(height: 10),
-                      if (!_supported) const Text('系统选图和保存壁纸仅在 Android 上可用。'),
+                      if (!_supported)
+                        const Text('系统选图和保存壁纸仅在 Android 和 iOS 上可用。'),
                       Wrap(
                         alignment: WrapAlignment.center,
                         spacing: 8,

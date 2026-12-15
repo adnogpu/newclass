@@ -19,7 +19,7 @@ String friendRange(FriendPlan plan) =>
 String friendError(Object error) => switch (error) {
   FormatException e => e.message,
   PlatformException e => e.message ?? '操作失败，请重试',
-  MissingPluginException() => '请在 Android 版使用扫码和文件分享',
+  MissingPluginException() => '请在 Android 或 iOS 版使用扫码和文件分享',
   _ => '操作失败，请重新打开好友课表',
 };
 

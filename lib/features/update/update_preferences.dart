@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/app_version.dart' show AppVersion;
 import '../../core/update/apk_installer.dart';
 import '../../core/update/update_settings.dart';
 import '../../data/update_service.dart';
@@ -9,11 +10,28 @@ bool _checking = false;
 int _manualRequest = 0;
 
 Future<void> checkAutomaticUpdate(BuildContext context) async {
-  if (_checking || !ApkInstaller.supported || updateDialogOpen) return;
+  if (_checking ||
+      updateDialogOpen ||
+      (!AppVersion.isIOS && !ApkInstaller.supported)) {
+    return;
+  }
   _checking = true;
   final request = _manualRequest;
   final service = UpdateService();
   try {
+    if (AppVersion.isIOS) {
+      final settings = await UpdateSettings.load();
+      if (!settings.automatic) return;
+      final current = await service.currentVersion();
+      final info = await service.fetchIOSLatest(route: settings.route);
+      if (request == _manualRequest &&
+          context.mounted &&
+          settings.shouldPrompt(info.versionCode) &&
+          info.availableFor(current)) {
+        await showIOSUpdateDialog(context, info, current, settings);
+      }
+      return;
+    }
     // Reconcile work and clean installed/expired packages even with prompts off.
     final task = await ApkInstaller.status();
     final settings = await UpdateSettings.load();
@@ -58,6 +76,28 @@ Future<void> _open(BuildContext context, {required bool history}) async {
   final service = UpdateService();
   try {
     final settings = await UpdateSettings.load();
+    if (AppVersion.isIOS) {
+      if (!context.mounted || request != _manualRequest) return;
+      if (history) {
+        await showIOSHistory(context, settings.route);
+        return;
+      }
+      final current = await service.currentVersion();
+      if (!context.mounted || request != _manualRequest) return;
+      messenger?.showSnackBar(const SnackBar(content: Text('正在检查更新…')));
+      final IOSUpdateInfo info;
+      try {
+        info = await service.fetchIOSLatest(route: settings.route);
+      } finally {
+        if (request == _manualRequest && messenger?.mounted == true) {
+          messenger!.hideCurrentSnackBar();
+        }
+      }
+      if (context.mounted && request == _manualRequest) {
+        await showIOSUpdateDialog(context, info, current, settings);
+      }
+      return;
+    }
     final task = await ApkInstaller.status();
     final current = await service.currentVersion();
     if (!context.mounted || request != _manualRequest) return;

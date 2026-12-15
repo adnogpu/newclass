@@ -7,6 +7,13 @@ on:
       - "README.md"
       - "LICENSE"
       - "**.md"
+      - "website/**"
+      - "ios/**"
+      - "tool/ios_*"
+      - "tool/site*.py"
+      - "tool/test_site*.py"
+      - ".github/workflows/website.yml"
+      - ".github/workflows/build-ipa.yml"
   workflow_dispatch:
 
 permissions:
@@ -14,6 +21,8 @@ permissions:
 
 jobs:
   build:
+    # Shared Flutter sources can change for an iOS-only release.
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[ios-only]')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

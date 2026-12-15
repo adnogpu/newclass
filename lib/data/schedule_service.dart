@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../core/models/schedule_data.dart';
 import '../core/storage/settings_store.dart';
 import '../core/schedule/sync_window.dart';
@@ -53,7 +55,12 @@ class ScheduleService {
   /// Saved cookies are reused first; if the session has expired, the bundled
   /// OCR solver can log in again without interrupting the user.
   Future<bool> maybeDailySilentSync({DateTime? now}) async {
-    if (!store.isConfigured || _dailySyncInProgress) return false;
+    // iOS only synchronizes when the user requests it in the foreground.
+    if (defaultTargetPlatform == TargetPlatform.iOS ||
+        !store.isConfigured ||
+        _dailySyncInProgress) {
+      return false;
+    }
     final current = now ?? clock();
     if (ScheduleWindow.paused(current)) return false;
     if (!SettingsStore.scheduleAutoSyncDue(

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -93,19 +94,34 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     }
   }
 
+  static const _launch = MethodChannel('newclass/launch');
+  bool get _ios => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+  bool get _mobile =>
+      _ios || (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
+
   Future<void> _initPlatform() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (!_mobile) return;
     _taskShares.start(_navigatorKey, widget.store);
     try {
-      var receivedClick = false;
-      _widgetClickSubscription = widgetClickStream().listen((uri) {
-        if (!mounted || uri == null) return;
-        receivedClick = true;
-        _applyWidgetUri(uri);
-      });
-      final initial = await initialWidgetLaunch();
-      if (!mounted) return;
-      if (!receivedClick) _applyWidgetUri(initial);
+      if (_ios) {
+        _launch.setMethodCallHandler((call) async {
+          if (mounted && call.method == 'open' && call.arguments is String) {
+            _applyWidgetUri(Uri.tryParse(call.arguments as String));
+          }
+        });
+        final initial = await _launch.invokeMethod<String>('ready');
+        if (mounted && initial != null) _applyWidgetUri(Uri.tryParse(initial));
+      } else {
+        var receivedClick = false;
+        _widgetClickSubscription = widgetClickStream().listen((uri) {
+          if (!mounted || uri == null) return;
+          receivedClick = true;
+          _applyWidgetUri(uri);
+        });
+        final initial = await initialWidgetLaunch();
+        if (!mounted) return;
+        if (!receivedClick) _applyWidgetUri(initial);
+      }
     } catch (_) {}
     try {
       await initBackgroundRefresh();
@@ -127,8 +143,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
 
   void _refreshScheduleSilently() {
     if (!widget.enablePlatformServices ||
-        kIsWeb ||
-        defaultTargetPlatform != TargetPlatform.android ||
+        !_mobile ||
         !widget.store.isConfigured) {
       return;
     }
@@ -162,6 +177,9 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     _destination.value = switch (uri!.host) {
       'electricity' => (main: _MainTab.campus, campus: CampusTab.electricity),
       'schedule' => (main: _MainTab.today, campus: previous.campus),
+      'identity' => (main: _MainTab.campus, campus: CampusTab.identity),
+      'study' => (main: _MainTab.study, campus: previous.campus),
+      'week' => (main: _MainTab.week, campus: previous.campus),
       'pickup' => (main: _MainTab.campus, campus: CampusTab.pickup),
       'settings' ||
       'update' => (main: _MainTab.settings, campus: previous.campus),
@@ -210,6 +228,9 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     widget.store.removeListener(_onIdentityChanged);
     _taskShares.dispose();
     _widgetClickSubscription?.cancel();
+    if (_ios && widget.enablePlatformServices) {
+      _launch.setMethodCallHandler(null);
+    }
     _destination.dispose();
     super.dispose();
   }

@@ -6,16 +6,34 @@ class CaptchaOcr {
 
   static const _channel = MethodChannel('newclass/native');
 
+  // This flag also enables unattended submissions. iOS uses display-only
+  // assistance inside the manual sheet and must never enter this path.
   static bool get isSupported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  static bool get supportsPreview =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+  static Future<bool> showPreview(Uint8List imageBytes) async {
+    if (!supportsPreview || imageBytes.isEmpty) return false;
+    try {
+      return await _channel.invokeMethod<bool>('showCaptchaPreview', {
+            'bytes': imageBytes,
+          }) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
 
   static Future<int?> solve(Uint8List imageBytes) async {
     if (!isSupported) return null;
     try {
-      final texts = await _channel.invokeListMethod<String>(
-        'ocrCaptcha',
-        {'bytes': imageBytes},
-      );
+      final texts = await _channel.invokeListMethod<String>('ocrCaptcha', {
+        'bytes': imageBytes,
+      });
       if (texts == null) return null;
       for (final text in texts) {
         final answer = solveText(text);

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
 import '../reminders.dart';
+import 'ios_widgets.dart';
 import 'widget_bridge.dart';
 
 const _prefix = 'com.adnogpu.newclass.widget.';
@@ -31,7 +32,7 @@ Future<void> _publish(
   String provider,
   List<Map<String, dynamic>> items,
 ) async {
-  if (kIsWeb || !Platform.isAndroid) return;
+  if (kIsWeb || (!Platform.isAndroid && !IOSWidgetBridge.isIOS)) return;
   try {
     await publishWidgetData(
       key: key,

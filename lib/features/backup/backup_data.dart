@@ -20,6 +20,13 @@ enum BackupItem {
 
   const BackupItem(this.label);
   final String label;
+
+  // Preserve the complete wire schema when reading codes from another OS.
+  bool get supported =>
+      defaultTargetPlatform != TargetPlatform.iOS ||
+      (this != widgets && this != updates);
+
+  static Iterable<BackupItem> get available => values.where((i) => i.supported);
 }
 
 class BackupError implements Exception {

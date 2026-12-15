@@ -66,6 +66,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage>
     with WidgetsBindingObserver {
   bool get _android =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  bool get _ios => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
   Map<String, dynamic> _system = {};
   RefreshDiagnostics? _local;
   bool _busy = false;
@@ -103,7 +104,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage>
     final (local, system) = await (
       _tryRead(RefreshDiagnostics.read),
       _tryRead(
-        () async => _android
+        () async => _android || _ios
             ? _channel.invokeMapMethod<String, dynamic>('backgroundDiagnostics')
             : null,
       ),
@@ -323,8 +324,67 @@ class _DiagnosticsPageState extends State<DiagnosticsPage>
                   '仅读取本机状态，不会发起查询或发送通知。${_checked == null ? '' : '\n最近检测　${_time(_checked)}'}',
                 ),
                 if (_checked != null) ...[
-                  if (!_android) _note('系统诊断和后台调度仅适用于 Android。'),
-                  if (_android && _system.isEmpty) _note('暂时无法检测系统状态，请稍后重试。'),
+                  if (!_android && !_ios) _note('当前平台不支持系统诊断和后台调度。'),
+                  if ((_android || _ios) && _system.isEmpty)
+                    _note('暂时无法检测系统状态，请稍后重试。'),
+                  if (_ios) ...[
+                    _section(Icons.notifications_none, '静音通知', [
+                      _setting(
+                        'permission',
+                        '通知权限',
+                        '已允许',
+                        '未允许',
+                        'notifications',
+                      ),
+                      _setting(
+                        'enabled',
+                        '显示通知',
+                        '已开启',
+                        '已关闭',
+                        'notifications',
+                      ),
+                      _row(
+                        '待发送的本地提醒',
+                        _system['pending'] is int
+                            ? '${_system['pending']} 条'
+                            : _unknown,
+                      ),
+                      _note('提醒不使用声音或振动。专注模式和通知摘要可能影响显示时间。'),
+                    ]),
+                    _section(Icons.update, '后台 App 刷新', [
+                      _setting(
+                        'backgroundRefresh',
+                        '后台 App 刷新',
+                        '可用',
+                        '已关闭或受限',
+                        'app',
+                      ),
+                      _setting(
+                        'powerSaver',
+                        '低电量模式',
+                        '已开启，可能暂停刷新',
+                        '未开启',
+                        'app',
+                        expect: false,
+                      ),
+                      _row('系统调度', _work),
+                      _row('最早执行时间', _next),
+                      _row('最近一次后台任务', switch (_system['lastResult']) {
+                        'success' => '已完成，查询结果见下方记录',
+                        'expired' => '系统执行时间已用完',
+                        'unavailable' => '暂时无法调度或启动后台任务',
+                        'failed' => '刷新未完成，保留原有缓存',
+                        _ => '暂无记录',
+                      }),
+                      _note(
+                        '实际执行由 iOS 安排，可能延迟或跳过。外卖检查仅在开启后的 30 分钟内有效，回到前台时会检查仍有效的订单。',
+                      ),
+                      if (local != null) ...[
+                        _business('后台课表同步', local.schedule),
+                        _business('后台电量查询', local.power),
+                      ],
+                    ]),
+                  ],
                   _section(Icons.history, '最近数据', [
                     if (local == null)
                       _note('暂时无法读取本机记录')

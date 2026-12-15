@@ -2,12 +2,18 @@
   <img src="assets/icon.png" width="80" alt="newclass 应用图标">
 </p>
 <h1 align="center">newclass</h1>
-<p align="center">南京理工大学泰州科技学院 · Android 8.0 及以上</p>
+<p align="center">南京理工大学泰州科技学院 · Android 8.0+ · iOS 15+ 自签测试</p>
 <p align="center">
   <a href="https://github.com/adnogpu/newclass/releases/download/latest/newclass.apk"><strong>下载通用 APK</strong></a> ·
   <a href="https://v4.gh-proxy.org/https://github.com/adnogpu/newclass/releases/download/latest/newclass.apk">加速下载</a> ·
   <a href="CHANGELOG.md">更新日志</a>
 </p>
+
+[官网](https://newclass.afsmc.cn/) · [iOS 自签测试版与校验文件](https://github.com/adnogpu/newclass/releases/tag/ios-unsigned)
+
+**iOS 仅提供未签名 IPA，普通 iOS 用户暂时无法直接安装。** 仅供可自行签名的用户测试，每次更新都需要重新签名。标准版 `newclass-unsigned.ipa` 只含主应用。增强版 `newclass-extended-unsigned.ipa` 还含桌面组件和分享扩展，需分别签名并在同一个开发团队下配置匹配的 App Group。自签工具不支持这些权限时请选标准版。
+
+iOS 教务验证支持手动输入。系统决定后台刷新时间，通知采用静音方式。实时活动需要增强版、iOS 16.1 及以上和系统授权，灵动岛还需兼容机型。快捷取件能否直达取决于第三方应用。安卓专属的 APK 安装、系统磁贴和组件固定操作不适用于 iOS。
 
 ## 主要功能
 
@@ -23,7 +29,7 @@
 ## 首次使用
 
 1. 填写本人教务账号、密码和宿舍房间号，点击「开始使用」。
-2. 若课表为空，点击「同步课表」。验证码由手机自动识别。周次不对时，在「设置」中调整「开学日期」。
+2. 若课表为空，点击「同步课表」。Android 支持本机自动识别验证码，iOS 按提示手动输入。周次不对时，在「设置」中调整「开学日期」。
 3. 在「设置」中可添加桌面组件、修改账号和房间号，或点击「检查更新」获取新版。
 
 想让桌面组件全程显示倒计时，可在「设置 → 后台运行与刷新诊断」检查精确闹钟权限。未授权时，组件会在临近上下课的最后 15 分钟内切换为具体时刻。系统省电策略仍可能延迟课程切换。

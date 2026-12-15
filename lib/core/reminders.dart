@@ -65,6 +65,10 @@ abstract final class Reminders {
     }
   }
 
+  // The native scheduler only needs the next wake time, never order data.
+  static Future<bool> pickupWake(DateTime? date) =>
+      _send('pickupWake', date?.millisecondsSinceEpoch);
+
   static Future<bool> schedule() => _send('schedule');
   static Future<bool> refreshTasks() => _send('tasks');
   static Future<bool> changes(int count) => _send('changes', count);

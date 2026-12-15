@@ -1,0 +1,72 @@
+name: Website data
+
+on:
+  workflow_run:
+    workflows: [Build APK, Build iOS]
+    branches: [main]
+    types: [completed]
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - 'tool/site*.py'
+      - 'tool/test_site*.py'
+      - '.github/workflows/website.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: website-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: >-
+      github.repository == 'adnogpu/newclass' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test website data and edge fallback
+        run: python -I -X utf8 -m unittest discover -s tool -p 'test_site*.py'
+      - name: Open the independent website data branch
+        run: |
+          branch=$(git ls-remote --heads origin refs/heads/website-data)
+          if [[ -n "$branch" ]]; then
+            git fetch --depth=1 origin refs/heads/website-data
+            git worktree add --detach "$RUNNER_TEMP/site" FETCH_HEAD
+          else
+            git worktree add --orphan -b website-data "$RUNNER_TEMP/site"
+          fi
+      - name: Verify current public release assets and combine with website copy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRE_IOS: ${{ github.event.workflow_run.name == 'Build iOS' }}
+        run: |
+          output="$RUNNER_TEMP/site/site.json"
+          args=()
+          if [[ "$REQUIRE_IOS" == true ]]; then args+=(--require-ios); fi
+          # A rolling release can be mid-upload when the other platform finishes.
+          for attempt in 1 2 3 4; do
+            if python -I -X utf8 tool/site_data.py "$output" "${args[@]}"; then exit 0; fi
+            sleep $((attempt * 10))
+          done
+          exit 1
+      - name: Publish only the validated snapshot
+        working-directory: ${{ runner.temp }}/site
+        run: |
+          git add -- site.json
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Sync website content and published releases'
+            git push origin HEAD:refs/heads/website-data
+          fi

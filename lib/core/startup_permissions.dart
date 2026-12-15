@@ -12,6 +12,8 @@ class StartupPermissions {
   /// once per install. They cannot be granted through the normal runtime
   /// permission dialog, so each opens the relevant system screen.
   static Future<void> requestOnce() async {
+    // On iOS, only an explicit reminder opt-in may request alert access.
+    // Background App Refresh has no runtime permission dialog.
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     try {
       final prefs = await SharedPreferences.getInstance();

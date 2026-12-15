@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -67,23 +68,50 @@ class PickupWatch {
   final Future<void> Function(String name, Duration delay) schedule;
   final Future<void> Function(String name) unschedule;
 
-  static Future<void> _schedule(String name, Duration delay) =>
-      Workmanager().registerOneOffTask(
-        name,
-        taskName,
-        // Android's plugin takes whole seconds. Never wake before expiry.
-        initialDelay: Duration(seconds: (delay.inMilliseconds / 1000).ceil()),
-        existingWorkPolicy: ExistingWorkPolicy.keep,
-        constraints: Constraints(networkType: NetworkType.connected),
-      );
+  static bool get _ios =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+  static Timer? _timer;
 
-  static Future<void> _unschedule(String name) =>
-      Workmanager().cancelByUniqueName(name);
+  // One wake covers all sessions. The timer runs only while iOS lets Dart run.
+  // Persisted deadlines, not the timer, decide which orders may be queried.
+  static Future<void> _wake(List<PickupCheck> checks) async {
+    _timer?.cancel();
+    final next = checks
+        .map((c) => c.due)
+        .fold<DateTime?>(null, (a, b) => a == null || b.isBefore(a) ? b : a);
+    if (next != null) {
+      final remaining = next.difference(DateTime.now());
+      _timer = Timer(remaining.isNegative ? Duration.zero : remaining, () {
+        unawaited(run().catchError((_) {}));
+      });
+    }
+    await Reminders.pickupWake(next);
+  }
+
+  static Future<void> _schedule(String name, Duration delay) async {
+    if (_ios) return;
+    await Workmanager().registerOneOffTask(
+      name,
+      taskName,
+      // Android's plugin takes whole seconds. Never wake before expiry.
+      initialDelay: Duration(seconds: (delay.inMilliseconds / 1000).ceil()),
+      existingWorkPolicy: ExistingWorkPolicy.keep,
+      constraints: Constraints(networkType: NetworkType.connected),
+    );
+  }
+
+  static Future<void> _unschedule(String name) async {
+    if (!_ios) await Workmanager().cancelByUniqueName(name);
+  }
 
   static Future<void> run() async {
     final api = PickupApi();
     try {
-      await const PickupWatch().checkDue(api.query);
+      const watch = PickupWatch();
+      await watch.checkDue(api.query);
+      if (_ios) {
+        await withPickupStore((prefs) => _wake(watch._read(prefs)));
+      }
     } finally {
       api.close();
     }
@@ -119,6 +147,7 @@ class PickupWatch {
         ? await prefs.remove(_key)
         : await prefs.setStringList(_key, checks.map(jsonEncode).toList());
     if (!ok) throw StateError('无法保存检查状态');
+    if (_ios && schedule == _schedule) await _wake(checks);
   }
 
   Future<List<PickupCheck>> active() => withPickupStore((prefs) async {

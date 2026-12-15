@@ -57,3 +57,14 @@ app.*.map.json
 # Local tooling artifacts
 /.playwright-mcp/
 /.zcode/
+
+# Tencent Cloud EdgeOne
+.env
+.edgeone/*
+.tef_dist/*
+
+# iOS build and signing artifacts
+*.ipa
+*.xcarchive/
+*.mobileprovision
+*.p8
