@@ -33,6 +33,9 @@ void main() {
       return switch (call.method) {
         'state' => {
           'canNotify': true,
+          'morningBriefing': true,
+          'briefingPending': true,
+          'briefingArmed': false,
           'minutes': 10,
           'thresholds': [30, 15, 8],
         },
@@ -120,6 +123,11 @@ void main() {
       expect(find.text('实时课程通知'), findsNothing);
       expect(find.textContaining('精确闹钟'), findsNothing);
       expect(find.textContaining('最近 60 条'), findsOneWidget);
+      expect(find.text('早间简报'), findsOneWidget);
+      expect(find.text('试发静音简报'), findsNothing);
+      expect(find.textContaining('待补发'), findsNothing);
+      expect(find.textContaining('排程失败'), findsNothing);
+      expect(find.textContaining('修改时间不会开启提醒'), findsNothing);
     },
   );
 

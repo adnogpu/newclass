@@ -62,13 +62,23 @@ void main() {
       ]) {
         expect(refreshed.where((p) => p == provider), hasLength(3));
       }
+      bool enabled(String label) => tester
+          .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, label))
+          .value;
+      expect(enabled('秒级倒计时'), isFalse);
+      await tap(find.text('秒级倒计时'));
+      expect(saved['widget_countdown_seconds'], true);
+      expect(
+        refreshed.where((p) => p == 'TodayScheduleWidgetProvider'),
+        hasLength(4),
+      );
       await tester.pumpWidget(const SizedBox.shrink());
       await show();
       expect(tester.widget<Slider>(find.byType(Slider)).value, 50);
-      expect(
-        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
-        isFalse,
-      );
+      expect(enabled('自动切换到明日课表'), isFalse);
+      expect(enabled('秒级倒计时'), isTrue);
+      await tap(find.text('秒级倒计时'));
+      expect(saved['widget_countdown_seconds'], false);
       expect(
         tester
             .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '薄荷'))

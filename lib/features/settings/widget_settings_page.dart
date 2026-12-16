@@ -210,7 +210,7 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage>
               ),
             const Divider(height: 24),
             const Text(
-              '未授权精确闹钟时，临近上下课会显示具体时刻。系统省电策略可能延迟刷新。天气来自 Open-Meteo，超过一天的观测不再显示。',
+              '默认显示上下课时刻和预计剩余时间。开启秒级倒计时后，若未授权精确闹钟，临近上下课会显示具体时刻。系统省电策略可能延迟刷新。天气来自 Open-Meteo，超过一天的观测不再显示。',
             ),
           ],
         ),

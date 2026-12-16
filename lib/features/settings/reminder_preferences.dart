@@ -157,13 +157,80 @@ class _ReminderPreferencesState extends State<ReminderPreferences>
     onChanged: _busy ? null : (enabled) => _change(key, enabled),
   );
 
+  String _clock(TimeOfDay time) =>
+      '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+
+  String _briefingStatus() {
+    final pending = _values['briefingPending'] == true;
+    final next = _values['briefingNextAt'];
+    final now = DateTime.now();
+    final lines = <String>[if (pending) '有简报待补发'];
+    if (_values['canNotify'] != true) {
+      lines.add('简报已暂停，请检查系统通知设置');
+    } else if (_values['briefingArmed'] == false || next == 0) {
+      lines.add('简报排程失败，请检查系统设置后重新开启简报');
+    } else if (_values['briefingArmed'] == true &&
+        next is int &&
+        next > now.millisecondsSinceEpoch) {
+      final at = DateTime.fromMillisecondsSinceEpoch(next);
+      final tomorrow = DateTime(now.year, now.month, now.day + 1);
+      final day = DateUtils.isSameDay(at, now)
+          ? '今天'
+          : DateUtils.isSameDay(at, tomorrow)
+          ? '明天'
+          : '${at.month}月${at.day}日';
+      lines.add('下次提醒：$day ${_clock(TimeOfDay.fromDateTime(at))}');
+    } else if (!pending) {
+      lines.add('暂时无法获取下次简报时间');
+    }
+    return lines.join('\n');
+  }
+
+  Future<void> _testBriefing() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final granted = await Reminders.requestPermission();
+      final current = await Reminders.state();
+      if (!mounted) return;
+      if (current.isNotEmpty) _values = current;
+      String? failure;
+      if (!granted || current['permission'] == false) {
+        failure = '未获得通知权限，请在系统设置中允许通知';
+      } else if (current['channelSilent'] == false) {
+        failure = '请将提醒渠道设为静音，关闭声音和振动后再试';
+      } else if (current['canNotify'] != true ||
+          current['enabled'] == false ||
+          current['channelEnabled'] == false) {
+        failure = '无法试发，请检查系统通知和静音提醒渠道是否开启';
+      } else if (!await Reminders.testBriefing()) {
+        failure = '简报试发失败，请检查系统通知设置后重试';
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(failure ?? '已静音试发简报，请查看通知栏'),
+            action: failure == null
+                ? null
+                : SnackBarAction(label: '系统通知设置', onPressed: _systemSettings),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Widget _briefing({required bool morning}) {
     final slot = morning ? 'morning' : 'evening';
     final label = morning ? '早间简报' : '晚间简报';
     final minute = _values['${slot}Minute'] as int? ?? (morning ? 420 : 1260);
     final time = TimeOfDay(hour: minute ~/ 60, minute: minute % 60);
-    final text =
-        '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+    final off = _values['${slot}Briefing'] != true;
     return Column(
       children: [
         _toggle(
@@ -174,7 +241,10 @@ class _ReminderPreferencesState extends State<ReminderPreferences>
         ListTile(
           key: ValueKey('reminder-${slot}Minute'),
           title: Text('$label时间'),
-          trailing: Text('$text ›'),
+          subtitle: off && defaultTargetPlatform == TargetPlatform.android
+              ? Text('$label未开启，修改时间不会开启提醒')
+              : null,
+          trailing: Text('${_clock(time)} ›'),
           enabled: !_busy,
           onTap: () async {
             final picked = await showTimePicker(
@@ -213,16 +283,19 @@ class _ReminderPreferencesState extends State<ReminderPreferences>
     final colors = Theme.of(context).colorScheme;
     final minutes = _values['minutes'] ?? 10;
     final levels = (_values['thresholds'] as List? ?? [30, 15, 8]).join(' / ');
-    final active = [
-      'course',
-      'live',
-      'changes',
-      'taskReminders',
-      'morningBriefing',
-      'eveningBriefing',
-      'power',
-      'pickup',
-    ].any((key) => _values[key] == true);
+    final briefingEnabled =
+        _values['morningBriefing'] == true ||
+        _values['eveningBriefing'] == true;
+    final active =
+        briefingEnabled ||
+        [
+          'course',
+          'live',
+          'changes',
+          'taskReminders',
+          'power',
+          'pickup',
+        ].any((key) => _values[key] == true);
     final warning =
         _error ??
         (active &&
@@ -280,12 +353,22 @@ class _ReminderPreferencesState extends State<ReminderPreferences>
             _toggle('changes', '课表变动提醒', '同步发现课表变动时静音通知'),
             _briefing(morning: true),
             _briefing(morning: false),
+            if (!ios) ...[
+              if (briefingEnabled) ListTile(title: Text(_briefingStatus())),
+              ListTile(
+                key: const ValueKey('reminder-testBriefing'),
+                title: const Text('试发静音简报'),
+                subtitle: const Text('仅试发一次，不影响正式简报'),
+                trailing: const Icon(Icons.send_outlined),
+                enabled: !_busy,
+                onTap: _testBriefing,
+              ),
+            ],
             if (!ios &&
                 _values['exact'] == false &&
                 (_values['course'] == true ||
                     _values['live'] == true ||
-                    _values['morningBriefing'] == true ||
-                    _values['eveningBriefing'] == true ||
+                    briefingEnabled ||
                     _values['taskReminders'] == true))
               const ListTile(subtitle: Text('未允许精确闹钟，课程、待办和简报可能延迟或跳过')),
             _toggle('power', '低电量提醒', '低于 $levels 度时提醒，学校读数可能延迟'),

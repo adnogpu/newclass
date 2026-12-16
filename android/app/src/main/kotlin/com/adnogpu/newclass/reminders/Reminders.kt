@@ -1,6 +1,7 @@
 package com.adnogpu.newclass.reminders
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import es.antonborri.home_widget.HomeWidgetPlugin
 import java.math.BigDecimal
@@ -14,6 +15,7 @@ import java.util.Base64
 object Reminders {
     private const val ARMED = "armed"
     private const val BRIEFING_AT = "briefing.at"
+    private const val BRIEFING_ARMED = "briefing.armed"
     private const val BRIEFINGS_SENT = "briefing.sent"
     private const val TASKS_ARMED = "tasks.armed"
     private const val TASKS_SENT = "tasks.sent"
@@ -59,7 +61,7 @@ object Reminders {
         if (old.eveningBriefing && !options.eveningBriefing) {
             SilentNotifications.cancel(context, SilentNotifications.BRIEFING + Briefing.EVENING.name)
         }
-        refreshBriefings(context)
+        refreshBriefings(context, options, old)
         if (old.changes && !options.changes) SilentNotifications.cancel(context, SilentNotifications.CHANGES)
         if (old.power && !options.power) clearPower(context)
         if (old.pickup && !options.pickup) SilentNotifications.cancel(context, SilentNotifications.PICKUP)
@@ -68,7 +70,13 @@ object Reminders {
 
     fun status(context: Context): Map<String, Any> {
         val access = SilentNotifications.access(context)
+        val prefs = state(context)
+        val nextAt = prefs.getLong(BRIEFING_AT, 0L)
+        val now = ZonedDateTime.now()
         return mapOf(
+            "briefingNextAt" to nextAt,
+            "briefingArmed" to (nextAt > 0L && prefs.getBoolean(BRIEFING_ARMED, true)),
+            "briefingPending" to prefs.briefingSlots().values.any { it.pending(now) },
             "permission" to access.permission, "enabled" to access.enabled,
             "channelEnabled" to access.channelEnabled, "channelSilent" to access.channelSilent,
             "canNotify" to access.canNotify, "channelId" to SilentNotifications.CHANNEL,
@@ -163,34 +171,60 @@ object Reminders {
         if (state(context).contains(BRIEFING_AT)) refreshBriefings(context)
     }
 
+    private fun SharedPreferences.briefingSlots() = buildMap {
+        for (type in Briefing.entries) {
+            val key = "briefing.${type.name}"
+            val at = getLong("$key.next", 0L)
+            if (at > 0L) put(type, BriefingSlot(at, getLong("$key.pending", 0L), getLong("$key.retry", 0L)))
+        }
+    }
+
     @Synchronized
     fun refreshBriefings(context: Context) {
         val options = config(context)
+        refreshBriefings(context, options, options)
+    }
+
+    private fun refreshBriefings(context: Context, options: ReminderConfig, previous: ReminderConfig) {
         val prefs = state(context)
-        val armedAt = prefs.getLong(BRIEFING_AT, 0L).takeIf { it > 0L }
-        if (!options.morningBriefing && !options.eveningBriefing && armedAt == null) return
+        val at = prefs.getLong(BRIEFING_AT, 0L).takeIf { it > 0L }
+        if (!options.morningBriefing && !options.eveningBriefing && at == null) return
         val now = ZonedDateTime.now()
         val today = now.toLocalDate()
-        val sent = prefs.getString(BRIEFINGS_SENT, null)?.split(',').orEmpty().toMutableList()
-        val plan = briefingPlan(options, now, armedAt, sent.toSet())
-        val armed = CourseTimer.replace(context, plan.nextAt, CourseTimer.BRIEFING)
-        val edit = prefs.edit()
-        if (armed && plan.nextAt != null) edit.putLong(BRIEFING_AT, plan.nextAt) else edit.remove(BRIEFING_AT)
-        if (plan.due.isNotEmpty() && SilentNotifications.access(context).canNotify) {
-            val data = HomeWidgetPlugin.getData(context).all
-            val midnight = today.plusDays(1).atStartOfDay(now.zone).toInstant().toEpochMilli()
-            for (type in plan.due) {
-                val body = runCatching { type.body(data, now) }.getOrNull() ?: continue
-                val timeout = midnight - System.currentTimeMillis()
-                if (timeout > 0 && SilentNotifications.post(context, SilentNotifications.BRIEFING + type.name,
-                        Uri.parse("newclass://schedule"), type.title, body, timeout)) {
-                    sent += type.event(today)
-                    edit.putString(BRIEFINGS_SENT, sent.takeLast(64).joinToString(","))
-                }
+        val midnight = today.plusDays(1).atStartOfDay(now.zone).toInstant().toEpochMilli()
+        val sent = prefs.getString(BRIEFINGS_SENT, null)?.split(',')?.toSet().orEmpty()
+        val data by lazy { HomeWidgetPlugin.getData(context).all }
+        val plan = briefingPlan(options, now, at, sent, prefs.briefingSlots(), previous,
+            inexact = !CourseTimer.exact(context)) { type ->
+            if (!SilentNotifications.access(context).canNotify) return@briefingPlan false
+            val body = type.body(data, now)
+            val timeout = midnight - System.currentTimeMillis()
+            timeout > 0 && SilentNotifications.post(context, SilentNotifications.BRIEFING + type.name,
+                Uri.parse("newclass://schedule"), type.title, body, timeout)
+        }
+        val nextAt = plan.nextAt
+        val armed = CourseTimer.replace(context, nextAt, CourseTimer.BRIEFING)
+        val edit = prefs.edit().putBoolean(BRIEFING_ARMED, armed)
+        // Keep the intended wake time on registration failure so status and a later refresh can recover.
+        if (nextAt != null) edit.putLong(BRIEFING_AT, nextAt) else edit.remove(BRIEFING_AT)
+        for (type in Briefing.entries) {
+            val key = "briefing.${type.name}"
+            val slot = plan.slots[type]
+            if (slot == null) {
+                edit.remove("$key.next").remove("$key.pending").remove("$key.retry")
+            } else {
+                edit.putLong("$key.next", slot.nextAt).putLong("$key.pending", slot.pendingAt)
+                    .putLong("$key.retry", slot.retryAt)
             }
         }
+        if (plan.sent != sent) edit.putString(BRIEFINGS_SENT, plan.sent.toList().takeLast(64).joinToString(","))
         edit.apply()
     }
+
+    fun testBriefing(context: Context): Boolean = SilentNotifications.post(
+        context, SilentNotifications.BRIEFING + "TEST", Uri.parse("newclass://settings"),
+        "校园简报测试", "这是一条静音测试通知，不影响早晚简报的发送。", 5 * 60_000L,
+    )
 
     @Synchronized
     internal fun onTasksAlarm(context: Context) {

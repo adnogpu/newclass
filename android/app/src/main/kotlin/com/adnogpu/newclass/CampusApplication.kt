@@ -33,6 +33,7 @@ class CampusApplication : Application(), CampusBridgePlugin.Host {
                 Reminders.refreshSchedule(this)
                 state()
             }
+            "testBriefing" -> Reminders.testBriefing(this)
             "schedule" -> Reminders.refreshSchedule(this)
             "tasks" -> {
                 Reminders.refreshTasks(this)

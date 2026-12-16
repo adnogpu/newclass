@@ -15,6 +15,16 @@ class TodayScheduleWidgetProvider : CampusWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         when (intent.action) {
+            ACTION_MINUTE -> {
+                if (context.getSystemService(android.os.PowerManager::class.java).isInteractive) {
+                    val boundary = fallbackAt
+                    if (boundary == null || System.currentTimeMillis() >= boundary) {
+                        WidgetRenderer.updateAll(context)
+                    } else {
+                        WidgetRenderer.tick(context)
+                    }
+                }
+            }
             ACTION_REFRESH,
             Intent.ACTION_DATE_CHANGED,
             Intent.ACTION_BOOT_COMPLETED,
@@ -30,7 +40,22 @@ class TodayScheduleWidgetProvider : CampusWidgetProvider() {
 
     companion object {
         private const val ACTION_REFRESH = "com.adnogpu.newclass.widget.REFRESH_SCHEDULE"
+        private const val ACTION_MINUTE = "com.adnogpu.newclass.widget.REFRESH_MINUTE"
         private const val ALARM_REQUEST_CODE = 1001
+
+        // TIME_TICK can be deferred while the app is cached. Use one shared,
+        // non-waking alarm only while a visible widget has a minute timer.
+        private fun minuteAlarm(context: Context, manager: AlarmManager, enabled: Boolean) {
+            val intent = Intent(context, TodayScheduleWidgetProvider::class.java).setAction(ACTION_MINUTE)
+            val timer = PendingIntent.getBroadcast(context, ALARM_REQUEST_CODE + 2, intent,
+                PendingIntent.FLAG_IMMUTABLE or (if (enabled) 0 else PendingIntent.FLAG_NO_CREATE)) ?: return
+            if (!enabled) {
+                manager.cancel(timer)
+                return
+            }
+            val nextMinute = (System.currentTimeMillis() / 60_000L + 1) * 60_000L
+            runCatching { manager.setRepeating(AlarmManager.RTC, nextMinute, 60_000L, timer) }
+        }
 
         fun refreshIntent(context: Context): Intent =
             Intent(context, TodayScheduleWidgetProvider::class.java).setAction(ACTION_REFRESH)
@@ -65,8 +90,11 @@ class TodayScheduleWidgetProvider : CampusWidgetProvider() {
         private val boundaryReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 val target = fallbackAt ?: return
-                if (intent.action != Intent.ACTION_TIME_TICK || System.currentTimeMillis() >= target) {
-                    checkBoundary(context.applicationContext)
+                if (System.currentTimeMillis() >= target) {
+                    WidgetRenderer.updateAll(context.applicationContext)
+                } else {
+                    WidgetRenderer.tick(context.applicationContext)
+                    if (intent.action != Intent.ACTION_TIME_TICK) armCallback(context.applicationContext)
                 }
             }
         }
@@ -88,12 +116,15 @@ class TodayScheduleWidgetProvider : CampusWidgetProvider() {
 
         // Return whether the actual boundary has an exact alarm. The separate
         // non-waking window lets the launcher stop counting before a late alarm.
-        internal fun scheduleRefresh(context: Context, atMillis: Long?, switchAt: Long? = null): Boolean {
+        internal fun scheduleRefresh(
+            context: Context, atMillis: Long?, switchAt: Long? = null, watchMinutes: Boolean = false,
+        ): Boolean {
             val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             fun alarm(code: Int) = PendingIntent.getBroadcast(
                 context, code, refreshIntent(context),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
+            minuteAlarm(context, manager, watchMinutes && atMillis != null)
             val pending = alarm(ALARM_REQUEST_CODE)
             val switch = alarm(ALARM_REQUEST_CODE + 1)
             manager.cancel(switch)
@@ -105,7 +136,7 @@ class TodayScheduleWidgetProvider : CampusWidgetProvider() {
             try {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || manager.canScheduleExactAlarms()) {
                     manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pending)
-                    watchBoundary(context, null)
+                    watchBoundary(context, atMillis.takeIf { watchMinutes })
                     return true
                 }
             } catch (_: SecurityException) {

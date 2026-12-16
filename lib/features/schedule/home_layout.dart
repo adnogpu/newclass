@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -93,6 +94,10 @@ class _HomeLayoutPageState extends State<HomeLayoutPage> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final hasReminders =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
     return Scaffold(
       appBar: AppBar(
         title: const Text('今日主页'),
@@ -157,6 +162,13 @@ class _HomeLayoutPageState extends State<HomeLayoutPage> {
                           ),
                           value: enabled,
                           title: Text(m.label),
+                          subtitle: m == HomeModule.briefing
+                              ? Text(
+                                  hasReminders
+                                      ? '仅控制首页卡片，早晚通知请在「静音提醒」中设置'
+                                      : '仅控制首页卡片',
+                                )
+                              : null,
                           onChanged: (show) =>
                               setState(() => draft = draft.toggle(m, show)),
                         ),

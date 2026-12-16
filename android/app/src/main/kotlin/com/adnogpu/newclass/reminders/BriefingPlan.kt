@@ -17,36 +17,80 @@ internal enum class Briefing(val title: String) {
     fun target(day: LocalDate): LocalDate = if (this == EVENING) day.plusDays(1) else day
 }
 
-internal data class BriefingPlan(val due: List<Briefing>, val nextAt: Long?)
+private const val BRIEFING_WINDOW = 30 * 60_000L
+// Android may batch an inexact alarm for an hour. Allow delivery jitter on
+// the first attempt only. Failed sends still use the original retry window.
+private const val INEXACT_WINDOW = 75 * 60_000L
 
-/** One local-time alarm covers both slots. Don't backfill a missed day or a newly enabled slot. */
+/** The next regular occurrence survives even when today's retry is exhausted or registration fails. */
+internal data class BriefingSlot(val nextAt: Long, val pendingAt: Long = 0L, val retryAt: Long = 0L) {
+    fun pending(now: ZonedDateTime): Boolean {
+        val at = now.toInstant().toEpochMilli()
+        return pendingAt > 0L && pendingAt <= at && at < pendingAt + BRIEFING_WINDOW &&
+            pendingAt >= now.toLocalDate().atStartOfDay(now.zone).toInstant().toEpochMilli()
+    }
+}
+
+internal data class BriefingPlan(
+    val due: List<Briefing>,
+    val slots: Map<Briefing, BriefingSlot>,
+    val sent: Set<String>,
+) {
+    val nextAt: Long? get() = slots.values.minOfOrNull { if (it.retryAt > 0L) it.retryAt else it.nextAt }
+}
+
+private fun ReminderConfig.minute(type: Briefing): Int? = when (type) {
+    Briefing.MORNING -> morningMinute.takeIf { morningBriefing }
+    Briefing.EVENING -> eveningMinute.takeIf { eveningBriefing }
+}
+
+/** Only 1.6.0's first refresh may infer eligibility from the shared alarm, using the old options. */
 internal fun briefingPlan(
     config: ReminderConfig,
     now: ZonedDateTime,
     armedAt: Long?,
     sent: Set<String>,
+    slots: Map<Briefing, BriefingSlot> = emptyMap(),
+    previous: ReminderConfig = config,
+    inexact: Boolean = false,
+    post: (Briefing) -> Boolean = { true },
 ): BriefingPlan {
     val due = mutableListOf<Briefing>()
-    val upcoming = mutableListOf<Long>()
-    fun slot(type: Briefing, minute: Int) {
+    val delivered = sent.toMutableSet()
+    val upcoming = mutableMapOf<Briefing, BriefingSlot>()
+    val day = now.toLocalDate()
+    val current = now.toInstant().toEpochMilli()
+    val midnight = day.plusDays(1).atStartOfDay(now.zone).toInstant().toEpochMilli()
+    for (type in Briefing.entries) {
+        val minute = config.minute(type) ?: continue
         val time = LocalTime.of(minute / 60, minute % 60)
-        val day = now.toLocalDate()
-        val today = day.atTime(time).atZone(now.zone)
-        val millis = today.toInstant().toEpochMilli()
-        if (type.event(day) !in sent) {
-            if (today.isAfter(now)) {
-                upcoming += millis
-                return
-            }
-            // A delayed alarm can cover a second slot due in the same interval.
-            if (armedAt != null && armedAt <= millis && now.isBefore(today.plusMinutes(30))) due += type
+        val today = day.atTime(time).atZone(now.zone).toInstant().toEpochMilli()
+        // Rebuild tomorrow's civil time in case today fell in a DST gap.
+        val tomorrow = day.plusDays(1).atTime(time).atZone(now.zone).toInstant().toEpochMilli()
+        val unsent = type.event(day) !in sent
+        upcoming[type] = BriefingSlot(if (unsent && today > current) today else tomorrow)
+        val old = slots[type]
+        val window = if (inexact && old?.pendingAt != today) INEXACT_WINDOW else BRIEFING_WINDOW
+        if (!unsent || today > current || current >= today + window || previous.minute(type) != minute) continue
+        val legacy = slots.isEmpty() && armedAt != null && armedAt <= today
+        if (!legacy && old?.nextAt != today && old?.pendingAt != today) continue
+        due += type
+        if (runCatching { post(type) }.getOrDefault(false)) {
+            delivered += type.event(day)
+            continue
         }
-        // Construct the next civil time again in case today's wall time fell in a DST gap.
-        upcoming += day.plusDays(1).atTime(time).atZone(now.zone).toInstant().toEpochMilli()
+
+        // One automatic retry. Other refreshes can recover until expiry without extending the window.
+        val remaining = minOf(midnight, today + BRIEFING_WINDOW) - current
+        if (remaining <= 0L) continue
+        val retry = when {
+            old?.pendingAt == today -> old.retryAt.takeIf { it > current } ?: 0L
+            remaining < 2_000L -> 0L
+            else -> current + minOf(5 * 60_000L, remaining / 2)
+        }
+        upcoming[type] = BriefingSlot(tomorrow, today, retry)
     }
-    if (config.morningBriefing) slot(Briefing.MORNING, config.morningMinute)
-    if (config.eveningBriefing) slot(Briefing.EVENING, config.eveningMinute)
-    return BriefingPlan(due, upcoming.minOrNull())
+    return BriefingPlan(due, upcoming, delivered)
 }
 
 private val clock = DateTimeFormatter.ofPattern("HH:mm")

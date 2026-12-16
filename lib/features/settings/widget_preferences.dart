@@ -14,6 +14,7 @@ const _prefix = '${WidgetPublisher.androidPackage}.widget';
 const _paletteKey = 'widget_palette';
 const _opacityKey = 'widget_opacity';
 const _tomorrowKey = 'widget_show_tomorrow';
+const _secondsKey = 'widget_countdown_seconds';
 
 // Store color and mode together so a launcher refresh never sees a partial
 // selection. Legacy unprefixed names are fixed light colors, 'dark' is cream.
@@ -151,6 +152,7 @@ class _WidgetPreferencesState extends State<WidgetPreferences> {
   ThemeMode get _mode => _look.value.mode;
   int get _opacity => _look.value.opacity;
   bool _tomorrow = true;
+  bool _seconds = false;
   bool _ready = false;
 
   bool get _android =>
@@ -164,13 +166,15 @@ class _WidgetPreferencesState extends State<WidgetPreferences> {
 
   Future<void> _load() async {
     try {
-      final (_, tomorrow) = await (
+      final (_, tomorrow, seconds) = await (
         _loadLook(),
         HomeWidget.getWidgetData<bool>(_tomorrowKey),
+        HomeWidget.getWidgetData<bool>(_secondsKey),
       ).wait;
       if (!mounted) return;
       setState(() {
         _tomorrow = tomorrow ?? true;
+        _seconds = seconds ?? false;
         _ready = true;
       });
     } catch (_) {
@@ -353,6 +357,20 @@ class _WidgetPreferencesState extends State<WidgetPreferences> {
                   : (value) {
                       setState(() => _tomorrow = value);
                       _save(_tomorrowKey, value);
+                    },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('秒级倒计时'),
+              subtitle: Text(
+                _seconds ? '由手机桌面计时，若剩余时间异常请关闭' : '显示上下课时刻和预计剩余时间，省电模式下刷新可能延迟',
+              ),
+              value: _seconds,
+              onChanged: !_ready
+                  ? null
+                  : (value) {
+                      setState(() => _seconds = value);
+                      _save(_secondsKey, value);
                     },
             ),
           ],

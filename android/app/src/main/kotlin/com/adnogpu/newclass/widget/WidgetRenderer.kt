@@ -114,6 +114,37 @@ object WidgetRenderer {
         return Instant.ofEpochMilli(target).atZone(now.zone).format(DateTimeFormatter.ofPattern("HH:mm"))
     }
 
+    // A launcher may restore a Chronometer base from a previous boot. Keep the
+    // default display in wall-clock time, including the actual class boundary.
+    internal fun minuteClock(target: Long?, now: ZonedDateTime): String? {
+        val remaining = (target ?: return null) - now.toInstant().toEpochMilli()
+        if (remaining <= 0) return null
+        val time = Instant.ofEpochMilli(target).atZone(now.zone).format(DateTimeFormatter.ofPattern("HH:mm"))
+        val minutes = (remaining + 59_999L) / 60_000L
+        val distance = when {
+            minutes >= 2880 -> "${minutes / 1440}天${minutes % 1440 / 60}时"
+            minutes >= 60 -> "${minutes / 60}时${minutes % 60}分"
+            else -> "${minutes}分"
+        }
+        return "$time · 约$distance"
+    }
+
+    private data class MinuteTimer(val layout: Int, val target: Long, val ids: IntArray)
+    private var minuteTimers = emptyList<MinuteTimer>()
+
+    // Update only the time field, without re-binding course lists or decoding images.
+    internal fun tick(context: Context) {
+        if (minuteTimers.isEmpty()) return
+        val now = ZonedDateTime.now()
+        val manager = AppWidgetManager.getInstance(context)
+        for (timer in minuteTimers) {
+            val text = minuteClock(timer.target, now) ?: return updateAll(context)
+            val views = RemoteViews(context.packageName, timer.layout)
+            views.setTextViewText(R.id.widget_schedule_clock, text)
+            manager.partiallyUpdateAppWidget(timer.ids, views)
+        }
+    }
+
     fun needsWeather(context: Context): Boolean = runCatching {
         val manager = AppWidgetManager.getInstance(context)
         fun ids(type: Class<*>) = manager.getAppWidgetIds(ComponentName(context, type))
@@ -133,6 +164,7 @@ object WidgetRenderer {
         val skies = ids(CampusWeatherWidgetProvider::class.java)
         val data = HomeWidgetPlugin.getData(context).all
         val now = ZonedDateTime.now()
+        minuteTimers = emptyList()
         val plannerRefresh = PlannerWidgets.update(context, manager, data, now)
         val hasSchedule = needsClock(schedules.size, combined.size) || nextIds.isNotEmpty() || weeks.isNotEmpty()
         if (!hasSchedule && powers.isEmpty() && skies.isEmpty()) {
@@ -146,12 +178,19 @@ object WidgetRenderer {
             WidgetWeather.from(data["campus_weather_v1"] as? String, now) else null
         val tasks = if (combined.any { WidgetStyle.from(data, it).tasks })
             PlannerWidgets.rows(data["planner_tasks"] as? String, true, now) else emptyList()
-        val elapsedOffset = SystemClock.elapsedRealtime() - now.toInstant().toEpochMilli()
+        val seconds = data["widget_countdown_seconds"] == true
+        val elapsedOffset = SystemClock.elapsedRealtime() - System.currentTimeMillis()
         val boundary = listOfNotNull(schedule.nextRefresh, plannerRefresh, weather?.refreshAt,
             tasks.firstOrNull { !it.late }?.at).minOrNull()
-        val switch = listOfNotNull(schedule.countdownUntil, schedule.next?.at).map { it - CLOCK_WINDOW }
-            .filter { it > now.toInstant().toEpochMilli() }.minOrNull()
-        val exact = TodayScheduleWidgetProvider.scheduleRefresh(context, boundary, switch)
+        val switch = if (seconds) listOfNotNull(schedule.countdownUntil, schedule.next?.at).map { it - CLOCK_WINDOW }
+            .filter { it > now.toInstant().toEpochMilli() }.minOrNull() else null
+        val timers = mutableMapOf<Pair<Int, Long>, MutableList<Int>>()
+        fun register(layout: Int, id: Int, target: Long?) {
+            if (!seconds && target != null) timers.getOrPut(layout to target) { mutableListOf() }.add(id)
+        }
+        // Only the seconds display needs to know the alarm precision before rendering.
+        val exact = seconds && TodayScheduleWidgetProvider.scheduleRefresh(context, boundary, switch)
+        fun clock(target: Long?) = if (seconds) fixedClock(target, now, exact) else minuteClock(target, now)
         val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val themes = mutableMapOf<String?, WidgetTheme>()
         for (id in schedules + powers + combined + weeks + nextIds + skies) {
@@ -164,12 +203,25 @@ object WidgetRenderer {
                 in skies -> WidgetCards.weather(context, weather, theme, height)
                 in nextIds -> WidgetCards.next(context, schedule, theme, height).apply {
                     val target = schedule.next?.at
-                    renderTimer(context, this, target, false, theme, elapsedOffset, fixedClock(target, now, exact), true)
+                    register(R.layout.widget_focus, id, target)
+                    renderTimer(context, this, target, false, theme, elapsedOffset, clock(target), true)
                 }
-                else -> renderPanels(context, id, id in schedules || id in combined, id in powers || id in combined,
-                    width, height, theme, schedule, power, weather, tasks, elapsedOffset, now, exact)
+                else -> {
+                    val snapshot = if (!theme.style.showTomorrow && schedule.showingTomorrow)
+                        schedule.copy(tomorrow = emptyList(), countdownUntil = null) else schedule
+                    if (id in schedules || id in combined) {
+                        register(if (id in combined) R.layout.widget_combined else R.layout.widget_today_schedule,
+                            id, snapshot.countdownUntil)
+                    }
+                    renderPanels(context, id, id in schedules || id in combined, id in powers || id in combined,
+                        width, height, theme, snapshot, power, weather, tasks, elapsedOffset, clock(snapshot.countdownUntil))
+                }
             }
             manager.updateAppWidget(id, views)
+        }
+        if (!seconds) {
+            minuteTimers = timers.map { (key, ids) -> MinuteTimer(key.first, key.second, ids.toIntArray()) }
+            TodayScheduleWidgetProvider.scheduleRefresh(context, boundary, watchMinutes = minuteTimers.isNotEmpty())
         }
     }
 
@@ -177,7 +229,7 @@ object WidgetRenderer {
         context: Context, id: Int, withSchedule: Boolean, withPower: Boolean,
         width: Int, height: Int, theme: WidgetTheme, schedule: ScheduleSnapshot,
         power: ElectricitySnapshot, weather: WidgetWeather?, tasks: List<PlannerRow>,
-        elapsedOffset: Long, now: ZonedDateTime, exact: Boolean,
+        elapsedOffset: Long, clock: String?,
     ): RemoteViews {
         val combined = withPower && withSchedule
         val layout = when {
@@ -192,11 +244,9 @@ object WidgetRenderer {
         if (extras) WidgetCards.extras(context, views, weather, tasks, theme)
         val panelHeight = if (extras) height - 75 else height
         if (withSchedule) {
-            val snapshot = if (!theme.style.showTomorrow && schedule.showingTomorrow)
-                schedule.copy(tomorrow = emptyList(), countdownUntil = null) else schedule
             val size = WidgetSize.fromDp(if (combined) (width - 5) * 11 / 20 else width, panelHeight)
-            ScheduleWidgetService.bind(context, views, id, snapshot, size, theme)
-            renderSchedule(context, views, snapshot, theme, elapsedOffset, fixedClock(snapshot.countdownUntil, now, exact))
+            ScheduleWidgetService.bind(context, views, id, schedule, size, theme)
+            renderSchedule(context, views, schedule, theme, elapsedOffset, clock)
         }
         if (withPower) {
             val size = WidgetSize.fromDp(if (combined) (width - 5) * 9 / 20 else width, panelHeight)
@@ -227,9 +277,13 @@ object WidgetRenderer {
         val running = target != null && clock == null
         show(timer, running)
         setTextColor(timer, palette.accent)
-        setChronometerCountDown(timer, true)
-        // Round remaining fractional seconds up, so zero starts at the boundary.
-        setChronometer(timer, (target ?: 0L) + elapsedOffset + 999L, null, running)
+        if (running) {
+            setChronometerCountDown(timer, true)
+            // Round remaining fractional seconds up, so zero starts at the boundary.
+            setChronometer(timer, requireNotNull(target) + elapsedOffset + 999L, null, true)
+        } else {
+            setBoolean(timer, "setStarted", false)
+        }
 
         if (compact) for (id in listOf(timer, label, fixed)) {
             setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, 11f * palette.style.scale)

@@ -51,6 +51,9 @@ void main() {
     }
 
     await tap('主页');
+    expect(find.textContaining('仅控制首页卡片'), findsOneWidget);
+    expect(find.textContaining('「静音提醒」'), findsOneWidget);
+    await tap('每日校园简报');
     await tap('校园天气');
     final handle = find.byType(ReorderableDragStartListener).first;
     final gesture = await tester.startGesture(tester.getCenter(handle));
@@ -65,6 +68,8 @@ void main() {
     final saved = HomeLayout.load(prefs);
     expect(saved.order.first, HomeModule.timer);
     expect(saved.hidden, contains(HomeModule.weather));
+    expect(saved.hidden, contains(HomeModule.briefing));
+    expect(prefs.getKeys(), {'home.modules.v1'});
     await tap('主页');
     await tap('恢复默认');
     await tap('保存');

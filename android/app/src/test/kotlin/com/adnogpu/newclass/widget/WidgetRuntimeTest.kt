@@ -97,6 +97,7 @@ class WidgetRuntimeTest {
         assertEquals(monday.plusDays(2).toLocalDate(), snapshot.displayDate)
         assertEquals(monday.plusDays(2).plusHours(9).ms(), snapshot.countdownUntil)
         assertEquals(32 * 60 + 56L, (snapshot.countdownUntil!! - tuesday.ms()) / 60000)
+        assertEquals("09:00 · 约32时56分", WidgetRenderer.minuteClock(snapshot.countdownUntil, tuesday))
         assertEquals(monday.plusDays(2).ms(), snapshot.nextRefresh)
     }
 
@@ -120,6 +121,29 @@ class WidgetRuntimeTest {
         assertEquals("英语", between.rows.single().name)
         assertEquals(monday.plusHours(10).ms(), between.countdownUntil)
         assertEquals(monday.plusHours(10).ms(), between.nextRefresh)
+    }
+
+    @Test
+    fun wednesdayTimerUsesDisplayedCourseInsteadOfLauncherUptime() {
+        val wed = monday.plusDays(2)
+        val input = """{"state":"synced","courses":[
+            {"day":3,"start":1,"startTime":"08:00","endTime":"09:40"},
+            {"day":3,"start":3,"startTime":"09:55","endTime":"11:35"},
+            {"day":3,"start":5,"startTime":"14:00","endTime":"15:40"}
+        ]}"""
+        fun timer(at: ZonedDateTime): String? {
+            val snapshot = WidgetRenderer.scheduleAt(input, at)
+            return WidgetRenderer.minuteClock(snapshot.countdownUntil, at)
+        }
+        assertEquals("08:00 · 约1时49分", timer(wed.plusHours(6).plusMinutes(11).plusSeconds(44)))
+        assertEquals("08:00 · 约12分", timer(wed.plusHours(7).plusMinutes(48)))
+        assertEquals("08:00 · 约1分", timer(wed.plusHours(8).minusNanos(1_000_000)))
+        assertEquals("09:40 · 约1时40分", timer(wed.plusHours(8)))
+        assertEquals("09:55 · 约15分", timer(wed.plusHours(9).plusMinutes(40)))
+        assertEquals("14:00 · 约2时25分", timer(wed.plusHours(11).plusMinutes(35)))
+        assertNull(timer(wed.plusHours(16)))
+        assertNull(WidgetRenderer.minuteClock(wed.ms(), wed))
+        assertNull(WidgetRenderer.minuteClock(wed.minusDays(1).ms(), wed))
     }
 
     @Test
