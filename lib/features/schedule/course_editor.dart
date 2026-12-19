@@ -4,19 +4,28 @@ Future<bool> saveScheduleEdits(
   BuildContext context,
   ScheduleEdits edits, {
   String? move,
+  String? adjustmentWarning,
 }) async {
   final store = context.read<SettingsStore>();
   final before = store.edits;
   final conflicts = store.conflictsFor(edits);
-  if (move != null || conflicts.isNotEmpty) {
+  final confirmMove = conflicts.isEmpty && move != null;
+  if (move != null || adjustmentWarning != null || conflicts.isNotEmpty) {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(conflicts.isEmpty ? '确认单次调课？' : '课程时间冲突'),
+        title: Text(
+          confirmMove
+              ? '确认单次调课？'
+              : conflicts.isEmpty
+              ? '所选日期已有调休'
+              : '课程时间冲突',
+        ),
         scrollable: true,
         content: Text(
           [
             ?move,
+            ?adjustmentWarning,
             ...conflicts,
             if (conflicts.isNotEmpty) '仍要保留重叠的课程吗？',
           ].join('\n\n'),
@@ -28,7 +37,7 @@ Future<bool> saveScheduleEdits(
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: Text(conflicts.isEmpty ? '确认调课' : '仍然保存'),
+            child: Text(confirmMove ? '确认调课' : '仍然保存'),
           ),
         ],
       ),
@@ -235,13 +244,35 @@ class _CourseEditorState extends State<_CourseEditor> {
           : '第$_first-$_last节',
     );
     final edits = _store.edits;
+    final adjusted =
+        _weeks
+            .where(
+              (week) => edits.dayAdjusted(
+                _store.editingSemesterStart,
+                _store.maxWeek,
+                week,
+                _day,
+              ),
+            )
+            .toList()
+          ..sort();
+    if (widget.once && adjusted.isNotEmpty) {
+      _message(context, '目标日期已有调休安排，请先撤销调休或选择其他日期');
+      return;
+    }
     final next = old == null
         ? edits.add(course)
         : widget.once
         ? edits.move(widget.series!, old.movedFromWeek ?? widget.week, course)
         : edits.update(_store.originalSchedule, course);
     setState(() => _saving = true);
-    final ok = await _save(context, next);
+    final ok = await saveScheduleEdits(
+      context,
+      next,
+      adjustmentWarning: adjusted.isEmpty
+          ? null
+          : '第 ${adjusted.join('、')} 周的${ScheduleData.weekdayNames[_day - 1]}已有调休。课程会保存到调休前的课表，这些日期仍按调休安排显示。',
+    );
     if (!mounted) return;
     if (ok) {
       Navigator.pop(context, true);

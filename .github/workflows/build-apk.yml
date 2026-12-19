@@ -92,7 +92,7 @@ jobs:
         run: |
           for attempt in 1 2 3; do
             echo "build attempt $attempt"
-            if flutter build apk --release \
+            if flutter build apk --release --dart-define=NEWCLASS_USAGE=${{ vars.NEWCLASS_USAGE == 'true' }} \
               --split-debug-info=build/symbols \
               --build-name="${{ steps.version.outputs.name }}" \
               --build-number="${{ github.run_number }}"; then

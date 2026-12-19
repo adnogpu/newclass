@@ -13,6 +13,7 @@ internal data class WidgetWeather(
     val updated: String,
     val stale: Boolean,
     val refreshAt: Long,
+    val catAccessory: String = "",
 ) {
     companion object {
         private fun sky(code: Int) = when (code) {
@@ -65,6 +66,16 @@ internal data class WidgetWeather(
                 detail = listOfNotNull(feel?.let { "体感 $it°C" }, humidity?.let { "湿度 $it%" }).joinToString(" · "),
                 updated = if (stale) "$stamp 缓存" else "$stamp 观测",
                 stale = stale,
+                catAccessory = when (current.optInt("weather_code", -1)) {
+                    51, 53, 55, 61, 63, 65, 80, 81, 82, 95, 96, 99 -> "撑起小伞"
+                    56, 57, 66, 67, 71, 73, 75, 77, 85, 86 -> "围上围巾"
+                    else -> when {
+                        current.optDouble("temperature_2m") <= 5 -> "围上围巾"
+                        current.optDouble("temperature_2m") >= 30 -> "摇扇纳凉"
+                        current.optInt("weather_code", -1) == 0 && current.optInt("is_day", 1) != 0 -> "晒太阳"
+                        else -> ""
+                    }
+                },
                 refreshAt = (if (stale) expires else freshUntil).toInstant().toEpochMilli(),
             )
         }.getOrNull()

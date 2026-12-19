@@ -19,7 +19,9 @@ import '../schedule/schedule_preferences.dart';
 import '../wallpaper/wallpaper.dart';
 import '../update/update_preferences.dart';
 import 'diagnostics.dart';
-import 'reminder_preferences.dart';
+import 'cache_management.dart';
+import 'diagnostic_report.dart';
+import 'usage_preferences.dart';
 import 'widget_preferences.dart';
 
 const _nativeChannel = MethodChannel('newclass/native');
@@ -155,6 +157,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ('背景与课表壁纸', Icons.wallpaper_outlined, WallpaperPage()),
                         ('猫咪小屋', Icons.pets_outlined, CatProfilePage()),
                         ('备份与恢复', Icons.qr_code_rounded, BackupPage()),
+                        (
+                          '缓存管理',
+                          Icons.cleaning_services_outlined,
+                          CacheManagementPage(),
+                        ),
+                        (
+                          '导出诊断报告',
+                          Icons.article_outlined,
+                          DiagnosticReportPage(),
+                        ),
                       ]) ...[
                     ListTile(
                       leading: Icon(icon),
@@ -178,11 +190,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                   ),
+                  const HapticFeedbackTile(),
+                  const UsagePreferences(),
                 ],
               ),
             ),
-            const SizedBox(height: 10),
-            const ReminderPreferences(),
             const SizedBox(height: 14),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 4),

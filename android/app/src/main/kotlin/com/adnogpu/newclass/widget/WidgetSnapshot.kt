@@ -54,6 +54,8 @@ data class ScheduleSnapshot(
     val days: List<List<WidgetCourse>> = emptyList(),
     val slots: List<Int> = emptyList(),
     val next: DatedCourse? = null,
+    // Local full render time, independent of the schedule's fetchedAt / updated.
+    val rendered: String = "",
 ) {
     val showingTomorrow get() = tomorrow.isNotEmpty()
     val displayDate get() = if (showingTomorrow) date.plusDays(1) else date

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
@@ -10,7 +11,6 @@ import 'package:workmanager/workmanager.dart';
 
 import '../../data/electricity_api.dart';
 import '../../data/electricity_service.dart';
-import '../../data/pickup_watch.dart';
 import '../../data/schedule_api.dart';
 import '../../features/weather/weather_service.dart';
 import '../storage/settings_store.dart';
@@ -26,10 +26,10 @@ void backgroundCallbackDispatcher() {
   Workmanager().executeTask((task, inputData) async {
     DartPluginRegistrant.ensureInitialized();
     try {
-      if (task == PickupWatch.taskName) {
-        await PickupWatch.run();
-      } else if (task == _backgroundTaskName) {
-        await _refreshWidgets();
+      if (task == _backgroundTaskName) {
+        await _refreshWidgets(
+          electricityOnly: inputData?['electricityOnly'] == true,
+        );
       }
     } catch (_) {
       // Keep the previous cache on any failure.
@@ -38,8 +38,10 @@ void backgroundCallbackDispatcher() {
   });
 }
 
-Future<void> _refreshWidgets() async {
-  final weather = refreshWeatherIfNeeded().catchError((_) {});
+Future<void> _refreshWidgets({bool electricityOnly = false}) async {
+  final weather = electricityOnly
+      ? Future<void>.value()
+      : refreshWeatherIfNeeded().catchError((_) {});
   final prefs = await SharedPreferences.getInstance();
   final store = SettingsStore(
     prefs,
@@ -48,7 +50,7 @@ Future<void> _refreshWidgets() async {
   );
   try {
     await store.load();
-    await runBackgroundRefresh(store);
+    await runBackgroundRefresh(store, electricityOnly: electricityOnly);
   } finally {
     store.dispose();
     await weather;
@@ -56,7 +58,7 @@ Future<void> _refreshWidgets() async {
 }
 
 // ElectricityService normally marks failures immediately. Here defer that
-// notification until the journal confirms the same room is still selected.
+// error flag until the journal confirms the same room is still selected.
 class _WorkerWidgets extends WidgetPublisher {
   _WorkerWidgets(bool enabled) : super(enabled: enabled);
 
@@ -84,19 +86,17 @@ Future<void> runBackgroundRefresh(
   DateTime Function() clock = DateTime.now,
   ScheduleApi Function() scheduleApi = ScheduleApi.new,
   ElectricityApi Function() electricityApi = ElectricityApi.new,
+  bool electricityOnly = false,
 }) async {
   final journal = RefreshJournal(store, clock());
-  await _refreshScheduleIfDue(store, journal, scheduleApi, clock);
+  if (!electricityOnly) {
+    await _refreshScheduleIfDue(store, journal, scheduleApi, clock);
+  }
   if (!store.hasValidRoom) {
     await journal.record(schedule: false, outcome: RefreshOutcome.unconfigured);
     return;
   }
   final attempt = DateTime.now();
-  await journal.record(
-    schedule: false,
-    outcome: RefreshOutcome.started,
-    attemptedAt: attempt,
-  );
   ElectricityApi? api;
   try {
     api = electricityApi();
@@ -104,13 +104,22 @@ Future<void> runBackgroundRefresh(
       api: api,
       store: store,
       widgets: _WorkerWidgets(store.widgets?.enabled == true),
-    ).refresh();
+    ).refreshWorker(
+      () => journal.record(
+        schedule: false,
+        outcome: RefreshOutcome.started,
+        attemptedAt: attempt,
+      ),
+    );
     await journal.record(
       schedule: false,
       outcome: RefreshOutcome.success,
       attemptedAt: attempt,
       succeededAt: balance.fetchedAt,
     );
+  } on ElectricityBusyException {
+    // The running request owns both the journal entry and the widget state.
+    return;
   } catch (error) {
     await journal.record(
       schedule: false,
@@ -131,6 +140,7 @@ Future<void> _refreshScheduleIfDue(
   DateTime Function() clock,
 ) async {
   ScheduleApi? api;
+  RefreshLease? lease;
   DateTime? attempt;
   try {
     if (!store.isConfigured) {
@@ -145,11 +155,12 @@ Future<void> _refreshScheduleIfDue(
       await journal.record(schedule: true, outcome: RefreshOutcome.nightPause);
       return;
     }
-    if (!SettingsStore.scheduleAutoSyncDue(
-      now: checked,
-      fetchedAt: store.originalSchedule?.fetchedAt,
-      lastAttempt: store.scheduleAutoSyncAttempt,
-    )) {
+    lease = await store.claimRefresh(
+      schedule: true,
+      expectedRevision: store.revision,
+      dailyAt: checked,
+    );
+    if (lease == null) {
       await journal.record(schedule: true, outcome: RefreshOutcome.notDue);
       return;
     }
@@ -167,11 +178,11 @@ Future<void> _refreshScheduleIfDue(
       return;
     }
     attempt = now;
-    final revision = store.revision;
     final data = await api.fetchSchedule();
     await store.saveSchedule(
       data,
-      expectedRevision: revision,
+      lease: lease,
+      expectedRevision: lease.revision,
       cookies: api.exportCookiesJson(),
     );
     // saveSchedule can silently reject a response older than the latest cache.
@@ -182,6 +193,15 @@ Future<void> _refreshScheduleIfDue(
       outcome: saved ? RefreshOutcome.success : RefreshOutcome.superseded,
       succeededAt: saved ? data.fetchedAt : null,
     );
+  } on ScheduleReviewRequired {
+    if (lease != null && attempt != null) {
+      await store.markScheduleAutoSyncAttempt(attempt, lease: lease);
+    }
+    await journal.record(
+      schedule: true,
+      outcome: RefreshOutcome.service,
+      attemptedAt: attempt,
+    );
   } on SchedulePausedException {
     await journal.record(
       schedule: true,
@@ -189,6 +209,11 @@ Future<void> _refreshScheduleIfDue(
       attemptedAt: attempt,
     );
   } catch (error) {
+    // Only an expired cookie benefits from foreground reauthentication.
+    if (lease != null && attempt != null &&
+        error is! ScheduleSessionExpiredException) {
+      await store.markScheduleAutoSyncAttempt(attempt, lease: lease);
+    }
     await journal.record(
       schedule: true,
       outcome: _failure(error),
@@ -198,6 +223,7 @@ Future<void> _refreshScheduleIfDue(
     );
   } finally {
     api?.close();
+    if (lease != null) await store.releaseRefresh(lease);
   }
 }
 
@@ -211,18 +237,12 @@ void iosBackgroundRefresh() {
 
 Future<bool>? _refreshing;
 
-Future<bool> _runIOSRefresh(bool periodic) async {
-  final pickup = PickupWatch.run().catchError((_) {});
+Future<bool> _runIOSRefresh() async {
   try {
-    if (periodic) {
-      await (_refreshing ??= _refreshWidgets()
-          .then((_) => true)
-          .whenComplete(() => _refreshing = null));
-    }
-    await pickup;
-    return true;
+    return await (_refreshing ??= _refreshWidgets()
+        .then((_) => true)
+        .whenComplete(() => _refreshing = null));
   } catch (_) {
-    await pickup;
     return false;
   }
 }
@@ -232,9 +252,10 @@ Future<void> initIOSBackgroundRefresh() async {
     switch (call.method) {
       case 'resume':
         // app.dart already refreshes weather and the daily schedule on resume.
-        return _runIOSRefresh(false);
+        return true;
       case 'refresh':
-        return _runIOSRefresh(call.arguments != false);
+        if (call.arguments == false) return true;
+        return _runIOSRefresh();
       default:
         throw MissingPluginException();
     }
@@ -242,17 +263,53 @@ Future<void> initIOSBackgroundRefresh() async {
   try {
     await backgroundChannel.invokeMethod<bool>('ready');
   } on MissingPluginException {
-    // A missing native channel must not block startup or local expiry cleanup.
-    await PickupWatch.run().catchError((_) {});
+    // A missing native channel must not block startup.
   } on PlatformException {
-    await PickupWatch.run().catchError((_) {});
+    // The host may be unable to schedule a refresh.
+  }
+}
+
+// Only the old one-off Android jobs used these IDs. Never cancel the periodic
+// refresh or pass the stored order number to WorkManager.
+Future<void> clearLegacyPickupChecks({
+  Future<void> Function(String name)? cancel,
+}) async {
+  const prefix = 'pickup_watch_v1';
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in prefs.getKeys()) {
+      if (key != prefix && !key.startsWith('$prefix.')) continue;
+      final entries = prefs.get(key);
+      var retry = false;
+      if (cancel != null && entries is List) {
+        for (final entry in entries.whereType<String>()) {
+          try {
+            if (jsonDecode(entry) case {'id': String id, 'due': int due}) {
+              if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) continue;
+              await cancel('newclass.pickup.$id.$due');
+            }
+          } on FormatException {
+            // Skip damaged records without logging private order data.
+          } catch (_) {
+            retry = true;
+          }
+        }
+      }
+      if (!retry) await prefs.remove(key);
+    }
+  } catch (_) {
+    // Cleanup must not block periodic refresh. Late callbacks are ignored.
   }
 }
 
 Future<void> initBackgroundRefresh() async {
-  if (Platform.isIOS) return initIOSBackgroundRefresh();
+  if (Platform.isIOS) {
+    await initIOSBackgroundRefresh();
+    return clearLegacyPickupChecks();
+  }
   if (!Platform.isAndroid) return;
   await Workmanager().initialize(backgroundCallbackDispatcher);
+  await clearLegacyPickupChecks(cancel: Workmanager().cancelByUniqueName);
   await Workmanager().registerPeriodicTask(
     _backgroundTaskUniqueName,
     _backgroundTaskName,

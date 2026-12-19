@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:campus_bridge/campus_bridge.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -46,7 +45,6 @@ void main() {
   late SettingsStore store;
   late SharedPreferences prefs;
   late FakeCredentialStore credentials;
-  late List<MethodCall> calls;
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     prefs = await SharedPreferences.getInstance();
@@ -58,14 +56,6 @@ void main() {
     const home = MethodChannel('home_widget');
     messenger.setMockMethodCallHandler(home, (call) async => true);
     addTearDown(() => messenger.setMockMethodCallHandler(home, null));
-    calls = [];
-    messenger.setMockMethodCallHandler(backgroundChannel, (call) async {
-      if (call.method == 'changes') calls.add(call);
-      return true;
-    });
-    addTearDown(
-      () => messenger.setMockMethodCallHandler(backgroundChannel, null),
-    );
   });
 
   test('本地添加、隐藏和调课不改基线，前后台共用历史，过期写入被拒绝', () async {
@@ -79,7 +69,6 @@ void main() {
     );
     await store.saveSchedule(_term(2));
     expect(store.changeHistory, isEmpty);
-    expect(calls, isEmpty);
     final worker = SettingsStore(
       prefs,
       credentials,
@@ -98,7 +87,6 @@ void main() {
     );
     await store.reloadCaches();
     expect(credentials.cookies, isNull);
-    expect(calls.single.arguments, 2);
     final batch = store.changeHistory.single;
     expect(batch.fetchedAt, changed.fetchedAt);
     expect(batch.changes.first.before!.room, 'A101');
@@ -110,7 +98,6 @@ void main() {
     await worker.saveSchedule(_term(4, room: 'C303', extra: true));
     await store.reloadCaches();
     expect(store.changeHistory.first.changes.single.before!.room, 'B202');
-    expect(calls, hasLength(2));
   });
 
   test('账号与学期隔离、重新登录恢复所属历史，不跨账号对比', () async {
@@ -134,7 +121,6 @@ void main() {
     );
     await store.saveSchedule(_term(5, room: 'C'));
     expect(store.changeHistory, isEmpty);
-    expect(calls, hasLength(1));
     await store.saveSchedule(_term(6, room: 'D'), publisher: WidgetPublisher());
     await store.saveSetup(
       account: 'demo-account',
@@ -144,7 +130,6 @@ void main() {
     expect(store.changeHistory, isEmpty);
     await store.saveSchedule(_term(7, room: 'X'));
     expect(store.changeHistory.single.changes.single.after!.room, 'B');
-    expect(calls, hasLength(2));
     expect(prefs.getKeys().join(','), isNot(contains('demo-account')));
     credentials.account = 'interrupted-switch';
     final restored = SettingsStore(prefs, credentials);
@@ -152,7 +137,6 @@ void main() {
     expect(restored.schedule, isNull);
     await restored.saveSchedule(_term(8));
     expect(restored.changeHistory, isEmpty);
-    expect(calls, hasLength(2));
   });
 
   test('旧版原始课表可升级，按批次限长，损坏的一条不影响重载', () async {
@@ -166,7 +150,6 @@ void main() {
     for (var i = 1; i <= limit + 1; i++) {
       await store.saveSchedule(_term(i, room: 'B$i'));
     }
-    expect(calls, isEmpty, reason: '没有启用平台服务时仍记历史，但不发通知');
     expect(store.changeHistory, hasLength(limit));
     expect(store.changeHistory.last.changes.single.after!.room, 'B2');
     final key = prefs.getKeys().singleWhere(

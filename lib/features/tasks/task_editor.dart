@@ -79,7 +79,6 @@ class _TaskEditorState extends State<_TaskEditor> {
   late TaskCourse? _course = widget.original?.course ?? widget.course;
   late DateTime _due;
   late bool _weekly = widget.original?.weekly ?? false;
-  late int? _minutes = widget.original?.minutesBefore;
   bool _busy = false;
   bool _required = false;
   bool get _current => mounted && widget.owner == widget.store.session;
@@ -115,7 +114,6 @@ class _TaskEditorState extends State<_TaskEditor> {
         note: _note.text.trim(),
         due: _due,
         course: _course,
-        minutesBefore: _minutes,
         weekly: _weekly,
         completedAt: original?.completedAt,
         images: _images,
@@ -278,25 +276,6 @@ class _TaskEditorState extends State<_TaskEditor> {
     }
   }
 
-  Future<void> _remind(bool enabled) async {
-    if (!enabled) {
-      setState(() => _minutes = null);
-      return;
-    }
-    setState(() => _busy = true);
-    try {
-      final granted = await Reminders.requestPermission();
-      if (!mounted || !_current) return;
-      if (!granted) {
-        _message(context, '未获得通知权限，提醒未开启');
-        return;
-      }
-      setState(() => _minutes = 30);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsStore>();
@@ -309,9 +288,6 @@ class _TaskEditorState extends State<_TaskEditor> {
     final schedule = settings.schedule;
     final course = _course;
     final linked = course?.resolve(schedule);
-    final reminder = _minutes == null
-        ? null
-        : _due.subtract(Duration(minutes: _minutes!));
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
@@ -407,48 +383,18 @@ class _TaskEditorState extends State<_TaskEditor> {
                   ),
                 ],
               ),
-              if (!_archived) ...[
+              if (!_archived)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('每周重复'),
                   subtitle: _weekly ? const Text('完成本次后保留下一周，重开仅恢复当次') : null,
                   value: _weekly,
                   onChanged: (value) => setState(() => _weekly = value),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('静音提醒'),
-                  value: _minutes != null,
-                  onChanged: _remind,
-                ),
-                if (reminder != null) ...[
-                  Wrap(
-                    spacing: 6,
-                    children: [
-                      for (final (minutes, label) in [
-                        (0, '截止时'),
-                        (10, '提前 10 分钟'),
-                        (30, '提前 30 分钟'),
-                        (60, '提前 1 小时'),
-                        (180, '提前 3 小时'),
-                        (1440, '提前 1 天'),
-                      ])
-                        ChoiceChip(
-                          label: Text(label),
-                          selected: _minutes == minutes,
-                          onSelected: (_) => setState(() => _minutes = minutes),
-                        ),
-                    ],
-                  ),
-                  Text(
-                    '${_date(reminder)} ${_time(reminder)}${!reminder.isAfter(DateTime.now()) ? ' · 本次提醒时间已过' : ''}\n未允许精确闹钟时，提醒可能延迟。',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ],
-              ] else
+                )
+              else
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Text('已归档，重新打开后可调整重复和提醒。'),
+                  child: Text('已归档，重新打开后可调整重复设置。'),
                 ),
               const Divider(),
               const SectionLabel(text: '优先级'),
@@ -557,7 +503,7 @@ class _TaskEditorState extends State<_TaskEditor> {
               ),
               const SizedBox(height: 16),
               Text(
-                '待办标题可能显示在桌面组件和通知中。备注、课程、子任务和附件不会显示在这些位置。',
+                '桌面组件可能显示待办标题，不会显示备注、课程、子任务和附件。',
                 style: theme.textTheme.bodySmall,
               ),
             ],

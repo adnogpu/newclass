@@ -427,9 +427,16 @@ void main() {
           await capture('details');
           await tester.tap(find.byType(CloseButton));
           await tester.pumpAndSettle();
-          await store.saveSchedule(
-            _sample(now.add(const Duration(seconds: 1)), empty: true),
+          final empty = _sample(
+            now.add(const Duration(seconds: 1)),
+            empty: true,
           );
+          try {
+            await store.saveSchedule(empty);
+            fail('已有课程时清空课表应先确认');
+          } on ScheduleReviewRequired catch (review) {
+            await store.saveSchedule(empty, confirmation: review);
+          }
           await capture('free');
           expect(find.text('今天没有课程'), findsOneWidget);
           // The store ignores snapshots older than the empty schedule above.

@@ -5,6 +5,7 @@ import '../../core/widgets/ios_widgets.dart';
 import '../../core/widgets/widget_options.dart';
 import '../../theme/appearance.dart';
 import '../../theme/palette.dart';
+import '../schedule/campus_cat.dart';
 
 class WidgetSettingsPage extends StatefulWidget {
   const WidgetSettingsPage({super.key});
@@ -20,9 +21,9 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage>
   IOSWidgetStatus? _ios;
   int _request = 0;
 
-  Future<void> _loadIOS({bool? live}) async {
+  Future<void> _loadIOS() async {
     final request = ++_request;
-    final status = await IOSWidgetBridge.status(live: live);
+    final status = await IOSWidgetBridge.status();
     if (!mounted || request != _request) return;
     setState(() => _ios = status);
   }
@@ -84,7 +85,7 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage>
     final status = _ios;
     final title = Theme.of(context).textTheme.titleMedium;
     return Scaffold(
-      appBar: AppBar(title: const Text('桌面组件与实时活动')),
+      appBar: AppBar(title: const Text('桌面组件')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
@@ -94,7 +95,7 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage>
             else if (!status.available) ...[
               Text('当前版本未启用组件扩展', style: title),
               const SizedBox(height: 8),
-              const Text('桌面组件和实时活动需要带有组件扩展及共享容器的版本。应用内功能和本地提醒可继续使用。'),
+              const Text('桌面组件需要带有组件扩展及共享容器的版本。应用内功能可继续使用。'),
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton(
@@ -109,23 +110,6 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage>
                 '长按主屏幕空白处，点「编辑」或「+」，选择「添加小组件」。搜索 newclass，左右滑动选择尺寸，再点「添加小组件」。',
               ),
               const Divider(height: 32),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('课程实时活动'),
-                subtitle: Text(
-                  !status.supported
-                      ? '需要 iOS 16.1 或更高版本。'
-                      : !status.authorized
-                      ? '请在系统设置中允许 newclass 使用实时活动。'
-                      : '上课前 15 分钟内或上课时打开应用，可在锁屏和支持灵动岛的设备上查看课程、时间和教室。返回应用时更新或结束。',
-                ),
-                value: status.enabled,
-                onChanged:
-                    status.supported && (status.authorized || status.enabled)
-                    ? (value) => _loadIOS(live: value)
-                    : null,
-              ),
-              const Divider(height: 32),
               Text('可用组件', style: title),
               for (final kind in CampusWidget.values)
                 ListTile(
@@ -135,6 +119,7 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage>
                     CampusWidget.schedule => '今天剩余的课程，结束后显示明日课程',
                     CampusWidget.nextClass => '下一次上课的日期、时间和教室',
                     CampusWidget.week => '本周七天的课程安排',
+                    CampusWidget.cat => '随课表和作息变化，点按进入猫咪小屋',
                     CampusWidget.weather => '泰州校园气温、天气和降水概率',
                     CampusWidget.power => '寝室剩余电量和最近一次变化',
                     CampusWidget.combined => '课表与电量，大号组件还显示天气和待办',
@@ -489,6 +474,7 @@ class _Preview extends StatelessWidget {
     final text = options.mode == 'text';
     final photo = options.mode == 'image' ? options.image : null;
     final sample = switch (kind) {
+      CampusWidget.cat => '小橘 · Lv.2\n自习中 · 记笔记 · 小鱼干 × 4',
       CampusWidget.weather => '23°C · 多云\n今日 16~25°C · 降水 20%',
       CampusWidget.power => '38.62 度${options.trend ? '\n较上次 -1.25 度' : ''}',
       CampusWidget.tasks => '提交实验报告\n今天 18:00 截止',
@@ -550,6 +536,8 @@ class _Preview extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 4),
+                  if (kind == CampusWidget.cat && !text)
+                    const Center(child: CampusCat(CatScene.study, active: false)),
                   Text(
                     sample,
                     style: TextStyle(

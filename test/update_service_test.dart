@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:newclass/core/update/apk_installer.dart';
 import 'package:newclass/core/update/update_settings.dart';
+import 'package:newclass/features/update/update_dialog.dart';
 import 'package:newclass/features/update/update_preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
@@ -24,6 +25,32 @@ Map<String, dynamic> _payload({
   'publishedAt': '2026-11-25T11:00:00Z',
   'notes': notes,
 };
+
+Future<void> _showTask(
+  WidgetTester tester,
+  Map<String, dynamic> task,
+  Future<Object?> Function(MethodCall) handler,
+) async {
+  SharedPreferences.setMockInitialValues({});
+  const channel = MethodChannel('newclass/native');
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(channel, handler);
+  addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+  final download = UpdateDownload.fromMap(task);
+  showUpdateDialog(
+    tester.element(find.byType(Scaffold)),
+    download.info,
+    download: download,
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _resume(WidgetTester tester) async {
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  await tester.pumpAndSettle();
+}
 
 void main() {
   test('parses update metadata and builds proxy URLs', () {
@@ -353,7 +380,197 @@ void main() {
   );
 
   testWidgets(
-    'notification opens offline even with automatic checks off and never installs unprompted',
+    'launch, cancellation and retry require installed version evidence',
+    (tester) async {
+      final task = {..._payload(), 'state': 'ready', 'received': 84 << 20};
+      final calls = <String>[];
+      var code = 10;
+      await _showTask(tester, task, (call) async {
+        calls.add(call.method);
+        switch (call.method) {
+          case 'installApk':
+            expect(call.arguments['sha256'], task['sha256']);
+            return null;
+          case 'appVersion':
+            return {'code': code, 'name': code == 12 ? '1.0.2' : '1.0.0'};
+          case 'updateStatus':
+            return code == 12 ? null : task;
+          default:
+            fail('Unexpected ${call.method}');
+        }
+      });
+      await tester.tap(find.text('立即安装'));
+      await tester.pumpAndSettle();
+      expect(calls, ['installApk']);
+      expect(find.text('更新已完成'), findsNothing);
+      expect(find.textContaining('返回后将检查安装结果'), findsOneWidget);
+      await _resume(tester);
+      expect(calls, ['installApk', 'appVersion', 'updateStatus']);
+      expect(find.textContaining('安装未完成或已取消'), findsOneWidget);
+      await tester.tap(find.text('重试安装'));
+      await tester.pumpAndSettle();
+      code = 12;
+      await _resume(tester);
+      expect(find.text('更新已完成'), findsOneWidget);
+      expect(find.text('重试安装'), findsNothing);
+      expect(calls.where((name) => name == 'installApk'), hasLength(2));
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets('restored attempt and permission settings never auto-install', (
+    tester,
+  ) async {
+    final task = {..._payload(), 'state': 'ready', 'installAttempted': true};
+    var launches = 0;
+    await _showTask(tester, task, (call) async {
+      if (call.method == 'updateStatus') return task;
+      if (call.method == 'installApk') {
+        launches++;
+        throw PlatformException(code: 'permission', message: '请允许安装此来源的应用');
+      }
+      fail('Unexpected ${call.method}');
+    });
+    expect(launches, 0);
+    await tester.tap(find.text('重试安装'));
+    await tester.pumpAndSettle();
+    await _resume(tester);
+    expect(launches, 1);
+    expect(find.text('请允许安装此来源的应用'), findsOneWidget);
+    expect(find.text('重试安装'), findsOneWidget);
+    expect(find.text('更新已完成'), findsNothing);
+    await tester.tap(find.text('稍后'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('missing job alone never confirms installation', (tester) async {
+    await _showTask(tester, {..._payload(), 'state': 'ready'}, (call) async {
+      if (call.method == 'appVersion') return {'code': 10, 'name': '1.0.0'};
+      return null;
+    });
+    await tester.tap(find.text('立即安装'));
+    await tester.pumpAndSettle();
+    await _resume(tester);
+    expect(find.text('更新已完成'), findsNothing);
+    expect(find.text('重试下载'), findsOneWidget);
+    await tester.tap(find.text('稍后'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('unreadable signatures allow only explicit fixed-site fallback', (
+    tester,
+  ) async {
+    final task = {
+      ..._payload(notes: 'https://example.invalid/untrusted.apk'),
+      'state': 'failed',
+      'archiveError': 'SIGNERS_UNAVAILABLE',
+      'error': '无法读取签名',
+    };
+    final calls = <String>[];
+    await _showTask(tester, task, (call) async {
+      calls.add(call.method);
+      if (call.method == 'openUpdateWebsite') {
+        expect(call.arguments, isNull);
+        return null;
+      }
+      if (call.method == 'appVersion') return {'code': 13, 'name': '1.0.3'};
+      if (call.method == 'updateStatus') return null;
+      fail('Unexpected ${call.method}');
+    });
+    expect(calls, isEmpty);
+    expect(find.text('立即安装'), findsNothing);
+    await tester.tap(find.text('用浏览器打开官网下载页'));
+    await tester.pumpAndSettle();
+    expect(calls, ['openUpdateWebsite']);
+    expect(find.text('更新已完成'), findsNothing);
+    await _resume(tester);
+    expect(find.text('更新已完成'), findsOneWidget);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+    'offline metadata failure offers a browser action without a task',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      const channel = MethodChannel('newclass/native');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var launches = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'updateStatus') return null;
+        if (call.method == 'appVersion') return {'code': 10, 'name': '1.0.0'};
+        if (call.method == 'openUpdateWebsite') {
+          launches++;
+          expect(call.arguments, isNull);
+          throw PlatformException(code: 'browser', message: '无法打开官网');
+        }
+        fail('Unexpected ${call.method}');
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+      final check = http.runWithClient(
+        () => openUpdateCenter(tester.element(find.byType(Scaffold))),
+        () => MockClient((_) async => throw http.ClientException('offline')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('官网下载'), findsOneWidget);
+      await check;
+      expect(launches, 0);
+      await tester.tap(find.text('官网下载'));
+      await tester.pumpAndSettle();
+      expect(launches, 1);
+      expect(find.text('无法打开官网'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'install-time signer conflict replaces the previously ready task',
+    (tester) async {
+      final task = {..._payload(), 'state': 'ready'};
+      await _showTask(tester, task, (call) async {
+        if (call.method == 'installApk') {
+          throw PlatformException(code: 'update', message: '安装已停止');
+        }
+        if (call.method == 'updateStatus') {
+          return {
+            ...task,
+            'state': 'failed',
+            'archiveError': 'SIGNERS_DIFFER',
+            'error': '签名不同，勿卸载原应用',
+          };
+        }
+        fail('Unexpected ${call.method}');
+      });
+      await tester.tap(find.text('立即安装'));
+      await tester.pumpAndSettle();
+      expect(find.text('签名不同，勿卸载原应用'), findsOneWidget);
+      expect(find.text('重试安装'), findsNothing);
+      expect(find.text('用浏览器打开官网下载页'), findsNothing);
+      await tester.tap(find.text('稍后'));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  for (final reason in ['SIGNERS_DIFFER', 'PACKAGE']) {
+    testWidgets('$reason blocks install and browser fallback', (tester) async {
+      await _showTask(tester, {
+        ..._payload(),
+        'state': 'failed',
+        'archiveError': reason,
+        'error': '已停止安装，勿卸载原应用',
+      }, (call) async => fail('Unexpected ${call.method}'));
+      expect(find.textContaining('勿卸载原应用'), findsOneWidget);
+      expect(find.text('立即安装'), findsNothing);
+      expect(find.text('重试下载'), findsNothing);
+      expect(find.text('用浏览器打开官网下载页'), findsNothing);
+      await tester.tap(find.text('稍后'));
+      await tester.pumpAndSettle();
+    });
+  }
+
+  testWidgets(
+    'update center opens offline even with automatic checks off and never installs unprompted',
     (tester) async {
       SharedPreferences.setMockInitialValues({
         'update.automatic': false,

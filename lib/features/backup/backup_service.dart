@@ -1,11 +1,9 @@
 import 'dart:convert';
 
 import 'package:campus_bridge/campus_bridge.dart';
-import 'package:flutter/foundation.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/reminders.dart';
 import '../../core/schedule/schedule_preferences.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/update/update_settings.dart';
@@ -70,9 +68,6 @@ class BackupService {
           BackupItem.preferences =>
             _read(prefs, store.schedulePreferencesKey) ??
                 const SchedulePreferences().toJson(),
-          BackupItem.reminders => BackupData.reminderOptions(
-            await Reminders.state(),
-          ),
           BackupItem.widgets => _widgetSettings(await WidgetOptions.load(null)),
           BackupItem.cat => _catSettings(_profile(prefs)),
           BackupItem.updates => _updateSettings(UpdateSettings(prefs)),
@@ -107,7 +102,7 @@ class BackupService {
     await _locked((prefs, check) async {
       final items = data.settings;
       final writes = <String, Object>{};
-      _Json? reminders, widgets;
+      _Json? widgets;
       for (final item in selection) {
         final value = items[item.name] as _Json;
         switch (item) {
@@ -122,8 +117,6 @@ class BackupService {
             });
           case BackupItem.preferences:
             writes[store.schedulePreferencesKey] = jsonEncode(value);
-          case BackupItem.reminders:
-            reminders = BackupData.reminderOptions(value);
           case BackupItem.widgets:
             widgets = value;
           case BackupItem.cat:
@@ -137,12 +130,15 @@ class BackupService {
             writes['update.route'] = value['route'] as String;
         }
       }
-      await _commit(prefs, check, writes, reminders, widgets);
+      await _commit(prefs, check, writes, widgets);
     });
 
     // reloadCaches acquires the same lock. Publication happens after commit.
     try {
-      if (selection.contains(BackupItem.cat)) refreshCatProfile();
+      if (selection.contains(BackupItem.cat)) {
+        refreshCatProfile();
+        await syncCatWidget(store);
+      }
       if (selection.contains(BackupItem.updates)) {
         UpdateSettings.changes.value++;
       }
@@ -210,12 +206,8 @@ Future<void> _commit(
   SharedPreferences prefs,
   void Function() check,
   Map<String, Object> writes,
-  _Json? reminders,
   _Json? widgets,
 ) async {
-  final previous = reminders == null
-      ? null
-      : BackupData.reminderOptions(await Reminders.state());
   final undo = <Future<void> Function()>[];
   check();
   try {
@@ -226,10 +218,6 @@ Future<void> _commit(
       await _save(prefs, entry.key, entry.value);
     }
     if (widgets != null) await _saveWidgets(widgets, undo);
-    if (reminders != null) {
-      undo.add(() => _configure(previous!));
-      await _configure(reminders);
-    }
     await prefs.reload();
     check();
   } catch (error) {
@@ -258,17 +246,6 @@ Future<void> _save(SharedPreferences prefs, String key, Object? value) async {
     _ => throw StateError('设置类型无效'),
   };
   if (!ok) throw StateError('设置写入失败');
-}
-
-Future<void> _configure(_Json options) async {
-  // iOS reports a placeholder for Android's persistent notification. Ignore it
-  // during both restore and rollback, but keep it in the shared wire format.
-  final ios = defaultTargetPlatform == TargetPlatform.iOS;
-  final changes = {...options};
-  if (ios) changes.remove('live');
-  final saved = BackupData.reminderOptions(await Reminders.configure(changes));
-  if (ios) saved.remove('live');
-  if (jsonEncode(saved) != jsonEncode(changes)) throw StateError('提醒保存失败');
 }
 
 Future<void> _saveWidgets(

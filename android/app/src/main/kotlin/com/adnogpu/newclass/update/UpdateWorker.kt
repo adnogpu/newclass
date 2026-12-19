@@ -41,9 +41,10 @@ class UpdateWorker(context: Context, params: WorkerParameters) : Worker(context,
             transfer = download
             val apk = download.download()
             checkCurrent()
-            if (!UpdateJobs.validArchive(context, spec, apk)) {
+            val failure = UpdateJobs.archiveError(context, spec, apk)
+            if (failure != null) {
                 apk.delete()
-                UpdateJobs.report(context, id, "failed", host, error = "安装包、版本或签名不匹配")
+                UpdateJobs.report(context, id, "failed", host, archiveError = failure)
                 return Result.failure()
             }
             UpdateJobs.report(context, id, "ready", host)

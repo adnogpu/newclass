@@ -1,9 +1,6 @@
 package com.adnogpu.newclass
 
 import android.app.AlarmManager
-import android.Manifest
-import android.content.pm.PackageManager
-import com.adnogpu.newclass.reminders.Reminders
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -26,9 +23,6 @@ class MainActivity : FlutterActivity() {
         super.onResume()
         // Reconcile missed midnight/end-of-lesson alarms without a network sync.
         sendBroadcast(TodayScheduleWidgetProvider.refreshIntent(this))
-        Reminders.refreshSchedule(this)
-        Reminders.refreshTasks(this)
-        Reminders.refreshBriefings(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -63,7 +57,7 @@ class MainActivity : FlutterActivity() {
                             )
                         }
                     }
-                    "updateStatus", "startUpdate", "cancelUpdate", "clearUpdate", "installApk" ->
+                    "updateCacheInfo", "updateStatus", "startUpdate", "cancelUpdate", "clearUpdate", "installApk", "openUpdateWebsite" ->
                         UpdateJobs.handle(this, call, result)
                     "appVersion" -> {
                         try {
@@ -98,20 +92,6 @@ class MainActivity : FlutterActivity() {
                         }.getOrDefault(false))
                     }
                     "saveExport" -> saveExport(call.argument("name"), call.argument("bytes"), result)
-                    "requestNotifications" -> requestNotifications(result)
-                    "notificationSettings" -> {
-                        val channel = Reminders.status(this)["channelId"] as? String
-                        val action = if (channel != null) Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
-                            else Settings.ACTION_APP_NOTIFICATION_SETTINGS
-                        try {
-                            startActivity(Intent(action)
-                                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                                .putExtra(Settings.EXTRA_CHANNEL_ID, channel))
-                            result.success(true)
-                        } catch (_: Exception) {
-                            result.success(false)
-                        }
-                    }
                     "openAppSettings" -> {
                         try {
                             val intent = Intent(
@@ -133,34 +113,15 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    private var notificationRequest: MethodChannel.Result? = null
     private var exportRequest: Pair<ByteArray, MethodChannel.Result>? = null
-
-    private fun requestNotifications(result: MethodChannel.Result) {
-        if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            result.success(true)
-        } else if (notificationRequest != null) {
-            result.success(false)
-        } else {
-            notificationRequest = result
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2003)
-        }
-    }
-
-    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grants: IntArray) {
-        super.onRequestPermissionsResult(code, permissions, grants)
-        if (code == 2003) {
-            notificationRequest?.success(grants.firstOrNull() == PackageManager.PERMISSION_GRANTED)
-            notificationRequest = null
-        }
-    }
 
     private fun saveExport(name: String?, bytes: ByteArray?, result: MethodChannel.Result) {
         val mime = when (name?.substringAfterLast('.')) {
             "ics" -> "text/calendar"
             "png" -> "image/png"
+            "txt" -> if (name == "newclass-diagnostics.txt" && bytes != null && bytes.size <= 8192 &&
+                bytes.toString(Charsets.UTF_8).startsWith("newclass 诊断报告\n")) "text/plain"
+                else return result.error("format", "诊断报告格式无效", null)
             else -> return result.error("format", "不支持的文件类型", null)
         }
         if (bytes == null || bytes.isEmpty() || exportRequest != null) {

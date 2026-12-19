@@ -4,7 +4,6 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -189,13 +188,40 @@ class UpdateTransferTest {
     @Test fun packageVersionAndEveryCurrentSignerMustMatch() {
         val current = ApkIdentity("com.adnogpu.newclass", 29, "1.4.0", setOf("a", "b"))
         val next = current.copy(code = 30, name = "1.5.0")
-        assertTrue(spec.accepts(current, next))
-        assertFalse(spec.accepts(next, next))
-        assertFalse(spec.accepts(current, next.copy(id = "other")))
-        assertFalse(spec.accepts(current, next.copy(code = 31)))
-        assertFalse(spec.accepts(current, next.copy(name = "1.6.0")))
-        assertFalse(spec.accepts(current, next.copy(signers = setOf("b"))))
-        assertFalse(spec.accepts(current, next.copy(signers = setOf("a", "x"))))
-        assertFalse(spec.accepts(current.copy(signers = emptySet()), next.copy(signers = emptySet())))
+        assertEquals(null, spec.identityError(current, next))
+        assertEquals(ArchiveError.NOT_NEWER, spec.identityError(next, next))
+        assertEquals(ArchiveError.PACKAGE, spec.identityError(current, next.copy(id = "other")))
+        assertEquals(ArchiveError.VERSION, spec.identityError(current, next.copy(code = 31)))
+        assertEquals(ArchiveError.VERSION, spec.identityError(current, next.copy(name = "1.6.0")))
+        assertEquals(ArchiveError.SIGNERS_DIFFER, spec.identityError(current, next.copy(signers = setOf("b"))))
+        assertEquals(ArchiveError.SIGNERS_DIFFER, spec.identityError(current, next.copy(signers = setOf("a", "x"))))
+        assertEquals(ArchiveError.SIGNERS_DIFFER,
+            spec.identityError(current, next.copy(code = 31, signers = setOf("x"))))
+        assertEquals(ArchiveError.SIGNERS_UNAVAILABLE,
+            spec.identityError(current.copy(signers = emptySet()), next.copy(signers = emptySet())))
+    }
+
+    @Test fun unreadableArchivesAndMissingSignersNeverPassOrReportAConfirmedMismatch() {
+        val current = ApkIdentity("com.adnogpu.newclass", 32, "1.6.0", setOf("release"))
+        val update = spec.copy(code = 34, name = "1.6.1")
+        val next = current.copy(code = update.code, name = update.name)
+        assertEquals(null, update.identityError(current, next))
+        assertEquals(ArchiveError.PARSE, update.identityError(current, null))
+        assertEquals(ArchiveError.SIGNERS_UNAVAILABLE, update.identityError(current, next.copy(signers = emptySet())))
+        assertEquals(ArchiveError.SIGNERS_UNAVAILABLE, update.identityError(current.copy(signers = emptySet()), next))
+    }
+
+    @Test fun cacheAliasesAreAllowedButOtherFilesAreRejected() {
+        val dir = folder.newFolder("updates")
+        val alias = File(folder.root, "updates/../updates")
+        val file = File(alias, "${spec.key}.apk")
+        assertEquals(ArchiveError.SIZE, spec.fileError(alias, file))
+        file.writeBytes(bytes)
+        assertEquals(null, spec.fileError(alias, file))
+        assertEquals(null, spec.fileError(dir, file.canonicalFile))
+        assertEquals(ArchiveError.PATH, spec.fileError(dir, File(folder.root, file.name)))
+        assertEquals(ArchiveError.PATH, spec.fileError(dir, File(dir, "${spec.key}.part")))
+        file.appendBytes(byteArrayOf(0))
+        assertEquals(ArchiveError.SIZE, spec.fileError(dir, file))
     }
 }

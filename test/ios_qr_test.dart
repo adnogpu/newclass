@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:campus_bridge/campus_bridge.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,19 +14,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fakes.dart';
 
-const _reminders = {
-  'course': true,
-  'power': false,
-  'forecast': false,
-  'live': false,
-  'changes': true,
-  'morningBriefing': true,
-  'eveningBriefing': false,
-  'minutes': 10,
-  'thresholds': [20, 10],
-  'morningMinute': 440,
-  'eveningMinute': 1200,
-};
 final _android = {
   'widgets': {
     'palette': 'system',
@@ -41,7 +27,8 @@ final _android = {
     'trend': false,
   },
   'updates': {'automatic': false, 'route': ''},
-  'reminders': {..._reminders, 'live': true},
+  'reminders': {'course': true, 'live': true},
+  'cat': {'nickname': '小橘', 'enabled': true},
 };
 
 void main() {
@@ -53,7 +40,7 @@ void main() {
   const widgets = MethodChannel('home_widget');
   late SharedPreferences prefs;
   late SettingsStore store;
-  late List<MethodCall> widgetCalls, reminderCalls;
+  late List<MethodCall> widgetCalls;
   final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
 
   setUp(() async {
@@ -61,25 +48,20 @@ void main() {
     prefs = await SharedPreferences.getInstance();
     store = SettingsStore(prefs, FakeCredentialStore())..account = 'sample';
     widgetCalls = [];
-    reminderCalls = [];
     messenger.setMockMethodCallHandler(widgets, (call) async {
       widgetCalls.add(call);
       throw PlatformException(code: 'no-app-group');
     });
-    messenger.setMockMethodCallHandler(backgroundChannel, (call) async {
-      reminderCalls.add(call);
-      return {..._reminders, 'canNotify': false};
-    });
   });
   tearDown(() {
-    for (final channel in [backup, friends, widgets, backgroundChannel]) {
+    for (final channel in [backup, friends, widgets]) {
       messenger.setMockMethodCallHandler(channel, null);
     }
     store.dispose();
   });
 
   testWidgets(
-    'iOS captures defaults without HomeWidget and restores Android reminders',
+    'iOS captures defaults without HomeWidget and skips legacy Android settings',
     (tester) async {
       expect(supportsSettingsCode, isTrue);
       final service = BackupService(store);
@@ -92,11 +74,10 @@ void main() {
         unorderedEquals([
           BackupItem.appearance,
           BackupItem.preferences,
-          BackupItem.reminders,
           BackupItem.cat,
         ]),
       );
-      expect(captured.settings['reminders'], _reminders);
+      expect(captured.settings.containsKey('reminders'), isFalse);
       final decoded = BackupData.decode(
         jsonEncode({'version': 1, 'items': _android}),
         encrypted: false,
@@ -107,12 +88,7 @@ void main() {
       );
       await service.apply(decoded, decoded.items);
       expect(widgetCalls, isEmpty);
-      expect(
-        reminderCalls
-            .singleWhere((call) => call.method == 'configure')
-            .arguments,
-        {..._reminders}..remove('live'),
-      );
+      expect(decoded.settings.containsKey('reminders'), isFalse);
       expect(prefs.getBool('update.automatic'), isTrue);
       expect(prefs.containsKey('update.route'), isFalse);
     },

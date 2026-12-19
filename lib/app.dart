@@ -6,7 +6,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'core/background/background_tasks.dart';
-import 'core/startup_permissions.dart';
+import 'core/usage_tracker.dart';
+import 'core/ui/app_ui.dart' show AppHaptics;
+import 'features/schedule/cat_profile.dart';
 import 'core/schedule/sync_window.dart';
 import 'core/storage/settings_store.dart';
 import 'core/widgets/widget_bridge.dart';
@@ -37,6 +39,7 @@ class NewClassApp extends StatefulWidget {
     required this.scheduleService,
     required this.widgets,
     this.enablePlatformServices = true,
+    this.usage,
   });
 
   final SettingsStore store;
@@ -44,6 +47,7 @@ class NewClassApp extends StatefulWidget {
   final ScheduleService scheduleService;
   final WidgetPublisher widgets;
   final bool enablePlatformServices;
+  final UsageTracker? usage;
 
   @override
   State<NewClassApp> createState() => _NewClassAppState();
@@ -88,6 +92,12 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
       widget.store.addListener(_onIdentityChanged);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
+        if (_mobile) {
+          widget.usage?.foreground(
+            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+          );
+          unawaited(syncWidgetPalette());
+        }
         _refreshPlanner();
         unawaited(_initPlatform());
       });
@@ -130,7 +140,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
       await widget.store.reloadCaches(publish: true);
     } catch (_) {}
     if (widget.store.isConfigured) {
-      _refreshScheduleSilently();
+      _refreshScheduleSilently(reload: false);
       final context = _navigatorKey.currentState?.overlay?.context;
       if (!_openedFromShortcut &&
           !_taskShares.busy &&
@@ -141,7 +151,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     }
   }
 
-  void _refreshScheduleSilently() {
+  void _refreshScheduleSilently({bool reload = true}) {
     if (!widget.enablePlatformServices ||
         !_mobile ||
         !widget.store.isConfigured) {
@@ -155,8 +165,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
       }
     });
     unawaited(
-      widget.store
-          .reloadCaches()
+      (reload ? widget.store.reloadCaches() : Future<void>.value())
           .then((_) => widget.scheduleService.maybeDailySilentSync())
           .catchError((_) => false),
     );
@@ -164,6 +173,9 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_mobile && widget.enablePlatformServices) {
+      widget.usage?.foreground(state == AppLifecycleState.resumed);
+    }
     if (state == AppLifecycleState.resumed) {
       _refreshPlanner();
       _refreshScheduleSilently();
@@ -176,7 +188,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     final previous = _destination.value;
     _destination.value = switch (uri!.host) {
       'electricity' => (main: _MainTab.campus, campus: CampusTab.electricity),
-      'schedule' => (main: _MainTab.today, campus: previous.campus),
+      'schedule' || 'cat' => (main: _MainTab.today, campus: previous.campus),
       'identity' => (main: _MainTab.campus, campus: CampusTab.identity),
       'study' => (main: _MainTab.study, campus: previous.campus),
       'week' => (main: _MainTab.week, campus: previous.campus),
@@ -186,11 +198,14 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
       _ => previous,
     };
     if (!widget.store.isConfigured) return;
-    if (const {'calendar', 'changes', 'tasks', 'update'}.contains(uri.host)) {
+    if (const {
+      'calendar',
+      'changes',
+      'tasks',
+      'update',
+      'cat',
+    }.contains(uri.host)) {
       unawaited(_openPlanner(uri.host));
-    }
-    if (uri.host == 'schedule' && uri.queryParameters.containsKey('name')) {
-      unawaited(_openReminder(uri));
     }
   }
 
@@ -208,17 +223,11 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
         builder: (_) => switch (host) {
           'calendar' => const CalendarPage(),
           'changes' => const ChangesPage(),
+          'cat' => const CatProfilePage(),
           _ => const TasksPage(),
         },
       ),
     );
-  }
-
-  Future<void> _openReminder(Uri uri) async {
-    await widget.store.reloadCaches();
-    if (!mounted || _destination.value.main != _MainTab.today) return;
-    final overlay = _navigatorKey.currentState?.overlay;
-    if (overlay != null) await showReminderCourse(overlay.context, uri);
   }
 
   @override
@@ -227,6 +236,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     _morningSync?.cancel();
     widget.store.removeListener(_onIdentityChanged);
     _taskShares.dispose();
+    widget.usage?.foreground(false);
     _widgetClickSubscription?.cancel();
     if (_ios && widget.enablePlatformServices) {
       _launch.setMethodCallHandler(null);
@@ -239,6 +249,8 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
+        if (_mobile && widget.usage != null)
+          ChangeNotifierProvider<UsageTracker>.value(value: widget.usage!),
         ChangeNotifierProvider<SettingsStore>.value(value: widget.store),
         Provider<ElectricityService>.value(value: widget.electricityService),
         Provider<ScheduleService>.value(value: widget.scheduleService),
@@ -274,7 +286,9 @@ class _RootGate extends StatelessWidget {
       selector: (_, store) => store.isConfigured,
       builder: (context, configured, _) {
         return AnimatedSwitcher(
-          duration: const Duration(milliseconds: 350),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 350),
           switchInCurve: Curves.easeOutCubic,
           switchOutCurve: Curves.easeInCubic,
           child: configured

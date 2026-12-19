@@ -29,13 +29,21 @@ class _WeekGridState extends State<_WeekGrid> {
   final _grid = GlobalKey();
   final _periods = ScrollController(keepScrollOffset: false);
   Timer? _autoScroll;
+  Offset? _holdOrigin;
 
   void _endDrag() {
+    _holdOrigin = null;
     _autoScroll?.cancel();
     if (mounted) setState(() => _hover = null);
   }
 
   void _track(Offset pointer, (int, int)? Function(Offset) cell) {
+    // The drag target also receives a move at the initial hold position.
+    // Wait for intentional movement before highlighting or scrolling edges.
+    if (_holdOrigin case final origin?) {
+      if ((pointer - origin).distance <= 12) return;
+      _holdOrigin = null;
+    }
     _autoScroll?.cancel();
     void highlight() {
       final next = cell(pointer);
@@ -77,6 +85,22 @@ class _WeekGridState extends State<_WeekGrid> {
   Future<void> _drop(Course course, int day, int row) async {
     final store = context.read<SettingsStore>();
     if (!widget.courses.contains(course)) return;
+    if (course.makeupFrom != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('补课请在课表设置的“调休与补课”中修改')));
+      return;
+    }
+    if (store.edits.dayAdjusted(
+      store.editingSemesterStart,
+      store.maxWeek,
+      widget.week,
+      day,
+    )) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('目标日期已有调休安排，请先撤销调休或选择其他日期')),
+      );
+      return;
+    }
     final series = store.edits.series(store.originalSchedule)[course.editId];
     if (series == null) return;
     final rawSlots = store.originalSchedule?.slots;
@@ -188,16 +212,21 @@ class _WeekGridState extends State<_WeekGrid> {
     ];
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
     final axis = 48.0 * scale.clamp(1.0, 1.55);
-    final headerHeight = 64.0 * math.max(1.0, scale);
     return LayoutBuilder(
       builder: (context, constraints) {
+        final compact = constraints.maxHeight < 150 * scale;
+        final headerHeight = math.min(
+          (compact ? 32.0 : 64.0) * math.max(1.0, scale),
+          constraints.maxHeight * .5,
+        );
         final viewport = constraints.maxWidth - axis;
         final row = math
             .max(
               106.0 * scale,
               (constraints.maxHeight - headerHeight - 1) / slots.length,
             )
-            .clamp(100.0, 200.0);
+            .clamp(100.0, math.max(200.0, 106.0 * scale))
+            .toDouble();
         // Fit whole days in the viewport, allowing conflicting classes to widen one day.
         final visibleDays = (viewport / (78 * math.max(1.0, scale)))
             .floor()
@@ -244,6 +273,22 @@ class _WeekGridState extends State<_WeekGrid> {
         Widget header(int i) {
           final active = i == focus;
           final day = widget.start.add(Duration(days: i));
+          if (compact) {
+            return SizedBox(
+              width: widths[i],
+              child: Center(
+                child: Text(
+                  '周${_days[i]} ${day.day}',
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: active ? colors.primary : colors.onSurfaceVariant,
+                    fontWeight: active ? FontWeight.bold : null,
+                  ),
+                ),
+              ),
+            );
+          }
           return SizedBox(
             width: widths[i],
             child: Column(
@@ -357,6 +402,7 @@ class _WeekGridState extends State<_WeekGrid> {
             Expanded(
               child: SingleChildScrollView(
                 controller: _periods,
+                physics: const AlwaysScrollableScrollPhysics(),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -383,7 +429,12 @@ class _WeekGridState extends State<_WeekGrid> {
                               onMove: (d) => _track(d.offset, cell),
                               onLeave: (_) => _endDrag(),
                               onAcceptWithDetails: (d) {
+                                final held = _holdOrigin != null;
                                 _endDrag();
+                                if (held) {
+                                  _courseMenu(context, d.data, widget.week);
+                                  return;
+                                }
                                 if (cell(d.offset) case (
                                   final day,
                                   final index,
@@ -463,6 +514,8 @@ class _WeekGridState extends State<_WeekGrid> {
                                             6,
                                         child: _CourseBlock(
                                           course: item.course,
+                                          onHold: (origin) =>
+                                              _holdOrigin = origin,
                                           onTap: () =>
                                               widget.onOpen(item.course),
                                         ),
@@ -510,7 +563,12 @@ class _WeekGridState extends State<_WeekGrid> {
 }
 
 class _CourseBlock extends StatelessWidget {
-  const _CourseBlock({required this.course, required this.onTap});
+  const _CourseBlock({
+    required this.course,
+    required this.onTap,
+    required this.onHold,
+  });
+  final ValueChanged<Offset> onHold;
   final Course course;
   final VoidCallback onTap;
   @override
@@ -565,7 +623,12 @@ class _CourseBlock extends StatelessWidget {
     return LongPressDraggable<Course>(
       data: course,
       maxSimultaneousDrags: 1,
-      dragAnchorStrategy: pointerDragAnchorStrategy,
+      hapticFeedbackOnStart: false,
+      onDragStarted: AppHaptics.tap,
+      dragAnchorStrategy: (draggable, context, position) {
+        onHold(position);
+        return Offset.zero;
+      },
       feedback: Transform.translate(
         offset: const Offset(-54, -60),
         child: Material(

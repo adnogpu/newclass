@@ -99,7 +99,14 @@ class _UpdateDialog extends StatefulWidget {
   State<_UpdateDialog> createState() => _UpdateDialogState();
 }
 
+enum _ExternalStep { installer, website }
+
 class _UpdateDialogState extends State<_UpdateDialog> {
+  late final AppLifecycleListener _lifecycle;
+  _ExternalStep? _pending;
+  bool _resumedDuringLaunch = false;
+  bool _installed = false;
+  bool _retryInstall = false;
   Timer? _timer;
   UpdateDownload? _download;
   UpdateSettings? _settings;
@@ -110,8 +117,12 @@ class _UpdateDialogState extends State<_UpdateDialog> {
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _onResume);
     final task = widget.download;
-    if (task != null && widget.info.samePackage(task.info)) _download = task;
+    if (task != null && widget.info.samePackage(task.info)) {
+      _download = task;
+      _retryInstall = task.ready && task.installAttempted;
+    }
     UpdateSettings.load().then((value) {
       if (mounted) setState(() => _settings = value);
     });
@@ -140,15 +151,44 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     _schedule();
   }
 
-  Future<void> _run(Future<void> Function() action) async {
+  void _onResume() {
+    final step = _pending;
+    if (step == null || !mounted) return;
+    // A short-lived external activity may return before the channel reply.
+    if (_busy) {
+      _resumedDuringLaunch = true;
+      return;
+    }
+    unawaited(
+      _run(() async {
+        final installed = await ApkInstaller.isInstalled(widget.info);
+        if (!mounted) return;
+        _installed = installed;
+        if (!installed && step == _ExternalStep.website) {
+          _error = '尚未检测到新版本，请在浏览器下载后用系统安装器打开';
+        }
+      }),
+    );
+  }
+
+  Future<void> _run(
+    Future<void> Function() action, {
+    _ExternalStep? external,
+  }) async {
+    if (_busy) return;
     _timer?.cancel();
     setState(() {
       _busy = true;
       _error = null;
+      _resumedDuringLaunch = false;
+      _pending = external;
+      if (external == _ExternalStep.installer) _retryInstall = true;
+      if (external == null && _download?.ready != true) _retryInstall = false;
     });
     try {
       await action();
     } catch (error) {
+      _pending = null;
       if (mounted) {
         setState(
           () =>
@@ -156,19 +196,35 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         );
       }
     } finally {
-      if (mounted) await _refresh();
-      if (mounted) setState(() => _busy = false);
+      if (mounted && _pending == null) await _refresh();
+      if (mounted) {
+        setState(() => _busy = false);
+        if (_resumedDuringLaunch) _onResume();
+      }
     }
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _timer?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_installed) {
+      return AlertDialog(
+        title: const Text('更新已完成'),
+        content: const Text('已确认安装目标版本或更高版本。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+        ],
+      );
+    }
     final scheme = Theme.of(context).colorScheme;
     return Dialog(
       constraints: const BoxConstraints(maxWidth: 460),
@@ -238,15 +294,25 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     final settings = _settings;
     final task = _download;
     final ready = task?.ready == true;
-    final error =
-        _error ??
-        (task?.error.isNotEmpty == true ? task?.error : widget.warning);
+    final blocked = task?.identityConflict == true;
+    final error = blocked
+        ? task!.error
+        : _error ??
+              (task?.error.isNotEmpty == true ? task?.error : widget.warning);
+    final notice = switch (_pending) {
+      _ExternalStep.installer => '请在系统安装器中确认，返回后将检查安装结果',
+      _ExternalStep.website => '请在官网下载 Android 版，返回后将检查安装结果',
+      null when _retryInstall && !_busy && error == null =>
+        ready ? '安装未完成或已取消，可重试安装' : '安装未完成，请重新下载',
+      _ => null,
+    };
     final route = settings?.route ?? UpdateRoute.automatic;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (task != null) _Progress(task: task),
+        if (notice != null) Semantics(liveRegion: true, child: Text(notice)),
         if (error != null)
           Semantics(
             liveRegion: true,
@@ -255,28 +321,41 @@ class _UpdateDialogState extends State<_UpdateDialog> {
               style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
           ),
-        if (!_active && !ready && widget.available)
+        if (!_active && !blocked && widget.available)
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             children: [
-              TextButton(
-                onPressed: _busy || settings == null
-                    ? null
-                    : () async {
-                        await chooseUpdateRoute(context, settings);
-                        if (mounted) setState(() {});
-                      },
-                child: Text('线路 · ${route.label}'),
-              ),
-              TextButton(
-                onPressed: _busy || settings == null
-                    ? null
-                    : () async {
-                        await settings.skip(widget.info.versionCode);
-                        if (context.mounted) Navigator.pop(context);
-                      },
-                child: const Text('跳过此版本'),
-              ),
+              if (ApkInstaller.supported)
+                TextButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () => _run(
+                          ApkInstaller.openWebsite,
+                          external: _ExternalStep.website,
+                        ),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                  label: const Text('用浏览器打开官网下载页'),
+                ),
+              if (!ready)
+                TextButton(
+                  onPressed: _busy || settings == null
+                      ? null
+                      : () async {
+                          await chooseUpdateRoute(context, settings);
+                          if (mounted) setState(() {});
+                        },
+                  child: Text('线路 · ${route.label}'),
+                ),
+              if (!ready)
+                TextButton(
+                  onPressed: _busy || settings == null
+                      ? null
+                      : () async {
+                          await settings.skip(widget.info.versionCode);
+                          if (context.mounted) Navigator.pop(context);
+                        },
+                  child: const Text('跳过此版本'),
+                ),
             ],
           ),
         const SizedBox(height: 8),
@@ -303,7 +382,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
                     : '关闭',
               ),
             ),
-            if (!_active && widget.available)
+            if (!_active && !blocked && widget.available)
               PrimaryButton(
                 onPressed: _busy || settings == null
                     ? null
@@ -311,12 +390,13 @@ class _UpdateDialogState extends State<_UpdateDialog> {
                         () => ready
                             ? ApkInstaller.install(widget.info)
                             : ApkInstaller.start(widget.info, route),
+                        external: ready ? _ExternalStep.installer : null,
                       ),
                 label: _busy
                     ? '处理中…'
                     : ready
-                    ? '立即安装'
-                    : task == null
+                    ? (_retryInstall ? '重试安装' : '立即安装')
+                    : task == null && !_retryInstall
                     ? '下载更新'
                     : '重试下载',
               ),
@@ -340,9 +420,9 @@ class _Progress extends StatelessWidget {
       'queued' => '等待网络或系统调度',
       'retrying' => '等待重试',
       'verifying' => '正在校验安装包',
-      'ready' => '校验通过，请点击安装',
+      'ready' => '安装包校验通过',
       'cancelled' => '已取消，可断点续传',
-      'failed' => '下载失败',
+      'failed' => task.archiveError == null ? '下载失败' : '安装包校验未通过',
       _ => '正在下载',
     };
     return Padding(

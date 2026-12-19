@@ -79,7 +79,6 @@ void main() {
         note: '私有备注',
         course: TaskCourse.link(_schedule([_course]), _course),
         due: due,
-        minutesBefore: 30,
         images: const [_name],
       );
       final earlier = TaskItem(title: '阅读', due: now);
@@ -93,7 +92,6 @@ void main() {
           'id': future.id,
           'title': '提交实验',
           'due': due.millisecondsSinceEpoch,
-          'remind': DateTime(2026, 12, 30, 23, 40).millisecondsSinceEpoch,
           'weekly': false,
         },
       ]);
@@ -122,6 +120,17 @@ void main() {
     },
   );
 
+  test('old task data retains its deadline and archive status', () {
+    final archived = TaskItem(title: '旧作业', due: due, completedAt: now);
+    final restored = TaskItem.fromJson({
+      ...archived.toJson(),
+      'minutesBefore': 30,
+    });
+    expect(restored.toJson(), archived.toJson());
+    expect(restored.due, due);
+    expect(restored.done, isTrue);
+  });
+
   test('switch and switch back hide old items, clear native projection and reject stale editors', () async {
     final old = store.session;
     final task = TaskItem(title: '仅 A 可见', due: due);
@@ -147,12 +156,7 @@ void main() {
   });
 
   test('weekly rollover keeps native series ID, reopens once and rejects double completion', () async {
-    final task = TaskItem(
-      title: '周报',
-      due: due,
-      weekly: true,
-      minutesBefore: 60,
-    );
+    final task = TaskItem(title: '周报', due: due, weekly: true);
     await store.save(store.session, task);
     await store.toggle(store.session, task);
     await expectLater(store.toggle(store.session, task), throwsStateError);
@@ -160,7 +164,6 @@ void main() {
     final archive = store.items.last;
     expect(next.id, task.id);
     expect(next.due, DateTime(2027, 1, 7, 0, 10));
-    expect(next.reminder, DateTime(2027, 1, 6, 23, 10));
     expect(archive.id, isNot(task.id));
     expect(archive.done, isTrue);
     expect(archive.weekly, isFalse);
@@ -179,7 +182,6 @@ void main() {
       published.last.where((e) => e['weekly'] == true).single['due'],
       now.millisecondsSinceEpoch,
     );
-    expect(published.last.first['remind'], isNull);
   });
 
   test('association survives local rename or move, expires on removal and term change', () {
@@ -304,43 +306,24 @@ void main() {
     },
   );
 
-  testWidgets(
-    'editor validates title, requests permission and saves only granted reminders',
-    (tester) async {
-      var granted = false;
-      var requests = 0;
-      messenger.setMockMethodCallHandler(_channel, (call) async {
-        expect(call.method, 'requestNotifications');
-        requests++;
-        return granted;
-      });
-      await tester.pumpWidget(app(const TasksPage()));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('添加待办'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('保存'));
-      await tester.pumpAndSettle();
-      expect(find.text('请填写标题'), findsOneWidget);
-      await tester.enterText(find.byType(TextField).first, '周练');
-      await tester.ensureVisible(find.text('静音提醒'));
-      await tester.tap(find.text('静音提醒'));
-      await tester.pumpAndSettle();
-      expect(find.text('未获得通知权限，提醒未开启'), findsOneWidget);
-      expect(find.text('提前 1 天'), findsNothing);
-      granted = true;
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('静音提醒'));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('提前 1 天'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('提前 1 天'));
-      await tester.tap(find.text('保存'));
-      await tester.pumpAndSettle();
-      expect(requests, 2);
-      expect(TaskStore.of(settings).items.single.minutesBefore, 1440);
-    },
-  );
+  testWidgets('editor validates title and saves weekly tasks', (tester) async {
+    await tester.pumpWidget(app(const TasksPage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('添加待办'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('请填写标题'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, '周练');
+    await tester.ensureVisible(find.text('每周重复'));
+    await tester.tap(find.text('每周重复'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final saved = TaskStore.of(settings).items.single;
+    expect(saved.title, '周练');
+    expect(saved.weekly, isTrue);
+  });
 
   testWidgets(
     'expired link can be reassigned and removed without losing the task',

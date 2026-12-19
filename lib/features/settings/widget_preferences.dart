@@ -234,8 +234,8 @@ class _WidgetPreferencesState extends State<WidgetPreferences> {
       return Card(
         child: ListTile(
           leading: const Icon(Icons.widgets_outlined),
-          title: const Text('桌面组件与实时活动'),
-          subtitle: const Text('查看添加方法、设备支持与课程显示设置'),
+          title: const Text('桌面组件'),
+          subtitle: const Text('查看添加方法和可用组件'),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute<void>(builder: (_) => const WidgetSettingsPage()),

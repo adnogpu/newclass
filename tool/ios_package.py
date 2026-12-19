@@ -87,7 +87,7 @@ def main():
     warning = '未签名 IPA，仅供可自行签名的用户使用。普通 iOS 用户暂时无法直接安装。'
     notes = f'{warning}\n\n适用于 iOS 15 及以上。未上架 App Store，没有 Apple 分发签名，每次更新均需重新签名。标准版只含主应用。'
     if len(assets) > 1:
-        notes += '增强版含桌面组件和分享扩展，需为主应用、扩展分别签名并配置相同的 App Group。实时活动需要 iOS 16.1 及以上，灵动岛仅适用于兼容机型。'
+        notes += '增强版含桌面组件和分享扩展，需为主应用、扩展分别签名并配置相同的 App Group。'
     notes += ('\n\n已通过真机目标编译和模拟器自动化测试。尚未使用真实 iPhone 自签安装或学校账号验证。'
               '教务验证码需手动输入，后台刷新时间由 iOS 决定。以下为项目更新记录，部分功能仅适用于 Android。\n\n') + changes
     metadata = dict(versionName=version, versionCode=args.build,

@@ -16,18 +16,16 @@ void main() {
   const widget = MethodChannel('home_widget');
   final calls = <MethodCall>[];
   var wantsWidget = false;
-  var wantsBriefing = false;
   String? raw;
 
   setUp(() {
     calls.clear();
     raw = null;
     wantsWidget = false;
-    wantsBriefing = false;
     SharedPreferences.setMockInitialValues({});
     messenger.setMockMethodCallHandler(backgroundChannel, (call) async {
       expect(call.method, 'weatherDemand');
-      return {'widget': wantsWidget, 'briefing': wantsBriefing};
+      return {'widget': wantsWidget};
     });
     messenger.setMockMethodCallHandler(widget, (call) async {
       calls.add(call);
@@ -86,11 +84,10 @@ void main() {
     );
   });
 
-  test('fresh pre-upgrade cache reaches briefing without fetching or refreshing absent widgets', () async {
+  test('fresh pre-upgrade cache reaches in-app cards without fetching or refreshing absent widgets', () async {
     SharedPreferences.setMockInitialValues({
       WeatherService.cacheKey: cache(monday),
     });
-    wantsBriefing = true;
     var requests = 0;
     for (var i = 0; i < 2; i++) {
       final service = WeatherService(
@@ -101,7 +98,7 @@ void main() {
         },
       );
       addTearDown(service.dispose);
-      await refreshWeatherIfNeeded(service: service, now: monday);
+      await service.update(monday);
       expect(service.forecastAt(monday)?.freshAt(monday), isTrue);
     }
     expect(requests, 0);

@@ -10,7 +10,7 @@ import 'palette.dart';
 const _appPaletteKey = 'app_palette';
 final ValueNotifier<String> appPalette = ValueNotifier(AppPalette.cream.name);
 
-Future<void> loadAppearance() async {
+Future<void> loadAppearance({bool syncWidgets = true}) async {
   String? key;
   try {
     key = (await SharedPreferences.getInstance()).getString(_appPaletteKey);
@@ -18,8 +18,13 @@ Future<void> loadAppearance() async {
     // Invalid preferences must not prevent startup.
   }
   appPalette.value = (AppPalette.lookup(key) ?? AppPalette.cream).name;
-  await Future.wait([_syncWidgets(appPalette.value), loadAppBackground()]);
+  await Future.wait([
+    if (syncWidgets) syncWidgetPalette(),
+    loadAppBackground(),
+  ]);
 }
+
+Future<void> syncWidgetPalette() => _syncWidgets(appPalette.value);
 
 Future<void> refreshAppearanceWidgets() => Future.wait([
   for (final provider in [

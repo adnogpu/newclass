@@ -180,14 +180,14 @@ class TaskStore extends ChangeNotifier {
     var changed = change != null;
     final now = clock();
     // Leave an overdue occurrence actionable. Once another week falls due,
-    // detach the missed one without resending its already elapsed reminder.
+    // detach the missed one from the recurring series.
     for (var i = 0; i < list.length; i++) {
       var task = list[i];
       if (!task.weekly) continue;
       while (task.due.isBefore(now)) {
         final next = task.nextWeek();
         if (next.due.isAfter(now)) break;
-        list.add(task.occurrence(missed: true));
+        list.add(task.occurrence());
         list[i] = task = next;
         changed = true;
       }

@@ -24,16 +24,16 @@
 		7D3CECFAF01201DB8C15F67B /* QRCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E0A7A11AE21A59D43F7A2F /* QRCodec.swift */; };
 		362B453AF70E1BEB587F3190 /* QRImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BA916392DBB76EFBC540593 /* QRImage.swift */; };
 		FD746A02B4712A6C357702FC /* QRScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D1B229716CECF6F5D1FABC9 /* QRScanner.swift */; };
-		D42E037E61DA0FC8004B975A /* IOSReminders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C699B99A0BDAF07C9DAECF1 /* IOSReminders.swift */; };
-		2E1D14AD79F3B221624CB3C9 /* ReminderPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 315A237D7A64997F1B08AB96 /* ReminderPlan.swift */; };
+		D42E037E61DA0FC8004B975A /* IOSBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C699B99A0BDAF07C9DAECF1 /* IOSBackground.swift */; };
+		2E1D14AD79F3B221624CB3C9 /* LegacyCleanup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 315A237D7A64997F1B08AB96 /* LegacyCleanup.swift */; };
 		64687C6380FE8433E2F9A891 /* IOSWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AA0C6DE33A37B4B75E12A66 /* IOSWidgets.swift */; };
 		3F65D0C5305BA2D9985BCB65 /* SharePayload.swift in Sources */ = {isa = PBXBuildFile; fileRef = C722682CF6D2EE86F54A549A /* SharePayload.swift */; };
 		BFB70719F26BF94D0E458C5A /* IOSGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4ABDDCEDD2DDBEE1F2FF48FD /* IOSGroup.swift */; };
-		B98A55DC280AE9D4891E57E0 /* CourseActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3E01F886892A77E72226CB9 /* CourseActivity.swift */; };
+		B98A55DC280AE9D4891E57E0 /* CampusModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3E01F886892A77E72226CB9 /* CampusModels.swift */; };
 		FF2F6EF16DB807D241454CC5 /* QRTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0F78238A7D342FF11A27ED9 /* QRTests.swift */; };
 		7EB889368F1C09BFCFD4F374 /* FilesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F95E181DA42B0F87E23DE222 /* FilesTests.swift */; };
 		919AF9DEFD7B50DDA9A73ADD /* CampusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE4A8A5D2D2CE95632298C21 /* CampusTests.swift */; };
-		F453DD5FA5A3CC0B1F50C538 /* ReminderPlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4401350D8E8D518A8FC42E97 /* ReminderPlanTests.swift */; };
+		F453DD5FA5A3CC0B1F50C538 /* BackgroundTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4401350D8E8D518A8FC42E97 /* BackgroundTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -85,16 +85,16 @@
 		B7E0A7A11AE21A59D43F7A2F /* QRCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Runner/QR/QRCodec.swift; sourceTree = SOURCE_ROOT; };
 		9BA916392DBB76EFBC540593 /* QRImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Runner/QR/QRImage.swift; sourceTree = SOURCE_ROOT; };
 		8D1B229716CECF6F5D1FABC9 /* QRScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Runner/QR/QRScanner.swift; sourceTree = SOURCE_ROOT; };
-		2C699B99A0BDAF07C9DAECF1 /* IOSReminders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Runner/Reminders/IOSReminders.swift; sourceTree = SOURCE_ROOT; };
-		315A237D7A64997F1B08AB96 /* ReminderPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Runner/Reminders/ReminderPlan.swift; sourceTree = SOURCE_ROOT; };
+		2C699B99A0BDAF07C9DAECF1 /* IOSBackground.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Runner/Background/IOSBackground.swift; sourceTree = SOURCE_ROOT; };
+		315A237D7A64997F1B08AB96 /* LegacyCleanup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Runner/Background/LegacyCleanup.swift; sourceTree = SOURCE_ROOT; };
 		1AA0C6DE33A37B4B75E12A66 /* IOSWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Runner/Widgets/IOSWidgets.swift; sourceTree = SOURCE_ROOT; };
 		C722682CF6D2EE86F54A549A /* SharePayload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareExtension/SharePayload.swift; sourceTree = SOURCE_ROOT; };
 		4ABDDCEDD2DDBEE1F2FF48FD /* IOSGroup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/IOSGroup.swift; sourceTree = SOURCE_ROOT; };
-		E3E01F886892A77E72226CB9 /* CourseActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/CourseActivity.swift; sourceTree = SOURCE_ROOT; };
+		E3E01F886892A77E72226CB9 /* CampusModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/CampusModels.swift; sourceTree = SOURCE_ROOT; };
 		D0F78238A7D342FF11A27ED9 /* QRTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests/QRTests.swift; sourceTree = SOURCE_ROOT; };
 		F95E181DA42B0F87E23DE222 /* FilesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests/FilesTests.swift; sourceTree = SOURCE_ROOT; };
 		DE4A8A5D2D2CE95632298C21 /* CampusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests/CampusTests.swift; sourceTree = SOURCE_ROOT; };
-		4401350D8E8D518A8FC42E97 /* ReminderPlanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests/ReminderPlanTests.swift; sourceTree = SOURCE_ROOT; };
+		4401350D8E8D518A8FC42E97 /* BackgroundTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests/BackgroundTests.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -115,7 +115,7 @@
 				D0F78238A7D342FF11A27ED9 /* QRTests.swift */,
 				F95E181DA42B0F87E23DE222 /* FilesTests.swift */,
 				DE4A8A5D2D2CE95632298C21 /* CampusTests.swift */,
-				4401350D8E8D518A8FC42E97 /* ReminderPlanTests.swift */,
+				4401350D8E8D518A8FC42E97 /* BackgroundTests.swift */,
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
 			);
 			path = RunnerTests;
@@ -171,12 +171,12 @@
 				B7E0A7A11AE21A59D43F7A2F /* QRCodec.swift */,
 				9BA916392DBB76EFBC540593 /* QRImage.swift */,
 				8D1B229716CECF6F5D1FABC9 /* QRScanner.swift */,
-				2C699B99A0BDAF07C9DAECF1 /* IOSReminders.swift */,
-				315A237D7A64997F1B08AB96 /* ReminderPlan.swift */,
+				2C699B99A0BDAF07C9DAECF1 /* IOSBackground.swift */,
+				315A237D7A64997F1B08AB96 /* LegacyCleanup.swift */,
 				1AA0C6DE33A37B4B75E12A66 /* IOSWidgets.swift */,
 				C722682CF6D2EE86F54A549A /* SharePayload.swift */,
 				4ABDDCEDD2DDBEE1F2FF48FD /* IOSGroup.swift */,
-				E3E01F886892A77E72226CB9 /* CourseActivity.swift */,
+				E3E01F886892A77E72226CB9 /* CampusModels.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
@@ -330,7 +330,7 @@
 				FF2F6EF16DB807D241454CC5 /* QRTests.swift in Sources */,
 				7EB889368F1C09BFCFD4F374 /* FilesTests.swift in Sources */,
 				919AF9DEFD7B50DDA9A73ADD /* CampusTests.swift in Sources */,
-				F453DD5FA5A3CC0B1F50C538 /* ReminderPlanTests.swift in Sources */,
+				F453DD5FA5A3CC0B1F50C538 /* BackgroundTests.swift in Sources */,
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -349,12 +349,12 @@
 				7D3CECFAF01201DB8C15F67B /* QRCodec.swift in Sources */,
 				362B453AF70E1BEB587F3190 /* QRImage.swift in Sources */,
 				FD746A02B4712A6C357702FC /* QRScanner.swift in Sources */,
-				D42E037E61DA0FC8004B975A /* IOSReminders.swift in Sources */,
-				2E1D14AD79F3B221624CB3C9 /* ReminderPlan.swift in Sources */,
+				D42E037E61DA0FC8004B975A /* IOSBackground.swift in Sources */,
+				2E1D14AD79F3B221624CB3C9 /* LegacyCleanup.swift in Sources */,
 				64687C6380FE8433E2F9A891 /* IOSWidgets.swift in Sources */,
 				3F65D0C5305BA2D9985BCB65 /* SharePayload.swift in Sources */,
 				BFB70719F26BF94D0E458C5A /* IOSGroup.swift in Sources */,
-				B98A55DC280AE9D4891E57E0 /* CourseActivity.swift in Sources */,
+				B98A55DC280AE9D4891E57E0 /* CampusModels.swift in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

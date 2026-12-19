@@ -77,8 +77,55 @@ Future<void> showCourseDetails(BuildContext context, Course course, int week) =>
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      sheetAnimationStyle: _sheetMotion(context),
       builder: (_) => _CourseDetails(course: course, week: week),
     );
+
+AnimationStyle? _sheetMotion(BuildContext context) =>
+    MediaQuery.disableAnimationsOf(context) ? AnimationStyle.noAnimation : null;
+
+Future<void> _courseMenu(BuildContext context, Course course, int week) async {
+  final details = await showModalBottomSheet<bool>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    sheetAnimationStyle: _sheetMotion(context),
+    builder: (context) {
+      final current = context.watch<SettingsStore>().schedule?.courses;
+      return SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              PageHeader(title: course.name, actions: const [CloseButton()]),
+              Text(
+                '第 $week 周 · 周${_days[course.day - 1]} ${course.periodLabel}',
+              ),
+              if (current?.contains(course) == true) ...[
+                ListTile(
+                  leading: const Icon(Icons.info_outline_rounded),
+                  title: const Text('课程详情'),
+                  onTap: () => Navigator.pop(context, true),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.add_task_rounded),
+                  title: const Text('添加作业'),
+                  onTap: () => openCourseTask(context, course),
+                ),
+              ],
+              CourseActions(course: course, week: week),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+  if (details == true && context.mounted) {
+    await showCourseDetails(context, course, week);
+  }
+}
 
 class _CourseDetails extends StatelessWidget {
   const _CourseDetails({required this.course, required this.week});
@@ -164,6 +211,18 @@ class _CourseDetails extends StatelessWidget {
                           style: Theme.of(context).textTheme.titleSmall,
                         ),
                       ),
+                      if (label == '教室' &&
+                          value.trim().isNotEmpty &&
+                          value.trim() != '停课')
+                        IconButton(
+                          tooltip: '在校园地图中查看',
+                          icon: const Icon(Icons.map_outlined),
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => CampusMapPage(room: value),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),

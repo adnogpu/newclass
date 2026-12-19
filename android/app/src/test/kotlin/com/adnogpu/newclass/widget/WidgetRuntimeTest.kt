@@ -40,6 +40,60 @@ class WidgetRuntimeTest {
     }
 
     @Test
+    fun providerBurstOnlyReusesSuccessfulInputsAndCoveredInstances() {
+        val data = mapOf("today_schedule_json" to raw, "schedule_error" to false)
+        val at = monday.ms()
+        val last = WidgetRefresh(at, 1000L, at + 900L, setOf(42), data)
+        // The diagnostic write must not invalidate the batch, including an empty
+        // HomeWidget ID array for a combined-only installation.
+        val marked = data + (WidgetRefresh.RENDERED_AT to at)
+        assertTrue(last.covers(intArrayOf(), marked, at + 100, 1100))
+        assertTrue(last.covers(intArrayOf(42), marked, at + 200, 1200))
+        assertFalse(last.covers(intArrayOf(43), marked, at + 200, 1200))
+        assertFalse(last.covers(intArrayOf(), marked + ("schedule_error" to true), at + 200, 1200))
+        assertFalse(last.covers(intArrayOf(), marked + ("electricity_json" to "new"), at + 200, 1200))
+        assertFalse(last.covers(intArrayOf(), marked, at + 900, 1900))
+        assertFalse(last.covers(intArrayOf(), marked, at + 10, 1))
+        val later = WidgetRefresh(at, 0L, null, setOf(42), marked)
+        assertFalse(later.covers(intArrayOf(42), marked, at + 1501, 1501))
+        val beforeMidnight = WidgetRefresh(at - 1, 0L, null, setOf(42), marked)
+        assertFalse(beforeMidnight.covers(intArrayOf(42), marked, at, 1))
+    }
+
+    @Test
+    fun localChecksUseRenderAgeAndBoundariesInsteadOfDataAge() {
+        val at = monday.ms()
+        val snapshot = WidgetSnapshot.schedule(raw, monday, failed = true).copy(rendered = WidgetRefresh.stamp(monday))
+        assertEquals("12/13 23:59", snapshot.updated)
+        assertEquals("00:00 刷新", snapshot.rendered)
+        val last = WidgetRefresh(at, 0, snapshot.nextRefresh, setOf(1), mapOf("today_schedule_json" to raw))
+        fun due(minutes: Long, checkAge: Boolean) = last.due(at + minutes * 60_000, minutes * 60_000, checkAge)
+        assertFalse(due(29, true))
+        assertTrue(due(30, true))
+        assertFalse(due(30, false))
+        assertTrue(due(8L * 60, false))
+        assertFalse(last.unsafeCountdown(snapshot.nextRefresh, 8 * 3600_000L))
+        assertTrue(last.unsafeCountdown(snapshot.nextRefresh + 60_000, 8 * 3600_000L + 60_000))
+        assertTrue(last.due(at - 60_000, 1, false))
+        assertTrue(last.unsafeCountdown(at - 60_000, 1))
+        assertEquals("08:00", WidgetRenderer.fixedClock(snapshot.countdownUntil, monday, exact = true, unsafe = true))
+        assertEquals("00:00", WidgetRenderer.fixedClock(at, monday, exact = true))
+    }
+
+    @Test
+    fun distantClockOnlyNeedsAnAlarmWhenItsDisplayedHourOrFormatChanges() {
+        val target = monday.plusHours(50).plusMinutes(12).ms()
+        val change = monday.plusMinutes(13)
+        assertEquals(change.ms(), WidgetRefresh.hourlyChange(target, monday.ms()))
+        assertEquals(WidgetRenderer.minuteClock(target, monday), WidgetRenderer.minuteClock(target, change.minusSeconds(1)))
+        assertEquals("02:12 · 约2天1时", WidgetRenderer.minuteClock(target, change))
+        val at48 = monday.plusHours(2).plusMinutes(12)
+        assertEquals(at48.plusMinutes(1).ms(), WidgetRefresh.hourlyChange(target, at48.ms()))
+        assertNull(WidgetRefresh.hourlyChange(target, at48.plusMinutes(1).ms()))
+        assertEquals("02:12 · 约47时59分", WidgetRenderer.minuteClock(target, at48.plusMinutes(1)))
+    }
+
+    @Test
     fun preferencesDefaultToSystemAndConstrainAlphaWithoutTintingText() {
         val defaults = WidgetStyle.from(emptyMap<String, Any>())
         assertEquals(WidgetStyle("system", 100, true), defaults)

@@ -12,8 +12,10 @@ class UpdateDownload {
     this.speed,
     this.host,
     this.error,
-    this.route,
-  );
+    this.route, {
+    this.archiveError,
+    this.installAttempted = false,
+  });
 
   final UpdateInfo info;
   final String state;
@@ -22,7 +24,11 @@ class UpdateDownload {
   final String host;
   final String error;
   final UpdateRoute route;
+  final String? archiveError;
+  final bool installAttempted;
 
+  bool get identityConflict =>
+      archiveError == 'SIGNERS_DIFFER' || archiveError == 'PACKAGE';
   bool get active =>
       const {'queued', 'downloading', 'retrying', 'verifying'}.contains(state);
   bool get ready => state == 'ready';
@@ -39,6 +45,8 @@ class UpdateDownload {
     map['host'] as String? ?? '',
     map['error'] as String? ?? '',
     UpdateRoute.parse(map['route'] as String?),
+    archiveError: map['archiveError'] as String?,
+    installAttempted: map['installAttempted'] == true,
   );
 }
 
@@ -80,7 +88,44 @@ abstract final class ApkInstaller {
       });
   static Future<void> cancel(UpdateInfo info) =>
       _invoke('cancelUpdate', {'sha256': info.sha256});
+
+  /// Completion only acknowledges that Android opened the installer.
   static Future<void> install(UpdateInfo info) =>
       _invoke('installApk', {'sha256': info.sha256});
-  static Future<void> clear() => _invoke('clearUpdate');
+
+  static Future<void> openWebsite() => _invoke('openUpdateWebsite');
+
+  static Future<bool> isInstalled(UpdateInfo info) async {
+    final service = UpdateService();
+    try {
+      final current = await service.currentVersion();
+      if (current.code <= 0) throw const UpdateException('无法读取当前应用版本');
+      return current.code > info.versionCode ||
+          (current.code == info.versionCode &&
+              current.name == info.versionName);
+    } finally {
+      service.close();
+    }
+  }
+
+  static Future<({int total, int expired, bool active})> cacheInfo() async {
+    final data = await _channel.invokeMapMethod<String, dynamic>(
+      'updateCacheInfo',
+    );
+    final total = data?['total'];
+    final expired = data?['expired'];
+    final active = data?['active'];
+    if (total is! int ||
+        total < 0 ||
+        expired is! int ||
+        expired < 0 ||
+        expired > total ||
+        active is! bool) {
+      throw const UpdateException('无法读取更新缓存');
+    }
+    return (total: total, expired: active ? 0 : expired, active: active);
+  }
+
+  static Future<void> clear({bool expiredOnly = false}) =>
+      _invoke('clearUpdate', expiredOnly ? {'expiredOnly': true} : null);
 }

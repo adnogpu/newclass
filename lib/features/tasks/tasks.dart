@@ -7,9 +7,9 @@ import 'package:provider/provider.dart';
 
 import '../../core/models/course.dart';
 import '../../core/models/schedule_data.dart';
-import '../../core/reminders.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
+import '../schedule/cat_profile.dart';
 import 'task_images.dart';
 import 'task_model.dart';
 import 'task_store.dart';
@@ -31,7 +31,10 @@ Future<void> openTaskDetail(BuildContext context, String id) async {
   await _edit(context, store, original: task);
 }
 
-Future<void> syncTasks(SettingsStore store) => TaskStore.of(store).sync();
+// Startup, resume and account changes all refresh both account projections.
+Future<void> syncTasks(SettingsStore store) async {
+  await Future.wait([syncCatWidget(store), TaskStore.of(store).sync()]);
+}
 
 Future<void> openCourseTask(BuildContext context, Course course) async {
   final settings = context.read<SettingsStore>();
@@ -325,9 +328,7 @@ class _TaskRow extends StatelessWidget {
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('删除待办？'),
-          content: Text(
-            item.weekly ? '本次及之后的重复提醒将一并取消，已归档的记录会保留。' : '删除后无法恢复。',
-          ),
+          content: Text(item.weekly ? '将删除本次及之后的重复待办，已归档的记录会保留。' : '删除后无法恢复。'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
@@ -362,7 +363,6 @@ class _TaskRow extends StatelessWidget {
       if (late) '逾期',
       _deadline(item.due, now),
       if (item.weekly) '每周',
-      if (!compact && item.reminder != null) '已设提醒',
       if (item.subtasks.isNotEmpty)
         '子任务 ${item.completedSteps}/${item.subtasks.length}',
       if (!compact && item.images.isNotEmpty) '${item.images.length} 张图片',

@@ -19,7 +19,9 @@ class ScheduleArchive {
   final List<ScheduleChangeBatch> changes;
   final SchedulePreferences preferences;
   String get semester => original.semester;
-  late final ScheduleData schedule = preferences.apply(edits.apply(original));
+  late final ScheduleData schedule = preferences.apply(
+    edits.apply(original, semesterStart: semesterStart),
+  );
 
   Map<String, dynamic> toJson() => {
     'original': original.toJson(),

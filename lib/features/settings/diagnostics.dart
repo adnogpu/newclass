@@ -264,6 +264,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage>
       'nextClass': '下一节课',
       'weekSchedule': '周课表',
       'weather': '校园天气',
+      'cat': '校园橘猫',
     };
     return _section(Icons.widgets_outlined, '桌面组件', [
       Padding(
@@ -279,7 +280,10 @@ class _DiagnosticsPageState extends State<DiagnosticsPage>
           }).toList(),
         ),
       ),
-      _note('数量来自系统登记的组件实例，无法确认桌面当前显示内容。'),
+      if (_system['scheduleRenderedAt'] case final int ms
+          when ms > 0 && ms <= 8640000000000000)
+        _row('课表组件最近完整刷新', _time(DateTime.fromMillisecondsSinceEpoch(ms))),
+      _note('刷新时间以应用向系统提交课表组件为准，不包含每分钟的倒计时更新。桌面实际显示时间由系统决定。'),
     ]);
   }
 
@@ -304,7 +308,6 @@ class _DiagnosticsPageState extends State<DiagnosticsPage>
   @override
   Widget build(BuildContext context) {
     final local = _local;
-    final exists = _system['channelExists'];
     return Scaffold(
       appBar: AppBar(title: const Text('后台刷新诊断')),
       body: SafeArea(
@@ -321,36 +324,13 @@ class _DiagnosticsPageState extends State<DiagnosticsPage>
                   label: Text(_busy ? '检测中…' : '一键检测'),
                 ),
                 _note(
-                  '仅读取本机状态，不会发起查询或发送通知。${_checked == null ? '' : '\n最近检测　${_time(_checked)}'}',
+                  '仅读取本机状态，不会发起查询。${_checked == null ? '' : '\n最近检测　${_time(_checked)}'}',
                 ),
                 if (_checked != null) ...[
                   if (!_android && !_ios) _note('当前平台不支持系统诊断和后台调度。'),
                   if ((_android || _ios) && _system.isEmpty)
                     _note('暂时无法检测系统状态，请稍后重试。'),
                   if (_ios) ...[
-                    _section(Icons.notifications_none, '静音通知', [
-                      _setting(
-                        'permission',
-                        '通知权限',
-                        '已允许',
-                        '未允许',
-                        'notifications',
-                      ),
-                      _setting(
-                        'enabled',
-                        '显示通知',
-                        '已开启',
-                        '已关闭',
-                        'notifications',
-                      ),
-                      _row(
-                        '待发送的本地提醒',
-                        _system['pending'] is int
-                            ? '${_system['pending']} 条'
-                            : _unknown,
-                      ),
-                      _note('提醒不使用声音或振动。专注模式和通知摘要可能影响显示时间。'),
-                    ]),
                     _section(Icons.update, '后台 App 刷新', [
                       _setting(
                         'backgroundRefresh',
@@ -376,9 +356,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage>
                         'failed' => '刷新未完成，保留原有缓存',
                         _ => '暂无记录',
                       }),
-                      _note(
-                        '实际执行由 iOS 安排，可能延迟或跳过。外卖检查仅在开启后的 30 分钟内有效，回到前台时会检查仍有效的订单。',
-                      ),
+                      _note('实际执行由 iOS 安排，可能延迟或跳过。'),
                       if (local != null) ...[
                         _business('后台课表同步', local.schedule),
                         _business('后台电量查询', local.power),
@@ -413,41 +391,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage>
                         _note('后台记录也包含桌面组件发起的刷新。任务运行后可能跳过查询，只有实际更新成功才记为成功。'),
                       ],
                     ]),
-                    _section(Icons.notifications_none, '通知与闹钟', [
-                      _setting(
-                        'permission',
-                        '通知权限',
-                        '已允许或无需单独授权',
-                        '未允许',
-                        'notifications',
-                      ),
-                      _setting(
-                        'enabled',
-                        '应用通知开关',
-                        '已开启',
-                        '已关闭',
-                        'notifications',
-                      ),
-                      if (exists == false)
-                        _row('静音提醒渠道', '尚未创建', target: 'notifications')
-                      else ...[
-                        _setting(
-                          'channelEnabled',
-                          '静音提醒渠道',
-                          '已开启',
-                          '已关闭',
-                          'channel',
-                        ),
-                        if (_system['channelEnabled'] != false)
-                          _setting(
-                            'channelSilent',
-                            '渠道静音检查',
-                            '无声、无振动且重要性低',
-                            '提醒已暂停，请设为静音、声音选「无」并关闭振动',
-                            'channel',
-                          ),
-                      ],
-                      _setting('exact', '精确闹钟', '可用', '未允许，定时提醒可能延迟', 'exact'),
+                    _section(Icons.schedule, '组件刷新时间', [
+                      _setting('exact', '精确闹钟', '可用', '未允许，组件刷新可能延迟', 'exact'),
                     ]),
                     _section(Icons.battery_saver_outlined, '电池与后台活动', [
                       _setting(

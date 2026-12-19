@@ -1,18 +1,13 @@
 import 'dart:convert';
 
-import 'package:campus_bridge/campus_bridge.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:newclass/core/models/course.dart';
 import 'package:newclass/core/models/electricity_balance.dart';
 import 'package:newclass/core/models/room_ref.dart';
 import 'package:newclass/core/models/schedule_data.dart';
 import 'package:newclass/core/storage/settings_store.dart';
 import 'package:newclass/core/widgets/widget_data.dart';
-import 'package:newclass/features/schedule/schedule_screen.dart';
-import 'package:newclass/features/settings/reminder_preferences.dart';
-import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fakes.dart';
@@ -152,138 +147,34 @@ void main() {
     expect(store.electricityHistory.readings, isEmpty);
   });
 
-  test('background publishing only alerts on fresh data and uses the edited timetable', () async {
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    const home = MethodChannel('home_widget');
-    final signals = <MethodCall>[];
-    messenger.setMockMethodCallHandler(backgroundChannel, (call) async {
-      signals.add(call);
-      return true;
-    });
-    messenger.setMockMethodCallHandler(home, (call) async => true);
-    addTearDown(() {
-      messenger.setMockMethodCallHandler(home, null);
-      messenger.setMockMethodCallHandler(backgroundChannel, null);
-    });
-    final worker = SettingsStore(
-      prefs,
-      credentials,
-      widgets: WidgetPublisher(),
-    );
-    await worker.load();
-    await worker.setResolvedRoom(_room('A'));
-    await worker.setBalance(_reading('A', 12, '8.25'));
-    await worker.setBalance(_reading('A', 8, '6.50'));
-    await worker.reloadCaches(publish: true);
-    final power = signals.where((call) => call.method == 'power').single;
-    expect((power.arguments as Map)['degree'], 8.25);
-    expect((power.arguments as Map)['advisory'], isNull);
-    await worker.saveSchedule(_term());
-    await worker.saveEdits(
-      worker.edits.hide(worker.schedule!.courses.single.editId),
-    );
-    expect(worker.schedule!.courses, isEmpty);
-    expect(signals.last.method, 'schedule');
-    await worker.updateRoomNo('111');
-    expect(signals.last.method, 'clearPower');
-    expect(signals.where((call) => call.method == 'power'), hasLength(1));
-  });
-
-  testWidgets(
-    'notification opens only a matching lesson from the effective schedule',
-    (tester) async {
-      await store.saveSchedule(_term());
-      final nav = GlobalKey<NavigatorState>();
-      await tester.pumpWidget(
-        ChangeNotifierProvider.value(
-          value: store,
-          child: MaterialApp(navigatorKey: nav, home: const Scaffold()),
-        ),
-      );
-      final uri = Uri(
-        scheme: 'newclass',
-        host: 'schedule',
-        queryParameters: {
-          'semester': '2026-2027-1',
-          'week': '1',
-          'date': '2026-09-07',
-          'day': '1',
-          'start': '1',
-          'end': '2',
-          'name': _class.name,
-          'teacher': _class.teacher,
-          'room': _class.room,
-        },
-      );
-      final context = nav.currentState!.overlay!.context;
-      final open = showReminderCourse(context, uri);
-      await tester.pumpAndSettle();
-      expect(find.text(_class.name), findsOneWidget);
-      nav.currentState!.pop();
-      await tester.pumpAndSettle();
-      await open;
-      await store.saveEdits(
-        store.edits.hide(store.schedule!.courses.single.editId),
-      );
-      if (context.mounted) await showReminderCourse(context, uri);
-      expect(find.byType(BottomSheet), findsNothing);
-    },
-  );
-
-  testWidgets(
-    'reminder controls handle permission denial, custom lead and changed channel',
-    (tester) async {
-      final messenger = tester.binding.defaultBinaryMessenger;
-      const activity = MethodChannel('newclass/native');
-      var permission = false;
-      final state = <String, dynamic>{
-        'course': false,
-        'minutes': 10,
-        'power': false,
-        'thresholds': [30, 15, 8],
-        'channelSilent': true,
-        'canNotify': true,
-      };
-      messenger.setMockMethodCallHandler(activity, (call) async => permission);
-      messenger.setMockMethodCallHandler(backgroundChannel, (call) async {
-        if (call.method == 'configure') {
-          state.addAll(Map<String, dynamic>.from(call.arguments as Map));
-        }
-        return state;
-      });
+  test(
+    'background publishing keeps fresh data and uses the edited timetable',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const home = MethodChannel('home_widget');
+      messenger.setMockMethodCallHandler(home, (call) async => true);
       addTearDown(() {
-        messenger.setMockMethodCallHandler(activity, null);
-        messenger.setMockMethodCallHandler(backgroundChannel, null);
+        messenger.setMockMethodCallHandler(home, null);
       });
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: SingleChildScrollView(child: ReminderPreferences()),
-          ),
-        ),
+      final worker = SettingsStore(
+        prefs,
+        credentials,
+        widgets: WidgetPublisher(),
       );
-      await tester.tap(find.text('静音提醒'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('上课提醒'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('未获得通知权限'), findsOneWidget);
-      expect(state['course'], false);
-      permission = true;
-      await tester.tap(find.text('上课提醒'));
-      await tester.pumpAndSettle();
-      expect(state['course'], true);
-      await tester.tap(find.text('提前时间'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextFormField), '23');
-      await tester.tap(find.text('保存'));
-      await tester.pumpAndSettle();
-      expect(state['minutes'], 23);
-      state['channelSilent'] = false;
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pumpAndSettle();
-      expect(find.textContaining('提醒已暂停'), findsOneWidget);
+      await worker.load();
+      await worker.setResolvedRoom(_room('A'));
+      await worker.setBalance(_reading('A', 12, '8.25'));
+      await worker.setBalance(_reading('A', 8, '6.50'));
+      await worker.reloadCaches(publish: true);
+      expect(worker.balance!.degree, '8.25');
+      await worker.saveSchedule(_term());
+      await worker.saveEdits(
+        worker.edits.hide(worker.schedule!.courses.single.editId),
+      );
+      expect(worker.schedule!.courses, isEmpty);
+      await worker.updateRoomNo('111');
+      expect(worker.balance, isNull);
     },
   );
 }

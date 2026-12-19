@@ -19,14 +19,14 @@ abstract class CampusWidgetProvider : AppWidgetProvider() {
         if (intent.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE &&
             intent.getIntArrayExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS).let { it == null || it.isEmpty() }
         ) {
-            WidgetRenderer.updateAll(context)
+            WidgetRenderer.providerUpdate(context, intArrayOf())
             return
         }
         super.onReceive(context, intent)
     }
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) =
-        WidgetRenderer.updateAll(context)
+        WidgetRenderer.providerUpdate(context, ids)
 
     override fun onAppWidgetOptionsChanged(
         context: Context,

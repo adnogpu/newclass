@@ -378,11 +378,6 @@ void main() {
         checks++;
         return {
           'brand': 'HONOR',
-          'enabled': true,
-          'permission': false,
-          'channelExists': true,
-          'channelEnabled': true,
-          'channelSilent': false,
           'exact': false,
           'workState': 'ENQUEUED',
           'nextAt': at.millisecondsSinceEpoch,
@@ -392,6 +387,7 @@ void main() {
             'combined': 3,
             'tasks': 4,
             'countdown': 5,
+            'cat': 2,
           },
         };
       });
@@ -424,11 +420,11 @@ void main() {
 
       await scroll(find.text('WorkManager 周期任务'));
       expect(find.textContaining('2026-01-03 12:21'), findsOneWidget);
-      await scroll(find.text('渠道静音检查'));
-      expect(find.textContaining('提醒已暂停'), findsOneWidget);
-      await tester.tap(find.text('渠道静音检查'));
+      await scroll(find.text('精确闹钟'));
+      expect(find.textContaining('组件刷新可能延迟'), findsOneWidget);
+      await tester.tap(find.text('精确闹钟'));
       await tester.pumpAndSettle();
-      expect(calls, ['channel']);
+      expect(calls, ['exact']);
       await scroll(find.text('桌面组件'));
       for (final item in [
         '今日课表　1 个',
@@ -436,6 +432,7 @@ void main() {
         '组合组件　3 个',
         '待办　4 个',
         '倒计时　5 个',
+        '校园橘猫　2 个',
       ]) {
         expect(find.text(item), findsOneWidget);
       }
@@ -459,12 +456,11 @@ void main() {
       var allowed = false;
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'openDiagnosticSettings') {
-          expect(call.arguments['target'], 'notifications');
+          expect(call.arguments['target'], 'exact');
           throw PlatformException(code: 'private-details');
         }
         return {
-          'permission': allowed,
-          'channelExists': false,
+          'exact': allowed,
           'workState': 'RUNNING',
           'nextAt': at.millisecondsSinceEpoch,
         };
@@ -473,15 +469,14 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: DiagnosticsPage()));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('通知权限'),
+        find.text('精确闹钟'),
         220,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('未允许'), findsOneWidget);
-      expect(find.text('尚未创建'), findsOneWidget);
+      expect(find.textContaining('组件刷新可能延迟'), findsOneWidget);
       expect(find.text('正在运行'), findsOneWidget);
       expect(find.textContaining('2026-01-03 12:21'), findsNothing);
-      await tester.tap(find.text('通知权限'));
+      await tester.tap(find.text('精确闹钟'));
       await tester.pumpAndSettle();
       expect(find.textContaining('无法打开'), findsOneWidget);
       expect(find.textContaining('private-details'), findsNothing);
@@ -489,7 +484,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
-      expect(find.text('已允许或无需单独授权'), findsOneWidget);
+      expect(find.text('可用'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

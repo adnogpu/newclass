@@ -6,11 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:newclass/core/storage/settings_store.dart';
-import 'package:newclass/data/pickup_api.dart';
 import 'package:newclass/data/pickup_history.dart';
 import 'package:newclass/features/campus/campus_screen.dart';
 import 'package:provider/provider.dart';
-import 'package:newclass/data/pickup_watch.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:newclass/features/pickup/pickup_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -230,65 +228,4 @@ void main() {
       }, () => client);
     },
   );
-
-  testWidgets('only explicit opt-in creates a visible, cancellable check', (
-    tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(320, 850));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    var enabled = 0;
-    final scheduled = <String>[];
-    var now = DateTime(2026, 12, 14, 10);
-    final watch = PickupWatch(
-      now: () => now,
-      notify: () async => true,
-      enable: () async {
-        enabled++;
-        return true;
-      },
-      schedule: (task, delay) async => scheduled.add(task),
-      unschedule: (task) async => scheduled.remove(task),
-    );
-    final client = MockClient((request) async => http.Response('', 503));
-    await http.runWithClient(() async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(body: PickupScreen(watch: watch)),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), '20261214000008');
-      await tester.tap(find.text('查询'));
-      await tester.pumpAndSettle();
-      expect(enabled, 0);
-      expect(scheduled, isEmpty);
-      await tester.tap(find.textContaining('开启 30 分钟'));
-      await tester.pumpAndSettle();
-      expect(enabled, 1);
-      expect(scheduled, hasLength(1));
-      expect(find.textContaining('检查中'), findsOneWidget);
-      expect(find.textContaining('结束'), findsOneWidget);
-      await tester.tap(find.text('取消检查'));
-      await tester.pumpAndSettle();
-      expect(scheduled, isEmpty);
-      expect(find.textContaining('检查中'), findsNothing);
-      await tester.tap(find.textContaining('开启 30 分钟'));
-      await tester.pumpAndSettle();
-      now = now.add(PickupWatch.interval);
-      await watch.checkDue(
-        (order) async => PickupResult(
-          orderSn: order,
-          cabinet: null,
-          pickupCode: '623150',
-          saved: 0,
-          otherCabinet: '',
-        ),
-      );
-      await tester.pump(const Duration(seconds: 31));
-      await tester.pumpAndSettle();
-      expect(find.text('623150'), findsOneWidget);
-      expect(find.text('重试'), findsNothing);
-      expect(find.textContaining('检查中'), findsNothing);
-    }, () => client);
-  });
 }

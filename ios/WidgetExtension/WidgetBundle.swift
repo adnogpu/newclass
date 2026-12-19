@@ -2,7 +2,7 @@ import SwiftUI
 import WidgetKit
 
 enum CampusKind: String {
-    case schedule, nextClass, week, power, weather, combined, tasks, countdown
+    case schedule, nextClass, week, power, weather, combined, tasks, countdown, cat
 
     var title: String {
         switch self {
@@ -11,6 +11,7 @@ enum CampusKind: String {
         case .week: return "完整周课表"
         case .power: return "寝室电费"
         case .weather: return "校园天气"
+        case .cat: return "校园橘猫"
         case .combined: return "校园综合"
         case .tasks: return "作业与待办"
         case .countdown: return "校历倒计时"
@@ -24,6 +25,7 @@ enum CampusKind: String {
         case .week: return "calendar"
         case .power: return "bolt.fill"
         case .weather: return "cloud.sun.fill"
+        case .cat: return "pawprint.fill"
         case .combined: return "graduationcap.fill"
         case .tasks: return "checklist"
         case .countdown: return "hourglass"
@@ -33,6 +35,7 @@ enum CampusKind: String {
     var destination: String {
         switch self {
         case .week: return "week"
+        case .cat: return "cat"
         case .power: return "electricity"
         case .tasks: return "tasks"
         case .countdown: return "calendar"
@@ -44,7 +47,7 @@ enum CampusKind: String {
         switch self {
         case .week: return [.systemLarge]
         case .combined: return [.systemMedium, .systemLarge]
-        case .weather, .power, .nextClass: return [.systemSmall, .systemMedium]
+        case .weather, .power, .nextClass, .cat: return [.systemSmall, .systemMedium]
         default: return [.systemSmall, .systemMedium, .systemLarge]
         }
     }
@@ -81,6 +84,7 @@ private struct LifeWidgets: WidgetBundle {
     var body: some Widget {
         CampusWidget(kind: .power)
         CampusWidget(kind: .weather)
+        CampusWidget(kind: .cat)
         CampusWidget(kind: .tasks)
         CampusWidget(kind: .countdown)
     }
@@ -91,8 +95,5 @@ struct NewClassWidgets: WidgetBundle {
     var body: some Widget {
         ScheduleWidgets().body
         LifeWidgets().body
-        if #available(iOSApplicationExtension 16.1, *) {
-            LiveCourse()
-        }
     }
 }

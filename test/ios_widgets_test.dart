@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:campus_bridge/campus_bridge.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,7 +24,6 @@ void main() {
   tearDown(() {
     debugDefaultTargetPlatformOverride = null;
     messenger.setMockMethodCallHandler(channel, null);
-    messenger.setMockMethodCallHandler(backgroundChannel, null);
   });
 
   test(
@@ -41,10 +39,6 @@ void main() {
         payloads[key] = jsonDecode(args['data'] as String);
         return null;
       });
-      messenger.setMockMethodCallHandler(backgroundChannel, (call) async {
-        calls.add('reminder.${call.method}');
-        return true;
-      });
       final publisher = WidgetPublisher();
       await publisher.publishAll(schedule: null, semesterStart: null);
       await publishTasks([
@@ -55,10 +49,8 @@ void main() {
       await publisher.setError(schedule: false, failed: true);
       expect(calls, [
         'today_schedule_json',
-        'reminder.schedule',
         'electricity_json',
         'planner_tasks',
-        'reminder.tasks',
         'planner_countdowns',
         WeatherService.cacheKey,
         'electricity_error',
@@ -74,23 +66,20 @@ void main() {
     },
   );
 
-  test('host errors do not block reminder refresh', () async {
-    final calls = <String>[];
-    messenger.setMockMethodCallHandler(backgroundChannel, (call) async {
-      calls.add(call.method);
-      return true;
-    });
-    await publishTasks([]);
-    messenger.setMockMethodCallHandler(
-      channel,
-      (call) async => throw PlatformException(code: 'unavailable'),
-    );
-    await WidgetPublisher().publishSchedule(
-      schedule: null,
-      semesterStart: null,
-    );
-    expect(calls, ['tasks', 'schedule']);
-  });
+  test(
+    'missing or failing widget hosts do not interrupt publication',
+    () async {
+      await publishTasks([]);
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => throw PlatformException(code: 'unavailable'),
+      );
+      await WidgetPublisher().publishSchedule(
+        schedule: null,
+        semesterStart: null,
+      );
+    },
+  );
 
   testWidgets(
     'standalone build explains unavailable features without pin actions',
@@ -103,60 +92,30 @@ void main() {
       await tester.pumpWidget(
         const MaterialApp(home: Scaffold(body: WidgetPreferences())),
       );
-      await tester.tap(find.text('桌面组件与实时活动'));
+      await tester.tap(find.text('桌面组件'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('本地提醒可继续使用'), findsOneWidget);
+      expect(find.textContaining('应用内功能可继续使用'), findsOneWidget);
       expect(find.byType(SwitchListTile), findsNothing);
       expect(find.byIcon(Icons.add), findsNothing);
     },
   );
 
-  testWidgets('iOS 15 keeps widgets available without live activities', (
+  testWidgets('extension lists all available widgets and setup instructions', (
     tester,
   ) async {
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    messenger.setMockMethodCallHandler(
-      channel,
-      (call) async => {'available': true, 'supported': false},
-    );
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'status');
+      return {'available': true};
+    });
     await tester.pumpWidget(const MaterialApp(home: WidgetSettingsPage()));
     await tester.pumpAndSettle();
     expect(find.text('添加到主屏幕'), findsOneWidget);
-    expect(find.textContaining('iOS 16.1'), findsOneWidget);
-    expect(
-      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged,
-      isNull,
-    );
+    expect(find.byType(SwitchListTile), findsNothing);
+    for (final kind in CampusWidget.values) {
+      await tester.scrollUntilVisible(find.text(kind.title), 100);
+      expect(find.text(kind.title), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
   });
-
-  testWidgets(
-    'extension shows all eight options and persists live activity choice',
-    (tester) async {
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
-      var live = false;
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'setLive') live = call.arguments as bool;
-        return {
-          'available': true,
-          'supported': true,
-          'authorized': true,
-          'enabled': live,
-        };
-      });
-      await tester.pumpWidget(const MaterialApp(home: WidgetSettingsPage()));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('课程实时活动'));
-      await tester.pumpAndSettle();
-      expect(live, isTrue);
-      expect(
-        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
-        isTrue,
-      );
-      for (final kind in CampusWidget.values) {
-        await tester.scrollUntilVisible(find.text(kind.title), 100);
-        expect(find.text(kind.title), findsOneWidget);
-      }
-      expect(tester.takeException(), isNull);
-    },
-  );
 }

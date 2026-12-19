@@ -31,7 +31,7 @@ enum IOSLaunch {
   @discardableResult static func receive(_ raw: String?) -> Bool {
     guard let raw, raw.utf8.count < 4096, let url = URL(string: raw), url.scheme == "newclass",
           let host = url.host, url.user == nil, url.password == nil, url.port == nil,
-          ["schedule", "week", "study", "tasks", "calendar", "changes", "electricity",
+          ["schedule", "week", "study", "tasks", "calendar", "cat", "changes", "electricity",
            "identity", "pickup", "settings", "update"].contains(host) else { return false }
     if let channel { channel.invokeMethod("open", arguments: raw) }
     else { pending = raw }
@@ -45,16 +45,13 @@ final class IOSPlatform {
   private let files: IOSFiles
   private let campus = IOSCampus()
   private let qr: IOSQR
-  private let reminders: IOSReminders
+  private let background: IOSBackground
   private let widgets: IOSWidgets
 
   init(messenger: FlutterBinaryMessenger) {
     native = FlutterMethodChannel(name: "newclass/native", binaryMessenger: messenger)
-    let reminders = IOSReminders(messenger: messenger)
-    self.reminders = reminders
-    widgets = IOSWidgets(messenger: messenger, publish: { [weak reminders] key, data in
-      reminders?.publish(key: key, data: data)
-    })
+    background = IOSBackground(messenger: messenger)
+    widgets = IOSWidgets(messenger: messenger)
     files = IOSFiles(messenger: messenger)
     qr = IOSQR(messenger: messenger)
     IOSLaunch.attach(messenger)
@@ -76,15 +73,14 @@ final class IOSPlatform {
         UIApplication.shared.open(url, options: [:]) { result($0) }
       default:
         if self.files.handle(call, result: result) || self.campus.handle(call, result: result)
-          || self.reminders.handle(call, result: result) { return }
+          || self.background.handle(call, result: result) { return }
         result(FlutterMethodNotImplemented)
       }
     }
   }
 
   func resume() {
-    reminders.resume()
-    widgets.resume()
+    IOSBackground.submit()
     files.resume()
   }
 }

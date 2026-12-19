@@ -85,12 +85,11 @@ void main() {
     }
   });
 
-  test('postpone preserves progress, reminders and series, resets only next week and rewards archive once', () async {
+  test('postpone preserves progress and series, resets only next week and rewards archive once', () async {
     final task = TaskItem(
       title: '周报',
       due: now,
       weekly: true,
-      minutesBefore: 30,
       priority: TaskPriority.high,
       subtasks: [TaskSubtask('初稿', done: true), TaskSubtask('校对')],
       documents: const [_document],
@@ -102,9 +101,8 @@ void main() {
     await store.sync();
     final moved = store.items.single;
     expect(moved.id, task.id);
-    expect(moved.reminder, DateTime(2027, 1, 1, 9, 30));
     expect(moved.completedSteps, 1);
-    expect(moved.projection().keys, ['id', 'title', 'due', 'remind', 'weekly']);
+    expect(moved.projection().keys, ['id', 'title', 'due', 'weekly']);
     expect(() => moved.postponed(now), throwsStateError);
     await expectLater(
       store.postpone(store.session, task, due),
@@ -393,7 +391,7 @@ void main() {
   });
 
   testWidgets(
-    'cold start pulls once, warm notifications queue drafts until save or dismissal',
+    'cold start pulls once, incoming shares queue drafts until save or dismissal',
     (tester) async {
       final key = GlobalKey<NavigatorState>();
       await tester.pumpWidget(app(key: key, home: const Scaffold()));

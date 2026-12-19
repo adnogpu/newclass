@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:campus_bridge/campus_bridge.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -66,11 +65,10 @@ void main() {
   late SettingsStore store;
   late FakeCredentialStore credentials;
   late BackupService service;
-  late _Json reminders, widgets;
+  late _Json widgets;
   late String owner, catKey;
-  late int failReminderWrites;
-  String? failWidgetKey;
-  final configured = <_Json>[];
+  final failingWrites = <String>[];
+  var changeIdentity = false;
   final widgetWrites = <String>[];
 
   Map<String, Object?> snapshot() => {
@@ -103,26 +101,9 @@ void main() {
     owner = sha256.convert(utf8.encode(store.account)).toString();
     catKey = catProfileKey(store.account);
     service = BackupService(store);
-    configured.clear();
     widgetWrites.clear();
-    failReminderWrites = 0;
-    failWidgetKey = null;
-    reminders = {
-      'course': true,
-      'power': true,
-      'minutes': 10,
-      'thresholds': [30, 15, 8],
-      'live': false,
-      'forecast': false,
-      'changes': true,
-      'morningMinute': 420,
-      'eveningMinute': 1260,
-      'morningBriefing': true,
-      'eveningBriefing': false,
-      'pickup': true,
-      'channelSilent': true,
-      'permission': true,
-    };
+    failingWrites.clear();
+    changeIdentity = false;
     widgets = {
       'widget_palette': 'auto:mint',
       'widget_opacity': 72,
@@ -138,18 +119,6 @@ void main() {
       }),
       WidgetOptions.key(42): 'private-marker',
     };
-    messenger.setMockMethodCallHandler(backgroundChannel, (call) async {
-      if (call.method == 'configure') {
-        final args = _Json.from(call.arguments as Map);
-        configured.add(args);
-        reminders.addAll(args);
-        if (failReminderWrites > 0) {
-          failReminderWrites--;
-          return {};
-        }
-      }
-      return reminders;
-    });
     messenger.setMockMethodCallHandler(widgetChannel, (call) async {
       final args = call.arguments as Map;
       final key = args['id'] as String?;
@@ -161,8 +130,12 @@ void main() {
         } else {
           widgets[key] = args['data'];
         }
-        if (failWidgetKey == key) {
-          failWidgetKey = null;
+        if (changeIdentity) {
+          changeIdentity = false;
+          await prefs.setInt('settings.identity_revision', store.revision + 1);
+        }
+        if (failingWrites.isNotEmpty && failingWrites.first == key) {
+          failingWrites.removeAt(0);
           return false;
         }
       }
@@ -171,7 +144,6 @@ void main() {
   });
 
   tearDown(() {
-    messenger.setMockMethodCallHandler(backgroundChannel, null);
     messenger.setMockMethodCallHandler(widgetChannel, null);
     store.dispose();
   });
@@ -212,7 +184,7 @@ void main() {
   }
 
   test(
-    'ordinary and encrypted documents share only the six allowed settings',
+    'ordinary and encrypted documents share only the five allowed settings',
     () async {
       await seed();
       await store.saveSchedule(_term('2025-2026-2'));
@@ -242,22 +214,7 @@ void main() {
         'automatic': false,
         'route': UpdateRoute.ipv6.host,
       });
-      expect(
-        plain.settings['reminders'].keys,
-        unorderedEquals([
-          'course',
-          'power',
-          'minutes',
-          'thresholds',
-          'live',
-          'forecast',
-          'changes',
-          'morningMinute',
-          'eveningMinute',
-          'morningBriefing',
-          'eveningBriefing',
-        ]),
-      );
+      expect(plain.settings.containsKey('reminders'), isFalse);
       expect(plain.settings['widgets'], {
         'palette': 'auto:mint',
         'opacity': 72,
@@ -301,8 +258,26 @@ void main() {
         () => BackupData.decode(plain.encode(), encrypted: true),
         _invalid,
       );
-      expect(configured, isEmpty);
       expect(widgetWrites, isEmpty);
+    },
+  );
+
+  test(
+    'old v1 codes skip retired settings without re-exporting them',
+    () async {
+      for (final encrypted in [false, true]) {
+        final current = await capture(encrypted: encrypted);
+        final root = jsonDecode(current.encode()) as _Json;
+        root['items']['reminders'] = {'course': true, 'live': true};
+        final data = BackupData.decode(jsonEncode(root), encrypted: encrypted);
+        expect(data.encode(), current.encode());
+        root['items'] = {'reminders': {}};
+        final empty = BackupData.decode(jsonEncode(root), encrypted: encrypted);
+        expect(empty.items, isEmpty);
+        final before = snapshot();
+        await service.apply(empty, empty.items);
+        expect(snapshot(), before);
+      }
     },
   );
 
@@ -373,9 +348,6 @@ void main() {
           'time': '08:00-09:30',
         },
         (d) => d['items']['preferences']['opacity'] = .1,
-        (d) => d['items']['reminders']['pickup'] = true,
-        (d) => d['items']['reminders']['thresholds'] = [1, 2],
-        (d) => d['items']['reminders']['eveningMinute'] = 1440,
         (d) => d['items']['widgets']['image'] = 'AQID',
         (d) => d['items']['widgets']['id'] = 42,
         (d) => d['items']['widgets']['palette'] = 'other:mint',
@@ -444,7 +416,6 @@ void main() {
       'mode': 'card',
     });
     widgets.remove('widget_opacity');
-    reminders.addAll({'morningMinute': 300, 'pickup': false, 'course': false});
     final before = snapshot();
     final revision = UpdateSettings.changes.value;
     await service.apply(data, data.items);
@@ -484,9 +455,6 @@ void main() {
     expect(UpdateSettings.changes.value, revision + 1);
     expect(UpdateSettings(prefs).automatic, false);
     expect(UpdateSettings(prefs).route, UpdateRoute.ipv6);
-    expect(reminders['pickup'], false);
-    expect(reminders['morningMinute'], 420);
-    expect(configured.single, data.settings['reminders']);
     final options = await WidgetOptions.load(null);
     expect(options.opacity, 72);
     expect(options.mode, 'image');
@@ -500,7 +468,6 @@ void main() {
     final data = await service.capture({
       BackupItem.cat,
       BackupItem.widgets,
-      BackupItem.reminders,
     }, includeCredentials: false);
     await prefs.remove(catKey);
     widgets.remove(WidgetOptions.globalKey);
@@ -515,7 +482,6 @@ void main() {
     expect(profile()['nickname'], '橘子');
     expect(profile()['rewarded'], isEmpty);
     expect(widgetWrites, isEmpty);
-    expect(configured, isEmpty);
     await service.apply(data, {BackupItem.widgets});
     expect((await WidgetOptions.load(null)).mode, 'card');
   });
@@ -533,7 +499,6 @@ void main() {
     await expectLater(service.apply(data, data.items), _invalid);
     expect(snapshot(), before);
     expect(credentials.account == 'different-owner', true);
-    expect(configured, isEmpty);
     expect(widgetWrites, isEmpty);
   });
 
@@ -542,19 +507,13 @@ void main() {
     () async {
       final data = await capture();
       final before = snapshot();
-      reminders['course'] = false;
-      messenger.setMockMethodCallHandler(backgroundChannel, (call) async {
-        if (call.method == 'configure') {
-          reminders.addAll(_Json.from(call.arguments as Map));
-          await prefs.setInt('settings.identity_revision', store.revision + 1);
-        }
-        return reminders;
-      });
+      final oldWidgets = Map.of(widgets);
+      changeIdentity = true;
       await expectLater(
         service.apply(data, {
           BackupItem.cat,
           BackupItem.updates,
-          BackupItem.reminders,
+          BackupItem.widgets,
         }),
         _rolledBack,
       );
@@ -563,7 +522,7 @@ void main() {
         ...before,
         'settings.identity_revision': store.revision + 1,
       });
-      expect(reminders['course'], false);
+      expect(widgets, oldWidgets);
     },
   );
 
@@ -576,58 +535,52 @@ void main() {
     await prefs.setInt('settings.identity_revision', store.revision + 1);
     await expectLater(capture(), _invalid);
     await expectLater(service.apply(data, data.items), _invalid);
-    expect(configured, isEmpty);
     expect(widgetWrites, isEmpty);
     expect(prefs.containsKey(store.schedulePreferencesKey), false);
   });
 
-  test('partial widget write and failed native configure roll back all stores, including absent keys', () async {
-    await seed();
-    final data = await capture();
-    await prefs.remove(catKey);
-    await prefs.remove(appBackgroundKey);
-    await prefs.setString('app_palette', 'cream');
-    await prefs.setStringList('home.modules.v1', ['agenda']);
-    await store.saveSchedulePreferences(const SchedulePreferences());
-    await prefs.setBool('update.automatic', true);
-    widgets.remove('widget_opacity');
-    widgets['widget_palette'] = 'system';
-    widgets[WidgetOptions.globalKey] = jsonEncode({
-      'image': 'BAUG',
-      'mode': 'card',
-    });
-    reminders.addAll({'morningMinute': 300, 'pickup': false, 'course': false});
-    final before = snapshot();
-    final oldWidgets = Map.of(widgets);
-    final oldReminders = Map.of(reminders);
-    final changes = UpdateSettings.changes.value;
-    for (final failWidget in [true, false]) {
-      if (failWidget) {
-        failWidgetKey = 'widget_opacity';
-      } else {
-        failReminderWrites = 1;
+  test(
+    'partial widget writes roll back all stores, including absent keys',
+    () async {
+      await seed();
+      final data = await capture();
+      await prefs.remove(catKey);
+      await prefs.remove(appBackgroundKey);
+      await prefs.setString('app_palette', 'cream');
+      await prefs.setStringList('home.modules.v1', ['agenda']);
+      await store.saveSchedulePreferences(const SchedulePreferences());
+      await prefs.setBool('update.automatic', true);
+      widgets.remove('widget_opacity');
+      widgets['widget_palette'] = 'system';
+      widgets[WidgetOptions.globalKey] = jsonEncode({
+        'image': 'BAUG',
+        'mode': 'card',
+      });
+      final before = snapshot();
+      final oldWidgets = Map.of(widgets);
+      final changes = UpdateSettings.changes.value;
+      for (final key in ['widget_opacity', WidgetOptions.globalKey]) {
+        failingWrites.add(key);
+        await expectLater(service.apply(data, data.items), _rolledBack);
+        await prefs.reload();
+        expect(snapshot(), before);
+        expect(widgets, oldWidgets);
+        expect(UpdateSettings.changes.value, changes);
+        expect(store.schedulePreferences.teacher, false);
       }
-      await expectLater(service.apply(data, data.items), _rolledBack);
-      await prefs.reload();
+      failingWrites.addAll(['widget_opacity', 'widget_opacity']);
+      await expectLater(
+        service.apply(data, data.items),
+        throwsA(
+          isA<BackupError>().having(
+            (e) => e.message,
+            'message',
+            contains('回滚未完成'),
+          ),
+        ),
+      );
       expect(snapshot(), before);
       expect(widgets, oldWidgets);
-      expect(reminders, oldReminders);
-      expect(configured.length, failWidget ? 0 : 2);
-      expect(UpdateSettings.changes.value, changes);
-      expect(store.schedulePreferences.teacher, false);
-    }
-    failReminderWrites = 2;
-    await expectLater(
-      service.apply(data, data.items),
-      throwsA(
-        isA<BackupError>().having(
-          (e) => e.message,
-          'message',
-          contains('回滚未完成'),
-        ),
-      ),
-    );
-    expect(snapshot(), before);
-    expect(widgets, oldWidgets);
-  });
+    },
+  );
 }

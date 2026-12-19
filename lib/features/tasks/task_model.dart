@@ -85,7 +85,6 @@ class TaskItem {
     this.note = '',
     this.course,
     this.weekly = false,
-    this.minutesBefore,
     this.completedAt,
     this.priority = TaskPriority.normal,
     Iterable<TaskSubtask> subtasks = const [],
@@ -100,9 +99,7 @@ class TaskItem {
         this.title.isEmpty ||
         due.year < 1900 ||
         due.year > 9999 ||
-        (weekly && done) ||
-        (minutesBefore != null &&
-            (minutesBefore! < 0 || minutesBefore! >= 7 * 1440))) {
+        (weekly && done)) {
       throw const FormatException('待办信息无效');
     }
   }
@@ -117,7 +114,6 @@ class TaskItem {
   final String note;
   final TaskCourse? course;
   final DateTime due;
-  final int? minutesBefore;
   final bool weekly;
   final DateTime? completedAt;
   final TaskPriority priority;
@@ -129,14 +125,11 @@ class TaskItem {
   int get completedSteps => subtasks.where((step) => step.done).length;
 
   bool get done => completedAt != null;
-  DateTime? get reminder => minutesBefore == null
-      ? null
-      : due.subtract(Duration(minutes: minutesBefore!));
 
   // The active series keeps its native ID. Each archived or missed occurrence
   // is independent, so reopening one cannot spawn another weekly series.
-  TaskItem occurrence({DateTime? completed, bool missed = false}) =>
-      _copy(newId: weekly, completed: completed, missed: missed);
+  TaskItem occurrence({DateTime? completed}) =>
+      _copy(newId: weekly, completed: completed);
 
   TaskItem nextWeek() => _copy(
     repeat: true,
@@ -161,7 +154,6 @@ class TaskItem {
     bool newId = false,
     bool repeat = false,
     bool resetSteps = false,
-    bool missed = false,
     DateTime? completed,
     DateTime? deadline,
   }) => TaskItem(
@@ -170,7 +162,6 @@ class TaskItem {
     note: note,
     course: course,
     due: deadline ?? due,
-    minutesBefore: missed ? null : minutesBefore,
     weekly: repeat,
     completedAt: completed,
     priority: priority,
@@ -183,7 +174,6 @@ class TaskItem {
     'id': id,
     'title': title,
     'due': due.millisecondsSinceEpoch,
-    'remind': reminder?.millisecondsSinceEpoch,
     'weekly': weekly,
   };
 
@@ -191,7 +181,6 @@ class TaskItem {
     'id': id,
     'title': title,
     'due': due.millisecondsSinceEpoch,
-    'minutesBefore': minutesBefore,
     'weekly': weekly,
     'completedAt': completedAt?.millisecondsSinceEpoch,
     'note': note,
@@ -206,7 +195,6 @@ class TaskItem {
     id: json['id'] as String,
     title: json['title'] as String,
     due: DateTime.fromMillisecondsSinceEpoch(json['due'] as int),
-    minutesBefore: json['minutesBefore'] as int?,
     weekly: json['weekly'] as bool,
     completedAt: json['completedAt'] == null
         ? null

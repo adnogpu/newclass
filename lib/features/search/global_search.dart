@@ -20,7 +20,6 @@ import '../schedule/insights.dart';
 import '../schedule/schedule_preferences.dart';
 import '../schedule/schedule_screen.dart';
 import '../settings/diagnostics.dart';
-import '../settings/reminder_preferences.dart';
 import '../settings/settings_screen.dart';
 import '../settings/widget_settings_page.dart';
 import '../tasks/task_model.dart';
@@ -132,12 +131,6 @@ final _shortcuts = <SearchEntry<Widget>>[
     '权限、电池和后台记录',
     const DiagnosticsPage(),
     '精确闹钟',
-  ),
-  SearchEntry(
-    SearchGroup.settings,
-    '提醒设置',
-    '静音通知与早晚简报',
-    _panel('提醒设置', const ReminderPreferences()),
   ),
   SearchEntry(
     SearchGroup.settings,

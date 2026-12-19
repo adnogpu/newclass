@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:home_widget/home_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../reminders.dart';
 import '../models/course.dart';
 import '../models/electricity_balance.dart';
 import '../models/electricity_history.dart';
@@ -237,7 +236,6 @@ class WidgetPublisher {
     } catch (_) {
       // Widgets are optional; never break the app because of them.
     }
-    if (key == scheduleKey) await Reminders.schedule();
   }
 }
 

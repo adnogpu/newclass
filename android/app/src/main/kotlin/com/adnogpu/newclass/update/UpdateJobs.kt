@@ -17,7 +17,6 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequest
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import com.adnogpu.newclass.reminders.SilentNotifications
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -27,14 +26,11 @@ import java.util.concurrent.TimeUnit
 
 internal object UpdateJobs {
     private const val JOB = "newclass.update.apk"
-    private const val TTL = 7 * 86400000L
     private val executor = Executors.newSingleThreadExecutor()
     private val active = setOf("queued", "downloading", "retrying", "verifying")
-    private val legacy = Regex("newclass-[0-9]+\\.apk")
-    private val artifact = Regex("[0-9]+-[0-9]+-[a-f0-9]{64}\\.(part|etag|apk)")
     private fun prefs(context: Context) = context.getSharedPreferences(JOB, Context.MODE_PRIVATE)
-    fun directory(context: Context): File = File(context.cacheDir, "updates").also {
-        check(it.canonicalFile.parentFile == context.cacheDir.canonicalFile && (it.isDirectory || it.mkdirs())) {
+    fun directory(context: Context): File = File(context.cacheDir.canonicalFile, "updates").also {
+        check(it.canonicalFile == it && (it.isDirectory || it.mkdirs())) {
             "更新缓存不可用"
         }
     }
@@ -52,27 +48,25 @@ internal object UpdateJobs {
         prefs(context).takeIf { it.owns(id) }?.spec()
 
     @Synchronized fun report(context: Context, id: UUID, state: String, host: String,
-        speed: Long = 0, error: String = "") {
+        speed: Long = 0, error: String = "", archiveError: ArchiveError? = null) {
         val store = prefs(context)
         if (!store.owns(id)) return
         store.edit().putString("state", state).putString("host", host).putLong("speed", speed)
-            .putString("error", error).putLong("updated", System.currentTimeMillis()).commit()
-        if (state == "ready") {
-            SilentNotifications.post(context, JOB, Uri.parse("newclass://update"),
-                "新版本 ${store.spec()!!.name} 已下载", "点按查看更新并确认安装", TTL)
-        }
+            .putString("archiveError", archiveError?.name).putString("error", archiveError?.message ?: error)
+            .putLong("updated", System.currentTimeMillis()).commit()
     }
 
     private fun clear(context: Context, keep: String? = null) {
-        val dir = directory(context)
-        for (file in dir.listFiles().orEmpty()) {
-            if (artifact.matches(file.name) && (keep == null || !file.name.startsWith("$keep."))) {
-                check(file.delete() || !file.exists()) { "无法删除更新缓存" }
-            }
-        }
-        context.cacheDir.listFiles()?.filter { legacy.matches(it.name) }?.forEach { it.delete() }
-        SilentNotifications.cancel(context, JOB)
+        UpdateCache.clear(context.cacheDir, keep)
         prefs(context).edit().clear().commit()
+    }
+
+    private fun cacheInfo(context: Context, clearExpired: Boolean = false): Map<String, Any> {
+        val store = prefs(context)
+        val info = UpdateCache.inspect(context.cacheDir, store.active(), store.spec()?.key,
+            store.getLong("updated", 0), System.currentTimeMillis(), clearExpired)
+        if (clearExpired && info["currentExpired"] == true) check(store.edit().clear().commit())
+        return info
     }
 
     private fun start(context: Context, call: MethodCall) {
@@ -104,7 +98,7 @@ internal object UpdateJobs {
         val manager = WorkManager.getInstance(context)
         val id = UUID.fromString(store.getString("id", null))
         val age = System.currentTimeMillis() - store.getLong("updated", 0)
-        if (spec.code <= installed(context).code || age > TTL) {
+        if (spec.code <= installed(context).code || (!store.active() && age > UpdateCache.TTL)) {
             manager.cancelWorkById(id)
             clear(context)
             return null
@@ -135,11 +129,16 @@ internal object UpdateJobs {
 
     private fun installed(context: Context) = context.packageManager.getPackageInfo(context.packageName, flags()).identity()
 
-    fun validArchive(context: Context, spec: UpdatePackage, file: File): Boolean {
-        val expected = File(directory(context), "${spec.key}.apk")
-        if (file.canonicalFile != expected.absoluteFile || file.length() != spec.size) return false
-        val candidate = context.packageManager.getPackageArchiveInfo(file.path, flags()) ?: return false
-        return spec.accepts(installed(context), candidate.identity())
+    fun archiveError(context: Context, spec: UpdatePackage, file: File, recheckDigest: Boolean = false): ArchiveError? {
+        spec.fileError(directory(context), file)?.let { return it }
+        // The worker already hashed the transfer. Recheck the cached bytes before launching the installer.
+        if (recheckDigest && !spec.matches(file)) return ArchiveError.DIGEST
+        val candidate = try {
+            context.packageManager.getPackageArchiveInfo(file.path, flags())?.identity()
+        } catch (_: RuntimeException) {
+            return ArchiveError.PARSE
+        }
+        return spec.identityError(installed(context), candidate)
     }
 
     private fun install(activity: Activity, sha: String?): Intent {
@@ -147,16 +146,20 @@ internal object UpdateJobs {
         val spec = store.spec()
         check(spec != null && sha == spec.sha && store.getString("state", null) == "ready") { "安装包尚未就绪" }
         val file = File(directory(activity), "${spec.key}.apk")
-        if (!spec.matches(file) || !validArchive(activity, spec, file)) {
+        val failure = archiveError(activity, spec, file, recheckDigest = true)
+        if (failure != null) {
             file.delete()
-            SilentNotifications.cancel(activity, JOB)
-            store.edit().putString("state", "failed").putString("error", "安装包校验失败，请重新下载").commit()
-            error("安装包、版本或签名校验失败")
+            store.edit().putString("state", "failed").putString("archiveError", failure.name)
+                .putString("error", failure.message).commit()
+            error(failure.message)
         }
         if (!activity.packageManager.canRequestPackageInstalls()) {
             return Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
         }
         val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+        // A launch can be cancelled, or the process killed. Keep the verified APK ready until
+        // status() observes the installed build, even if the installer reports success.
+        store.edit().putBoolean("installAttempted", true).putLong("updated", System.currentTimeMillis()).commit()
         return Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
@@ -178,11 +181,25 @@ internal object UpdateJobs {
                             }
                             Unit
                         }
+                        "updateCacheInfo" -> cacheInfo(context)
                         "clearUpdate" -> {
                             check(!prefs(context).active()) { "请先取消下载" }
-                            clear(context)
+                            if (call.argument<Boolean>("expiredOnly") == true) cacheInfo(context, clearExpired = true)
+                            else clear(context)
+                            Unit
                         }
                         "installApk" -> install(activity, call.argument("sha256"))
+                        "openUpdateWebsite" -> {
+                            val store = prefs(context)
+                            check(!store.active()) { "请先取消下载" }
+                            when (store.getString("archiveError", null)) {
+                                ArchiveError.SIGNERS_DIFFER.name -> error(ArchiveError.SIGNERS_DIFFER.message)
+                                ArchiveError.PACKAGE.name -> error(ArchiveError.PACKAGE.message)
+                            }
+                            // Never pass release metadata or a caller-supplied URL to another app.
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://newclass.afsmc.cn/#download"))
+                                .addCategory(Intent.CATEGORY_BROWSABLE)
+                        }
                         else -> error("未知更新操作")
                     }
                 }
@@ -195,7 +212,9 @@ internal object UpdateJobs {
                                 result.error("permission", "允许安装此来源的应用后，请再次点按安装", null)
                             } else result.success(null)
                         } catch (_: Exception) {
-                            result.error("install", "无法打开系统安装界面", null)
+                            if (call.method == "openUpdateWebsite") {
+                                result.error("browser", "无法打开官网，请检查是否已安装浏览器", null)
+                            } else result.error("install", "无法打开系统安装界面", null)
                         }
                     } else result.success(value as? Map<*, *>)
                 }

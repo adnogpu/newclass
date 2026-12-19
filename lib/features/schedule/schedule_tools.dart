@@ -148,6 +148,11 @@ class CourseActions extends StatelessWidget {
         !(store.schedule?.courses.contains(course) ?? false)) {
       return const Text('课表已更新，请重新打开');
     }
+    if (course.makeupFrom case final source?) {
+      return Text(
+        '按 ${source.month} 月 ${source.day} 日的课表补课。请在课表设置的“调休与补课”中修改或撤销。',
+      );
+    }
     Future<void> edit(bool once) async {
       final saved = await openScheduleEditor(
         context,

@@ -35,6 +35,18 @@ class LoginException extends ScheduleException {
   const LoginException(super.message);
 }
 
+class PasswordRejectedException extends LoginException {
+  const PasswordRejectedException() : super('账号或密码错误，请在设置中核对后再同步');
+}
+
+class ScheduleMaintenanceException extends ScheduleException {
+  const ScheduleMaintenanceException() : super('教务系统维护或暂不可用，请稍后再试');
+}
+
+class ScheduleBusyException extends ScheduleException {
+  const ScheduleBusyException() : super('课表正在同步，请稍后查看');
+}
+
 class CaptchaRejectedException extends LoginException {
   const CaptchaRejectedException() : super('验证码错误');
 }
@@ -79,6 +91,24 @@ class ScheduleApi {
     } catch (_) {}
   }
 
+  static final _maintenance = RegExp(
+    r'系统正在维护|系统维护中|正在升级维护|系统升级中|服务暂停|暂停服务|维护期间|系统维护公告|service unavailable|under maintenance|scheduled maintenance',
+    caseSensitive: false,
+  );
+
+  String _checkedBody(http.Response response) {
+    final body = utf8.decode(response.bodyBytes, allowMalformed: true);
+    if (response.statusCode == 408) {
+      throw const ScheduleNetworkException('连接超时，请稍后重试');
+    }
+    if (response.statusCode >= 500 ||
+        response.statusCode == 429 ||
+        (!body.contains('kbtable') && _maintenance.hasMatch(body))) {
+      throw const ScheduleMaintenanceException();
+    }
+    return body;
+  }
+
   Future<CaptchaChallenge> fetchCaptcha() async {
     try {
       final uri = Uri.parse('$casBase/lyuapServer/kaptcha').replace(
@@ -91,12 +121,11 @@ class ScheduleApi {
         uri,
         headers: {'Referer': '$casBase/lyuapServer/login'},
       );
+      final body = _checkedBody(response);
       if (response.statusCode >= 400) {
         throw const ScheduleException('验证码加载失败');
       }
-      final decoded = jsonDecode(
-        utf8.decode(response.bodyBytes, allowMalformed: true),
-      );
+      final decoded = jsonDecode(body);
       if (decoded is! Map) {
         throw const ScheduleException('验证码返回异常');
       }
@@ -108,6 +137,8 @@ class ScheduleApi {
       final comma = content.indexOf(',');
       final base64Part = comma >= 0 ? content.substring(comma + 1) : content;
       return CaptchaChallenge(uid: uid, imageBytes: base64Decode(base64Part));
+    } on FormatException {
+      throw const ScheduleException('验证码返回异常');
     } on ScheduleException {
       rethrow;
     } on TimeoutException {
@@ -180,18 +211,23 @@ class ScheduleApi {
       if (ticket.isNotEmpty) return ticket;
       if (tgt.isNotEmpty) return await _exchangeTicket(tgt, referer, service);
       final data = decoded['data'];
-      final code = data is Map ? '${data['code'] ?? ''}' : '';
-      if (code == 'CODEFALSE') {
+      final code = (data is Map ? data['code'] : null) ?? decoded['code'];
+      final meta = decoded['meta'];
+      final message =
+          '${(meta is Map ? meta['message'] : null) ?? decoded['message'] ?? ''}';
+      // Never display a server-supplied message or retry an unknown rejection.
+      if (code == 'PASSERROR' ||
+          RegExp(r'密码.{0,5}(错误|不正确)').hasMatch(message)) {
+        throw const PasswordRejectedException();
+      }
+      if (code == 'CODEFALSE' ||
+          RegExp(r'验证码.{0,5}(错误|失效|过期|不正确)').hasMatch(message)) {
         throw const CaptchaRejectedException();
       }
-      if (code == 'PASSERROR') {
-        throw const LoginException('密码错误，请检查后重试');
+      if (message.contains('维护') || code == 'MAINTENANCE') {
+        throw const ScheduleMaintenanceException();
       }
-      final meta = decoded['meta'];
-      final message = meta is Map ? '${meta['message'] ?? ''}' : '';
-      throw LoginException(
-        service != casService || message.isEmpty ? '登录失败，请稍后重试' : message,
-      );
+      throw const LoginException('登录失败，请稍后重试');
     } on ScheduleException {
       rethrow;
     } on TimeoutException {
@@ -206,14 +242,21 @@ class ScheduleApi {
       final response = await session.get(
         Uri.parse('$jwBase/jsxsd/xskb/xskb_list.do'),
       );
+      final html = _checkedBody(response);
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        throw const ScheduleSessionExpiredException();
+      }
       if (response.statusCode >= 400) {
         throw const ScheduleException('课表请求失败');
       }
-      final html = utf8.decode(response.bodyBytes, allowMalformed: true);
       if (!html.contains('kbtable')) {
+        if (html.contains('维护')) throw const ScheduleMaintenanceException();
         if (html.contains('lyuapServer') ||
-            html.contains('login') ||
-            (session.lastUri?.toString().contains('login') ?? false)) {
+            RegExp(
+              r'登录(状态)?(已)?(失效|过期)|请重新登录|统一身份认证|\blogin\b',
+              caseSensitive: false,
+            ).hasMatch(html) ||
+            (session.lastUri?.path.toLowerCase().contains('login') ?? false)) {
           throw const ScheduleSessionExpiredException();
         }
         throw const ScheduleException('课表页面异常，请稍后重试');
@@ -241,11 +284,11 @@ class ScheduleApi {
       headers: {'Referer': referer},
       form: {'service': service},
     );
+    final body = _checkedBody(response);
     final location = response.headers['location'] ?? '';
     final match =
         RegExp(r'ST-[A-Za-z0-9._-]+').firstMatch(location) ??
-        RegExp(r'ST-[A-Za-z0-9._-]+')
-            .firstMatch(utf8.decode(response.bodyBytes, allowMalformed: true));
+        RegExp(r'ST-[A-Za-z0-9._-]+').firstMatch(body);
     if (match == null) {
       throw const LoginException('换取登录票据失败');
     }
@@ -257,7 +300,12 @@ class ScheduleApi {
       Uri.parse('$jwBase/sso.jsp?ticket=${Uri.encodeComponent(ticket)}'),
     );
     final finalUri = session.lastUri?.toString() ?? '';
-    final body = utf8.decode(response.bodyBytes, allowMalformed: true);
+    final body = _checkedBody(response);
+    if (response.statusCode == 401 ||
+        response.statusCode == 403 ||
+        session.lastUri?.path.contains('/login') == true) {
+      throw const ScheduleSessionExpiredException('登录状态已失效，请稍后重新同步');
+    }
     if (!finalUri.contains('xsMain') &&
         !finalUri.contains('jsxsd') &&
         !body.contains('xsMain') &&
@@ -267,21 +315,16 @@ class ScheduleApi {
   }
 
   Future<int> _serverMilliseconds() async {
-    try {
-      final response = await session.get(Uri.parse('$casBase/'));
-      final date = parseHttpDate(response.headers['date']);
-      if (date != null) return date.millisecondsSinceEpoch;
-    } on SchedulePausedException {
-      rethrow;
-    } catch (_) {}
-    return DateTime.now().millisecondsSinceEpoch;
+    final response = await session.get(Uri.parse('$casBase/'));
+    _checkedBody(response);
+    final date = parseHttpDate(response.headers['date']);
+    return (date ?? DateTime.now()).millisecondsSinceEpoch;
   }
 
   Map<String, dynamic> _decodeJson(http.Response response) {
+    final body = _checkedBody(response);
     try {
-      final decoded = jsonDecode(
-        utf8.decode(response.bodyBytes, allowMalformed: true),
-      );
+      final decoded = jsonDecode(body);
       if (decoded is Map) return Map<String, dynamic>.from(decoded);
     } catch (_) {}
     throw const LoginException('登录服务返回异常');

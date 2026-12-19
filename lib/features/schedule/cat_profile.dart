@@ -1,13 +1,20 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:campus_bridge/campus_bridge.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/schedule/today_agenda.dart';
 import '../../core/storage/settings_store.dart';
+import '../../core/widgets/ios_widgets.dart';
+import '../../core/widgets/widget_bridge.dart';
+import '../../core/widgets/widget_options.dart';
 import '../calendar/calendar_data.dart';
 import '../calendar/calendar_store.dart';
 import '../tasks/task_model.dart';
@@ -37,6 +44,9 @@ class CatProfile {
   final CatRole role;
   final Set<String> rewarded;
   int get fish => rewarded.length;
+  int get level => CatRole.values.where((role) => fish >= role.cost).length;
+  CatRole? get nextRole =>
+      CatRole.values.where((role) => fish < role.cost).firstOrNull;
 
   factory CatProfile.fromJson(Map<String, dynamic> json) {
     final nickname = json['nickname'] as String;
@@ -112,6 +122,7 @@ Future<void> _update(
   if (identical(before, after)) return;
   if (!await prefs.setString(key, jsonEncode(after))) throw StateError('保存失败');
   _changes.value++;
+  await _publishCat(settings, after);
 });
 
 /// Call after the task write releases withCacheLock. For a weekly series pass
@@ -160,6 +171,7 @@ CatWeather? _weather(SharedPreferences prefs, DateTime now) {
       Sky.snow || Sky.freezingRain => CatWeather.scarf,
       _ when forecast.temperature <= 5 => CatWeather.scarf,
       _ when forecast.temperature >= 30 => CatWeather.fan,
+      Sky.clear when forecast.daylight => CatWeather.sun,
       _ => null,
     };
   } catch (_) {
@@ -168,7 +180,7 @@ CatWeather? _weather(SharedPreferences prefs, DateTime now) {
 }
 
 final _schoolYear = CalendarYear.read(builtInYear);
-CatFestival? _festival(SharedPreferences prefs, DateTime now) {
+Iterable<CalendarEvent> _events(SharedPreferences prefs) {
   Iterable<CalendarYear> years = [_schoolYear];
   try {
     final feed = prefs.getString(CalendarStore.cacheKey);
@@ -182,9 +194,14 @@ CatFestival? _festival(SharedPreferences prefs, DateTime now) {
   } catch (_) {
     // Keep using the bundled school dates.
   }
-  for (final event in years.expand((year) => year.events)) {
+  return years.expand((year) => year.events);
+}
+
+CatFestival? _festival(Iterable<CalendarEvent> events, DateTime now) {
+  for (final event in events) {
     if (event.kind != EventKind.holiday || !event.active(now)) continue;
     return switch (event.title) {
+      '元旦' || '春节' => CatFestival.lantern,
       '中秋节' => CatFestival.moon,
       '端午节' => CatFestival.leaf,
       '清明节' => null,
@@ -192,9 +209,91 @@ CatFestival? _festival(SharedPreferences prefs, DateTime now) {
     };
   }
   return switch ((now.month, now.day)) {
-    (1, 1) || (5, 1) || (10, 1) => CatFestival.ribbon,
+    (1, 1) => CatFestival.lantern,
+    (9, 10) => CatFestival.flower,
+    (5, 1) || (10, 1) => CatFestival.ribbon,
     _ => null,
   };
+}
+
+const catWidgetKey = 'campus_cat_v1';
+
+// Deliberately omit the account key, reward ledger and personal calendar.
+Map<String, Object> catWidgetData(
+  CatProfile? profile,
+  SharedPreferences prefs,
+) {
+  if (profile == null) return {'state': 'unavailable'};
+  if (!profile.enabled) return {'state': 'disabled'};
+  final events = _events(prefs).toList();
+  return {
+    'state': 'ready',
+    'nickname': profile.nickname,
+    'role': profile.role.label,
+    'fish': profile.fish,
+    'level': profile.level,
+    'labels': {for (final scene in widgetCatScenes) scene.name: scene.label},
+    'vacations': [
+      for (final event in events)
+        if (event.kind == EventKind.vacation)
+          [dateKey(event.date), dateKey(event.end)],
+    ],
+    'festivals': {
+      for (final event in events)
+        if (event.kind == EventKind.holiday)
+          for (var i = 0; i < event.duration; i++)
+            dateKey(
+              DateTime(event.date.year, event.date.month, event.date.day + i),
+            ): _festival([event], event.date)?.label ?? '',
+    },
+  };
+}
+
+// All reads and publications are serialized with account changes and rewards.
+Future<void> syncCatWidget(SettingsStore settings) => withCacheLock(() async {
+  if (settings.widgets?.enabled != true) return;
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.reload();
+  if ((prefs.getInt('settings.identity_revision') ?? 0) != settings.revision) {
+    return;
+  }
+  final owner = _owner(settings);
+  CatProfile? profile;
+  if (owner != null) {
+    try {
+      profile = _read(prefs, catProfileKey(owner.account));
+    } catch (_) {
+      // Replace a stale projection, keeping the damaged profile intact.
+    }
+  }
+  await _publishCat(settings, profile);
+});
+
+Future<void> _publishCat(SettingsStore settings, CatProfile? profile) async {
+  if (settings.widgets?.enabled != true ||
+      kIsWeb ||
+      (!Platform.isAndroid && !IOSWidgetBridge.isIOS)) {
+    return;
+  }
+  const kind = CampusWidget.cat;
+  try {
+    final data = catWidgetData(profile, await SharedPreferences.getInstance());
+    if (profile != null && profile.enabled) {
+      try {
+        data['art'] = await widgetCatArt(profile.role);
+      } catch (_) {
+        // A text snapshot still works if rasterization is unavailable.
+      }
+    }
+    await publishWidgetData(
+      key: catWidgetKey,
+      data: jsonEncode(data),
+      provider: kind.provider,
+      qualifiedProvider: kind.qualified,
+    );
+  } catch (_) {
+    // Widget failures must never affect task, profile or account writes.
+  }
 }
 
 class CatEntry extends StatelessWidget {
@@ -204,11 +303,14 @@ class CatEntry extends StatelessWidget {
     this.now,
     this.active = true,
     this.size = 62,
+    this.fallback,
   });
   final CatScene scene;
   final DateTime? now;
   final bool active;
   final double size;
+  // Decorative cats inside tappable cards keep the card's action.
+  final Widget? fallback;
 
   @override
   Widget build(BuildContext context) => _CatView(entry: this);
@@ -244,13 +346,43 @@ class _CatView extends StatefulWidget {
 class _CatViewState extends State<_CatView> {
   late final prefs = SharedPreferences.getInstance();
   final updates = Listenable.merge([_changes, WeatherService.shared]);
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.entry == null && widget.now == null) _nextMinute();
+  }
+
+  void _nextMinute() {
+    final now = DateTime.now();
+    final next = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      now.hour,
+      now.minute + 1,
+    );
+    _tick = Timer(next.difference(now), () {
+      setState(() {});
+      _nextMinute();
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final owner = _owner(context.watch<SettingsStore>());
+    final settings = context.watch<SettingsStore>();
+    final owner = _owner(settings);
     final entry = widget.entry;
-    Widget unavailable(String message) =>
-        entry == null ? Text(message) : const SizedBox.shrink();
+    Widget unavailable(String message) => entry == null
+        ? Text(message)
+        : entry.fallback ?? const SizedBox.shrink();
     if (owner == null) return unavailable('请先完成账号设置');
     final key = catProfileKey(owner.account);
     return FutureBuilder(
@@ -269,20 +401,45 @@ class _CatViewState extends State<_CatView> {
               return unavailable('无法读取猫咪档案，已保留原数据');
             }
             if (!profile.enabled && entry != null) {
-              return const SizedBox.shrink();
+              return entry.fallback ?? const SizedBox.shrink();
             }
             final now = entry?.now ?? widget.now ?? DateTime.now();
             final weather = profile.enabled ? _weather(store, now) : null;
-            final festival = profile.enabled ? _festival(store, now) : null;
+            final events = profile.enabled
+                ? _events(store)
+                : const <CalendarEvent>[];
+            final festival = _festival(events, now);
             if (entry == null) {
+              final data = settings.schedule;
+              final start = settings.semesterStart;
+              final agenda = !profile.enabled || data == null || start == null
+                  ? null
+                  : TodayAgenda(schedule: data, semesterStart: start, now: now);
               return _ProfileBody(
                 key: ValueKey(owner),
                 owner: owner,
                 profile: profile,
+                scene: CatScene.forDay(
+                  now,
+                  agenda,
+                  vacation: events.any(
+                    (event) =>
+                        event.kind == EventKind.vacation && event.active(now),
+                  ),
+                ),
                 weather: weather,
                 festival: festival,
               );
             }
+            final cat = CampusCat(
+              entry.scene,
+              size: entry.size,
+              active: entry.active,
+              role: profile.role,
+              weather: weather,
+              festival: festival,
+            );
+            if (entry.fallback != null) return cat;
             return Semantics(
               key: ValueKey(owner),
               button: true,
@@ -290,21 +447,12 @@ class _CatViewState extends State<_CatView> {
               child: InkResponse(
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => CatProfilePage(now: now),
+                    builder: (_) => const CatProfilePage(),
                   ),
                 ),
                 child: SizedBox.square(
                   dimension: math.max(48, entry.size),
-                  child: Center(
-                    child: CampusCat(
-                      entry.scene,
-                      size: entry.size,
-                      active: entry.active,
-                      role: profile.role,
-                      weather: weather,
-                      festival: festival,
-                    ),
-                  ),
+                  child: Center(child: cat),
                 ),
               ),
             );
@@ -320,11 +468,13 @@ class _ProfileBody extends StatefulWidget {
     super.key,
     required this.owner,
     required this.profile,
+    required this.scene,
     required this.weather,
     required this.festival,
   });
   final _Owner owner;
   final CatProfile profile;
+  final CatScene scene;
   final CatWeather? weather;
   final CatFestival? festival;
 
@@ -334,6 +484,29 @@ class _ProfileBody extends StatefulWidget {
 
 class _ProfileBodyState extends State<_ProfileBody> {
   int pets = 0;
+  CatScene? action;
+  Timer? _reset;
+
+  void _interact([CatScene? scene]) {
+    _reset?.cancel();
+    setState(() {
+      action = scene;
+      pets++;
+    });
+    _reset = Timer(const Duration(seconds: 3), () {
+      setState(() {
+        action = null;
+        pets = 0;
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _reset?.cancel();
+    super.dispose();
+  }
+
   bool saving = false;
 
   Future<void> _save(CatProfile Function(CatProfile) change) async {
@@ -411,19 +584,19 @@ class _ProfileBodyState extends State<_ProfileBody> {
         !MediaQuery.disableAnimationsOf(context) &&
         TickerMode.valuesOf(context).enabled;
     final cat = CampusCat(
-      CatScene.bag,
+      action ?? widget.scene,
       size: 144,
       role: profile.role,
       weather: widget.weather,
       festival: widget.festival,
-      petted: pets.isOdd,
+      petted: action == null && pets.isOdd,
     );
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         SwitchListTile(
           title: const Text('开启猫咪养成'),
-          subtitle: const Text('关闭后隐藏今日入口，暂停互动和奖励，保留已有进度。'),
+          subtitle: const Text('关闭后隐藏今日入口和组件中的猫咪，暂停互动和奖励，保留进度。'),
           value: profile.enabled,
           onChanged: saving
               ? null
@@ -448,7 +621,7 @@ class _ProfileBodyState extends State<_ProfileBody> {
                     button: true,
                     label: '摸摸${profile.nickname}',
                     child: InkResponse(
-                      onTap: () => setState(() => pets++),
+                      onTap: () => _interact(),
                       child: !motion || pets == 0
                           ? cat
                           : TweenAnimationBuilder<double>(
@@ -473,14 +646,37 @@ class _ProfileBodyState extends State<_ProfileBody> {
                   Semantics(
                     liveRegion: true,
                     child: Text(
-                      pets == 0
-                          ? '点点猫咪，摸摸头'
-                          : pets.isOdd
-                          ? '呼噜噜，好舒服'
-                          : '喵，再摸一下吧',
+                      action?.label ??
+                          (pets == 0
+                              ? '${widget.scene.label} · 点点猫咪，摸摸头'
+                              : pets.isOdd
+                              ? '呼噜噜，好舒服'
+                              : '喵，再摸一下吧'),
                       style: TextStyle(color: colors.onPrimaryContainer),
                       textAlign: TextAlign.center,
                     ),
+                  ),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    children: [
+                      for (final (scene, title, cost) in [
+                        (CatScene.stretch, '伸懒腰', 0),
+                        (CatScene.wave, '招招手', 3),
+                        (CatScene.play, '玩毛线', 7),
+                      ])
+                        ActionChip(
+                          label: Text(
+                            profile.fish >= cost ? title : '$title · $cost 条',
+                          ),
+                          avatar: profile.fish >= cost
+                              ? null
+                              : const Icon(Icons.lock_outline, size: 16),
+                          onPressed: profile.fish >= cost
+                              ? () => _interact(scene)
+                              : null,
+                        ),
+                    ],
                   ),
                   if (widget.weather != null || widget.festival != null)
                     Text(
@@ -505,7 +701,15 @@ class _ProfileBodyState extends State<_ProfileBody> {
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 const SizedBox(height: 6),
-                const Text('每完成一项作业或待办得 1 条，每周任务每期可领一次。累计解锁角色，切换不消耗小鱼干。'),
+                if (profile.nextRole case final next?) ...[
+                  Text(
+                    '成长 Lv.${profile.level} · 再攒 ${next.cost - profile.fish} 条解锁${next.label}',
+                  ),
+                  LinearProgressIndicator(value: profile.fish / next.cost),
+                ] else
+                  Text('成长 Lv.${profile.level} · 已解锁全部角色和动作'),
+                const SizedBox(height: 6),
+                const Text('每完成一项作业或待办得 1 条，每周任务每期可领一次。累计解锁角色和动作，互动和切换不消耗小鱼干。'),
               ],
             ),
           ),

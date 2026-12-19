@@ -1,6 +1,3 @@
-import 'dart:async';
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,22 +5,15 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/ui/app_ui.dart';
 import '../../data/pickup_api.dart';
 import '../../data/pickup_history.dart';
-import '../../data/pickup_watch.dart';
 import '../../data/pickup_orders.dart';
 
 part 'pickup_cards.dart';
 
 class PickupScreen extends StatefulWidget {
-  const PickupScreen({
-    super.key,
-    this.embedded = false,
-    this.onHistoryChanged,
-    this.watch = const PickupWatch(),
-  });
+  const PickupScreen({super.key, this.embedded = false, this.onHistoryChanged});
 
   final bool embedded;
   final VoidCallback? onHistoryChanged;
-  final PickupWatch watch;
 
   @override
   State<PickupScreen> createState() => _PickupScreenState();
@@ -36,41 +26,29 @@ class _PickupScreenState extends State<PickupScreen> {
   final _results = <String, ({PickupResult? result, String? error})>{};
   PickupOwner? _owner;
   List<PickupHistoryEntry> _history = const [];
-  List<PickupCheck> _checks = const [];
   late final AppLifecycleListener _lifecycle;
-  Timer? _refresh;
   String? _error;
   bool _loading = false;
-  bool _starting = false;
-  bool get _busy => _loading || _starting;
 
   @override
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onResume: _restoreLocalState);
-    PickupWatch.cancellations.addListener(_restoreLocalState);
     _restoreLocalState(initial: true);
   }
 
   Future<void> _restoreLocalState({bool initial = false}) async {
     try {
-      final watch = widget.watch;
       final local = await withPickupStore(
         (store) async => (
           owner: store.owner,
           history: _historyStore.readLocked(store),
           last: _historyStore.lastLocked(store),
-          checks: await watch.activeLocked(store),
         ),
       );
       if (!mounted) return;
       final history = local?.history ?? const <PickupHistoryEntry>[];
-      final checks = local?.checks ?? const <PickupCheck>[];
-      final ended = _checks
-          .where((c) => !checks.any((next) => c.id == next.id))
-          .toList();
       setState(() {
-        _checks = checks;
         _history = history;
         if (!initial && _owner != local?.owner) {
           _results.clear();
@@ -80,35 +58,7 @@ class _PickupScreenState extends State<PickupScreen> {
           _controller.text = local?.last ?? '';
         }
         _owner = local?.owner;
-        for (final check in ended) {
-          // Replace stale pending cards if a background check resolved the order.
-          final entry = history
-              .where((e) => e.orderSn == check.order)
-              .firstOrNull;
-          if (!_loading &&
-              _results.containsKey(check.order) &&
-              entry != null &&
-              entry.group != PickupGroup.pending &&
-              entry.queriedAt.isAfter(
-                check.until.subtract(PickupWatch.duration),
-              )) {
-            _results[check.order] = (result: entry.toResult(), error: null);
-          }
-        }
       });
-      _refresh?.cancel();
-      if (checks.isNotEmpty) {
-        final earliest = checks
-            .map((c) => c.until)
-            .reduce((a, b) => a.isBefore(b) ? a : b);
-        final remaining = earliest.difference(widget.watch.now());
-        const refresh = Duration(seconds: 30);
-        _refresh = Timer(
-          remaining < refresh ? remaining : refresh,
-          _restoreLocalState,
-        );
-      }
-      if (ended.isNotEmpty) widget.onHistoryChanged?.call();
     } catch (_) {
       _message('无法读取本地记录');
     }
@@ -116,9 +66,7 @@ class _PickupScreenState extends State<PickupScreen> {
 
   @override
   void dispose() {
-    _refresh?.cancel();
     _lifecycle.dispose();
-    PickupWatch.cancellations.removeListener(_restoreLocalState);
     _controller.dispose();
     _api.close();
     super.dispose();
@@ -143,7 +91,7 @@ class _PickupScreenState extends State<PickupScreen> {
   }
 
   Future<void> _submit(String text, {bool paste = false}) async {
-    if (_busy) return;
+    if (_loading) return;
     FocusScope.of(context).unfocus();
     if (!paste && PickupOrders.isCandidate(text.trim())) {
       await _query([text.trim()]);
@@ -211,7 +159,7 @@ class _PickupScreenState extends State<PickupScreen> {
 
   Future<void> _query(List<String> orders, {bool retry = false}) async {
     final owner = _owner;
-    if (_busy) return;
+    if (_loading) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -233,8 +181,9 @@ class _PickupScreenState extends State<PickupScreen> {
           // A manual lookup still works without Keychain access, in memory only.
           if (owner == null) {
             if (await currentPickupOwner() != null) break;
-          } else if (!await widget.watch.record(result, expected: owner)) {
-            break;
+          } else {
+            final saved = await _historyStore.add(result, expected: owner);
+            if (saved.isEmpty) break;
           }
         } catch (_) {
           if (owner != await currentPickupOwner()) break;
@@ -267,7 +216,7 @@ class _PickupScreenState extends State<PickupScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text(all ? '清空历史订单？' : '删除尾号 ${pickupOrderTail(order)} 的订单？'),
-        content: Text(all ? '将移除本地记录并取消全部限时检查。' : '将移除本地记录并取消该订单的限时检查。'),
+        content: Text(all ? '将移除全部本地订单记录。' : '将移除该订单的本地记录。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -282,7 +231,6 @@ class _PickupScreenState extends State<PickupScreen> {
     );
     if (!mounted || confirmed != true) return;
     try {
-      await widget.watch.cancel(order, owner);
       if (all) {
         await _historyStore.clear(expected: owner);
       } else {
@@ -307,39 +255,12 @@ class _PickupScreenState extends State<PickupScreen> {
     }
   }
 
-  Future<void> _start(String order) async {
-    if (_busy) return;
-    setState(() => _starting = true);
-    try {
-      if (_checks.length >= PickupWatch.limit) {
-        _message('最多同时检查 ${PickupWatch.limit} 单');
-      } else if (!await widget.watch.start(order, expected: _owner)) {
-        _message('未开启检查，请确认通知权限');
-      }
-      if (mounted) await _restoreLocalState();
-    } catch (_) {
-      _message('暂时无法开启限时检查');
-    } finally {
-      if (mounted) setState(() => _starting = false);
-    }
-  }
-
-  Future<void> _cancel(String order) async {
-    try {
-      await widget.watch.cancel(order, _owner);
-      if (mounted) await _restoreLocalState();
-    } catch (_) {
-      _message('取消失败，请重试');
-    }
-  }
-
   Widget _card(String order) {
     final (:result, :error) = _results[order]!;
-    final pending = result == null || result.group == PickupGroup.pending;
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: GestureDetector(
-        onLongPress: _busy ? null : () => _delete(order),
+        onLongPress: _loading ? null : () => _delete(order),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -352,26 +273,11 @@ class _PickupScreenState extends State<PickupScreen> {
                 trailing: error == null
                     ? null
                     : TextButton(
-                        onPressed: _busy
+                        onPressed: _loading
                             ? null
                             : () => _query([order], retry: true),
                         child: const Text('重试'),
                       ),
-              ),
-            if (pending &&
-                _owner != null &&
-                (error != null || result != null) &&
-                PickupOrders.isCandidate(order) &&
-                !kIsWeb &&
-                (defaultTargetPlatform == TargetPlatform.android ||
-                    defaultTargetPlatform == TargetPlatform.iOS) &&
-                !_checks.any((c) => c.order == order))
-              TextButton.icon(
-                onPressed: _busy ? null : () => _start(order),
-                icon: const Icon(Icons.notifications_none_rounded, size: 18),
-                label: Text(
-                  '开启 ${PickupWatch.duration.inMinutes} 分钟检查 · 入柜静音提醒',
-                ),
               ),
           ],
         ),
@@ -401,7 +307,7 @@ class _PickupScreenState extends State<PickupScreen> {
                 Expanded(
                   child: TextField(
                     controller: _controller,
-                    readOnly: _busy,
+                    readOnly: _loading,
                     minLines: 1,
                     maxLines: 3,
                     keyboardType: TextInputType.multiline,
@@ -419,7 +325,7 @@ class _PickupScreenState extends State<PickupScreen> {
                           ? null
                           : IconButton(
                               tooltip: '清空输入',
-                              onPressed: _busy
+                              onPressed: _loading
                                   ? null
                                   : () {
                                       _controller.clear();
@@ -432,7 +338,7 @@ class _PickupScreenState extends State<PickupScreen> {
                 ),
                 const SizedBox(width: 8),
                 FilledButton(
-                  onPressed: _busy ? null : () => _submit(_controller.text),
+                  onPressed: _loading ? null : () => _submit(_controller.text),
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(76, 52),
                     shape: RoundedRectangleBorder(
@@ -451,7 +357,7 @@ class _PickupScreenState extends State<PickupScreen> {
             Row(
               children: [
                 TextButton.icon(
-                  onPressed: _busy ? null : _paste,
+                  onPressed: _loading ? null : _paste,
                   icon: const Icon(Icons.content_paste_rounded, size: 18),
                   label: const Text('粘贴识别'),
                 ),
@@ -495,30 +401,12 @@ class _PickupScreenState extends State<PickupScreen> {
               const SizedBox(height: 24),
             ],
             _input(scheme),
-            for (final check in _checks)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text('尾号 ${pickupOrderTail(check.order)} · 检查中'),
-                subtitle: Text(
-                  defaultTargetPlatform == TargetPlatform.iOS
-                      ? '前台约每 ${PickupWatch.interval.inMinutes} 分钟检查，后台由系统安排，可能跳过。${DateFormat('HH:mm').format(check.until)} 结束'
-                      : '约每 ${PickupWatch.interval.inMinutes} 分钟一次，${DateFormat('HH:mm').format(check.until)} 结束',
-                ),
-                onTap: _busy ? null : () => _query([check.order]),
-                trailing: TextButton(
-                  onPressed: () => _cancel(check.order),
-                  child: const Text('取消检查'),
-                ),
-              ),
             for (final group in PickupGroup.values)
               for (final order in _results.keys)
                 if ((_results[order]?.result?.group ?? PickupGroup.pending) ==
                     group)
                   _card(order),
-            if (_error == null &&
-                _results.isEmpty &&
-                _history.isEmpty &&
-                _checks.isEmpty) ...[
+            if (_error == null && _results.isEmpty && _history.isEmpty) ...[
               const SizedBox(height: 12),
               const _PickupEmptyCard(),
             ],
@@ -545,7 +433,7 @@ class _PickupScreenState extends State<PickupScreen> {
                               style: Theme.of(context).textTheme.bodySmall,
                             ),
                             TextButton(
-                              onPressed: _busy ? null : _delete,
+                              onPressed: _loading ? null : _delete,
                               child: const Text('清空'),
                             ),
                           ],
@@ -568,8 +456,12 @@ class _PickupScreenState extends State<PickupScreen> {
                         const Divider(height: 1, indent: 14, endIndent: 14),
                         _HistoryTile(
                           entry: entry,
-                          onTap: _busy ? null : () => _query([entry.orderSn]),
-                          onDelete: _busy ? null : () => _delete(entry.orderSn),
+                          onTap: _loading
+                              ? null
+                              : () => _query([entry.orderSn]),
+                          onDelete: _loading
+                              ? null
+                              : () => _delete(entry.orderSn),
                         ),
                       ],
                     ],

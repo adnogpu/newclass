@@ -2,7 +2,7 @@ import '../models/course.dart';
 import '../models/schedule_data.dart';
 import 'schedule_lessons.dart';
 
-bool _overlap(Course a, Course b) {
+bool scheduleCoursesOverlap(Course a, Course b) {
   if (a.day != b.day) return false;
   if (a.sections.any(b.sections.contains)) return true;
   final first = lessonTime(a.timeRange), second = lessonTime(b.timeRange);
@@ -15,11 +15,18 @@ bool _overlap(Course a, Course b) {
 /// Compare occurrences after applying all edits. A move into another week
 /// can collide even with a second meeting of the same series.
 List<String> newScheduleConflicts(ScheduleData? before, ScheduleData after) {
+  // A makeup and its source can occur in the same week, even on multiple days.
+  (String, int?, int, DateTime?) occurrence(Course c, int week) => (
+    c.editId,
+    c.movedFromWeek ?? (c.makeupFrom == null ? week : null),
+    c.day,
+    c.makeupFrom,
+  );
   final result = <(String, String, int), List<int>>{};
   for (var week = 1; week <= after.maxWeek; week++) {
     final old = {
       for (final c in before?.coursesFor(week: week) ?? const <Course>[])
-        if (!lessonCancelled(c)) (c.editId, c.movedFromWeek ?? week): c,
+        if (!lessonCancelled(c)) occurrence(c, week): c,
     };
     final courses = after
         .coursesFor(week: week)
@@ -29,12 +36,12 @@ List<String> newScheduleConflicts(ScheduleData? before, ScheduleData after) {
       final a = courses[i];
       for (var j = i + 1; j < courses.length; j++) {
         final b = courses[j];
-        if (!_overlap(a, b)) continue;
-        final x = old[(a.editId, a.movedFromWeek ?? week)];
-        final y = old[(b.editId, b.movedFromWeek ?? week)];
+        if (!scheduleCoursesOverlap(a, b)) continue;
+        final x = old[occurrence(a, week)];
+        final y = old[occurrence(b, week)];
         if (x != null &&
             y != null &&
-            _overlap(x, y) &&
+            scheduleCoursesOverlap(x, y) &&
             x.day == a.day &&
             x.sections.join(',') == a.sections.join(',') &&
             y.sections.join(',') == b.sections.join(',') &&

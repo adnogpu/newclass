@@ -56,7 +56,6 @@ class _MainShellState extends State<_MainShell>
     _currentTab = widget.destination.value.main;
     _rememberDestination();
     widget.destination.addListener(_rememberDestination);
-    StartupPermissions.requestOnce();
   }
 
   @override
@@ -84,6 +83,7 @@ class _MainShellState extends State<_MainShell>
   }
 
   void _select(_MainTab tab) {
+    if (tab != _currentTab) unawaited(AppHaptics.tap());
     FocusManager.instance.primaryFocus?.unfocus();
     widget.destination.value = (
       main: tab,
@@ -100,6 +100,8 @@ class _MainShellState extends State<_MainShell>
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= 840;
+    final extended = width >= 1100;
+    final railLabelWidth = MediaQuery.textScalerOf(context).scale(14) * 4;
     return ValueListenableBuilder<_Destination>(
       valueListenable: widget.destination,
       builder: (context, destination, _) {
@@ -112,11 +114,14 @@ class _MainShellState extends State<_MainShell>
                   SafeArea(
                     right: false,
                     child: NavigationRail(
-                      extended: width >= 1100,
-                      labelType: width >= 1100
+                      extended: extended,
+                      labelType: extended
                           ? NavigationRailLabelType.none
                           : NavigationRailLabelType.all,
-                      minExtendedWidth: 184,
+                      minExtendedWidth: (railLabelWidth + 92).clamp(
+                        184.0,
+                        width / 3,
+                      ),
                       scrollable: true,
                       selectedIndex: tab.index,
                       onDestinationSelected: (index) =>
@@ -166,7 +171,9 @@ class _MainShellState extends State<_MainShell>
                       sizing: StackFit.expand,
                       children: [
                         _limit(
-                          _scheduleTab == _MainTab.week ? 1160 : 680,
+                          _scheduleTab == _MainTab.week || width >= 740
+                              ? 1160
+                              : 680,
                           ScheduleScreen(
                             showToday: _scheduleTab == _MainTab.today,
                             active: tab == _MainTab.today,
@@ -235,17 +242,23 @@ class _MainShellState extends State<_MainShell>
               SizedBox(
                 height: 30,
                 child: Center(
-                  child: Icon(
-                    selected ? destination.active : destination.icon,
-                    size: 22,
-                    color: foreground,
+                  child: AnimatedScale(
+                    scale: selected ? 1.08 : 1,
+                    duration: _reduceMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
+                    child: Icon(
+                      selected ? destination.active : destination.icon,
+                      size: 22,
+                      color: foreground,
+                    ),
                   ),
                 ),
               ),
               const SizedBox(height: 3),
               Text(
                 destination.label,
-                maxLines: 2,
                 textAlign: TextAlign.center,
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: foreground,

@@ -48,6 +48,7 @@ class CalendarStore extends ChangeNotifier {
   static const customKey = 'calendar.custom.v1';
   static const _attemptKey = 'calendar.attempt.v1';
   static const _successKey = 'calendar.success.v1';
+  static const cacheKeys = [cacheKey, _attemptKey, _successKey];
   final Future<String> Function() download;
   final Future<void> Function(List<Map<String, dynamic>>) publish;
   final DateTime Function() clock;
@@ -175,6 +176,30 @@ class CalendarStore extends ChangeNotifier {
     }
     _custom = next;
     await _changed();
+  }
+
+  Future<void> clearCache() async {
+    if (_refreshing != null) throw StateError('校历正在刷新');
+    await (_refreshing = _clearFeed().whenComplete(() => _refreshing = null));
+  }
+
+  Future<void> _clearFeed() async {
+    await _loading;
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in cacheKeys) {
+      if (!await prefs.remove(key)) throw StateError('校历缓存清理失败');
+    }
+    years
+      ..clear()
+      ..[2026] = CalendarYear.read(builtInYear);
+    updated = null;
+    failed = false;
+    // Republish the built-in calendar together with personal countdowns.
+    if (_loaded) {
+      await _changed();
+    } else {
+      await load();
+    }
   }
 
   Future<void> refresh({bool force = false}) =>

@@ -1,15 +1,22 @@
+import 'dart:convert';
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/schedule/today_agenda.dart';
 
 enum CatScene {
   bag('背书包去上课'),
-  reading('认真看书'),
+  reading('上课中 · 认真听讲'),
   desk('趴桌等下课'),
+  study('自习中 · 记笔记'),
+  stretch('早起伸懒腰'),
+  wave('举爪打招呼'),
+  play('扑毛线球'),
   asleep('打个盹'),
   meal('抱饭盒'),
   battery('电量告急'),
-  night('戴睡帽'),
+  night('戴睡帽睡觉'),
   vacation('墨镜度假');
 
   const CatScene(this.label);
@@ -24,13 +31,15 @@ enum CatScene {
     if (lesson?.status == LessonStatus.active) {
       return lesson!.minutesLeft! <= 10 ? desk : reading;
     }
-    if (lesson != null &&
-        (lesson.minutesLeft! <= 60 || (now.hour >= 6 && now.hour < 12))) {
-      return bag;
-    }
+    if (lesson != null && lesson.minutesLeft! <= 60) return bag;
     if (now.hour >= 21 || now.hour < 6) return night;
     if (vacation && lesson == null) return CatScene.vacation;
-    return lesson == null ? asleep : bag;
+    return switch (now.hour) {
+      6 || 7 => stretch,
+      11 || 12 || 17 || 18 => meal,
+      14 || 15 || 16 || 19 || 20 => study,
+      _ => asleep,
+    };
   }
 }
 
@@ -38,7 +47,9 @@ enum CatRole {
   ginger('橘子', 0, Color(0xffffb14d), Color(0xffdd682a)),
   silver('银渐层', 3, Color(0xffc4d3e2), Color(0xff74889e)),
   calico('三花', 7, Color(0xfffff5dc), Color(0xffdd8035)),
-  cocoa('暹罗', 15, Color(0xffe4b78f), Color(0xff815342));
+  cocoa('暹罗', 15, Color(0xffe4b78f), Color(0xff815342)),
+  snow('雪团', 25, Color(0xfffff9f1), Color(0xffb0c2d5)),
+  peach('蜜桃橘', 40, Color(0xffffba91), Color(0xffd56b68));
 
   const CatRole(this.label, this.cost, this.coat, this.mark);
   final String label;
@@ -50,6 +61,7 @@ enum CatRole {
 enum CatWeather {
   umbrella('撑起小伞'),
   fan('摇扇纳凉'),
+  sun('晒太阳'),
   scarf('围上围巾');
 
   const CatWeather(this.label);
@@ -58,6 +70,8 @@ enum CatWeather {
 
 enum CatFestival {
   ribbon('节日蝴蝶结'),
+  lantern('新年小灯笼'),
+  flower('教师节小花'),
   moon('中秋玉兔耳饰'),
   leaf('端午粽子发夹');
 
@@ -120,6 +134,54 @@ class CampusCat extends StatelessWidget {
       ),
     );
   }
+}
+
+// Both launchers can change poses offline without starting a Flutter engine.
+// Keep only one coat's small PNGs in memory, independent of the account.
+const widgetCatScenes = [
+  CatScene.bag,
+  CatScene.reading,
+  CatScene.desk,
+  CatScene.study,
+  CatScene.stretch,
+  CatScene.asleep,
+  CatScene.meal,
+  CatScene.night,
+  CatScene.vacation,
+];
+CatRole? _cachedRole;
+Map<String, String>? _cachedArt;
+
+Future<Map<String, String>> widgetCatArt(CatRole role) async {
+  if (_cachedRole == role && _cachedArt != null) return _cachedArt!;
+  final art = <String, String>{};
+  const size = 144;
+  for (final scene in widgetCatScenes) {
+    final recorder = ui.PictureRecorder();
+    _CatArt(
+      scene,
+      role,
+      null,
+      null,
+      false,
+    ).paint(Canvas(recorder), const Size.square(144));
+    final picture = recorder.endRecording();
+    ui.Image? image;
+    try {
+      image = await picture.toImage(size, size);
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (bytes != null) {
+        art[scene.name] = base64Encode(
+          bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
+        );
+      }
+    } finally {
+      image?.dispose();
+      picture.dispose();
+    }
+  }
+  _cachedRole = role;
+  return _cachedArt = Map.unmodifiable(art);
 }
 
 class _CatArt extends CustomPainter {
@@ -235,6 +297,11 @@ class _CatArt extends CustomPainter {
     canvas.save();
     if (sleepy) canvas.translate(0, 12);
     if (scene == CatScene.bag) canvas.translate(6, 0);
+    if (scene == CatScene.stretch || scene == CatScene.play) {
+      canvas.translate(50, 50);
+      canvas.rotate(scene == CatScene.stretch ? -.12 : .15);
+      canvas.translate(-50, -50);
+    }
     draw(
       Path()
         ..moveTo(17, 37)
@@ -340,6 +407,17 @@ class _CatArt extends CustomPainter {
       oval(89, 19, 12, 12, cream, 2);
     }
     switch (festival) {
+      case CatFestival.lantern:
+        box(23, 7, 13, 22, gold, 3);
+        oval(29, 17, 24, 17, red, 2);
+        oval(29, 17, 9, 16, gold, 1);
+      case CatFestival.flower:
+        for (final x in [23.0, 34.0]) {
+          for (final y in [14.0, 25.0]) {
+            oval(x, y, 14, 14, red, 1.5);
+          }
+        }
+        oval(28.5, 19.5, 12, 12, gold, 2);
       case CatFestival.ribbon:
         draw(
           Path()
@@ -411,6 +489,49 @@ class _CatArt extends CustomPainter {
             ..lineTo(50, 89),
           null,
         );
+      case CatScene.study:
+        box(20, 65, 58, 25, cream, 3);
+        for (final y in [72.0, 78.0, 84.0]) {
+          box(30, y, 18, 1, blue, 1);
+        }
+        draw(
+          Path()
+            ..moveTo(52, 84)
+            ..lineTo(56, 73)
+            ..lineTo(77, 56)
+            ..lineTo(84, 63)
+            ..lineTo(63, 81)
+            ..close(),
+          gold,
+          2,
+        );
+        oval(55, 81, 4, 4, ink);
+      case CatScene.play:
+        draw(
+          Path()
+            ..moveTo(5, 89)
+            ..cubicTo(25, 68, 31, 104, 47, 82),
+          null,
+          2,
+        );
+        oval(50, 79, 31, 31, red, 2);
+        for (final y in [69.0, 76.0, 83.0]) {
+          draw(
+            Path()
+              ..moveTo(39, y)
+              ..relativeQuadraticBezierTo(10, -3, 21, 6),
+            null,
+            1.5,
+          );
+        }
+      case CatScene.wave || CatScene.stretch:
+        for (final x in [if (scene == CatScene.stretch) 13.0, 87.0]) {
+          oval(x, 51, 20, 28, cream, 2.5);
+          oval(x, 55, 11, 9, red);
+          for (final dx in [-5.0, 0.0, 5.0]) {
+            oval(x + dx, dx == 0 ? 43 : 46, 4, 5, red);
+          }
+        }
       case CatScene.meal:
         box(24, 65, 52, 23, rust);
         box(21, 61, 58, 9, cream);
@@ -436,6 +557,19 @@ class _CatArt extends CustomPainter {
         box(43, 63, 14, 18, cream);
     }
     switch (weather) {
+      case CatWeather.sun:
+        oval(11, 18, 14, 14, gold, 1.5);
+        for (final sign in [-1.0, 1.0]) {
+          draw(
+            Path()
+              ..moveTo(11, 18 + 10 * sign)
+              ..relativeLineTo(0, 4 * sign)
+              ..moveTo(11 + sign * 7, 10)
+              ..relativeLineTo(sign * 2, -3),
+            null,
+            2,
+          );
+        }
       case CatWeather.scarf:
         final y = sleepy ? 73.0 : 61.0;
         box(61, y, 13, 21, red, 4);
@@ -477,6 +611,8 @@ class _CatArt extends CustomPainter {
       CatScene.meal,
       CatScene.battery,
       CatScene.reading,
+      CatScene.study,
+      CatScene.play,
     ].contains(scene);
     final shift = holding ? 26.0 : 15.0;
     for (final x in [50 - shift, 50 + shift]) {

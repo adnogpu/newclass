@@ -21,7 +21,7 @@ host.build_phases.move_from(host.build_phases.length - 1, 0)
 
 version = File.read('../pubspec.yaml').match(/^version: (\d+\.\d+\.\d+)\+(\d+)$/)
 {
-  'WidgetExtension' => %w[Shared/IOSGroup.swift Shared/CourseActivity.swift],
+  'WidgetExtension' => %w[Shared/IOSGroup.swift Shared/CampusModels.swift],
   'ShareExtension' => %w[Shared/IOSGroup.swift]
 }.each do |name, shared|
   target = project.new_target(:app_extension, name, :ios, '15.0')

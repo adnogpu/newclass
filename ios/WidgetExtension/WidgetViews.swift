@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import WidgetKit
 
 struct CampusCard: View {
@@ -11,7 +12,7 @@ struct CampusCard: View {
     private var now: Date { entry.date }
     private var accent: Color {
         switch kind {
-        case .power, .countdown: return .orange
+        case .power, .countdown, .cat: return .orange
         case .weather, .week: return .blue
         case .tasks, .nextClass: return .indigo
         default: return .teal
@@ -41,7 +42,7 @@ struct CampusCard: View {
                         let week = schedule.week(on: now)
                         Text(week > 0 && week <= schedule.maxWeek ? "第 \(week) 周" : "非教学周")
                     } else {
-                        Text(CampusClock.monthDay(now))
+                        Text("显示 \(CampusClock.monthDay(now)) \(CampusClock.time(now))")
                     }
                 }
             }
@@ -54,9 +55,14 @@ struct CampusCard: View {
             case .week: week
             case .power: power
             case .weather: weather
+            case .cat: cat
             case .combined: combined
             case .tasks: planner(tasks: true)
             case .countdown: planner(tasks: false)
+            }
+            if kind != .cat, let stamp = data.schedule?.dataDate {
+                Text("课表数据 \(CampusClock.monthDay(stamp)) \(CampusClock.time(stamp))")
+                    .font(.caption2).foregroundColor(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
         }
@@ -90,11 +96,13 @@ struct CampusCard: View {
                 ForEach(Array(list.prefix(limit).indices), id: \.self) { i in
                     lessonRow(list[i], tomorrow: tomorrow)
                 }
-                if let first = list.first, let start = first.start, let end = first.end {
+                if let boundary = list.first?.countdown(at: now, renderedAt: Date()) {
                     HStack(spacing: 4) {
-                        Text(start > now ? "距上课" : "距下课")
-                        Text(start > now ? start : end, style: .timer).monospacedDigit().lineLimit(1)
-                    }.foregroundColor(accent)
+                        Text(boundary.label).layoutPriority(1)
+                        if #available(iOSApplicationExtension 16.0, *), let interval = boundary.interval {
+                            Text(timerInterval: interval, pauseTime: interval.upperBound, countsDown: true)
+                        }
+                    }.monospacedDigit().lineLimit(1).foregroundColor(accent)
                 }
             }
         } else {
@@ -146,6 +154,48 @@ struct CampusCard: View {
             empty("打开应用查询寝室电量")
         }
         if data.powerError { Text("电量查询失败").foregroundColor(.orange) }
+    }
+
+    @ViewBuilder private var cat: some View {
+        if let value = data.cat, value.state == "ready" {
+            let pose = value.scene(at: now, schedule: data.schedule)
+            let decorations = value.decorations(at: now, weather: data.weather)
+            let title = "\(value.nickname ?? "小橘") · Lv.\(value.level ?? 1)"
+            let scene = value.labels?[pose] ?? "陪你上学"
+            let growth = "\(value.role ?? "橘子") · 小鱼干 × \(value.fish ?? 0)"
+            let picture = Group {
+                if let encoded = value.art?[pose], encoded.count <= 65536,
+                   let bytes = Data(base64Encoded: encoded), let image = UIImage(data: bytes) {
+                    Image(uiImage: image).resizable().scaledToFit()
+                } else {
+                    Image(systemName: "pawprint.fill").resizable().scaledToFit().foregroundColor(accent)
+                }
+            }.accessibilityHidden(true)
+            if small {
+                VStack(spacing: 2) {
+                    picture
+                    Text(title).bold()
+                    Text(scene)
+                    Text(decorations.isEmpty ? growth : decorations).font(.caption2).foregroundColor(.secondary)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).lineLimit(1)
+            } else {
+                HStack(spacing: 12) {
+                    picture.frame(maxWidth: 100)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title).font(.headline)
+                        Text(scene)
+                        if !decorations.isEmpty { Text(decorations).foregroundColor(accent) }
+                        Text(growth).foregroundColor(.secondary)
+                    }.lineLimit(1)
+                }.frame(maxHeight: .infinity)
+            }
+        } else if data.preview {
+            Image(systemName: "pawprint.fill").font(.largeTitle).foregroundColor(accent)
+            Text("小橘 · Lv.2").bold()
+            Text("自习中 · 记笔记")
+        } else {
+            empty(data.cat?.state == "disabled" ? "养成已关闭，点按打开猫咪小屋" : "点按打开猫咪小屋")
+        }
     }
 
     @ViewBuilder private var weather: some View {

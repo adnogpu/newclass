@@ -13,7 +13,6 @@ import '../schedule/home_layout.dart';
 enum BackupItem {
   appearance('主题、首页布局与背景调节'),
   preferences('课表显示与作息'),
-  reminders('静音提醒与早晚简报'),
   widgets('桌面组件默认设置'),
   cat('猫咪昵称与开关'),
   updates('自动更新检查与下载线路');
@@ -78,7 +77,11 @@ final class BackupData {
         _check(password.trim().isNotEmpty);
       }
       final items = <BackupItem>{};
-      for (final entry in (root['items'] as _Json).entries) {
+      final settings = root['items'] as _Json;
+      _check(settings.isNotEmpty);
+      // Older v1 codes can include retired settings. Never re-export them.
+      settings.remove('reminders');
+      for (final entry in settings.entries) {
         final item = BackupItem.values.byName(entry.key);
         final value = entry.value as _Json;
         switch (item) {
@@ -86,9 +89,6 @@ final class BackupData {
             _appearance(value);
           case BackupItem.preferences:
             _preferences(value);
-          case BackupItem.reminders:
-            _fields(value, _reminderFields);
-            reminderOptions(value);
           case BackupItem.widgets:
             _widgets(value);
           case BackupItem.cat:
@@ -102,7 +102,6 @@ final class BackupData {
         }
         items.add(item);
       }
-      _check(items.isNotEmpty);
       return BackupData._(
         jsonEncode(root),
         Set.unmodifiable(items),
@@ -113,40 +112,6 @@ final class BackupData {
       // Parser errors can contain the original document, including credentials.
       throw _invalid;
     }
-  }
-
-  static const _reminderFlags = {
-    'course',
-    'power',
-    'forecast',
-    'live',
-    'changes',
-    'morningBriefing',
-    'eveningBriefing',
-  };
-  static const _reminderFields = {
-    ..._reminderFlags,
-    'minutes',
-    'thresholds',
-    'morningMinute',
-    'eveningMinute',
-  };
-
-  /// Native state also includes permissions, channel status and pickup settings.
-  static Map<String, dynamic> reminderOptions(Map<String, dynamic> state) {
-    if (state.isEmpty) throw const BackupError('无法读取提醒偏好，请重试或取消选择该项');
-    _check(_reminderFlags.every((key) => state[key] is bool));
-    _range(state['minutes'], 1, 1440);
-    _range(state['morningMinute'], 0, 1439);
-    _range(state['eveningMinute'], 0, 1439);
-    final thresholds = state['thresholds'] as List;
-    _check(thresholds.isNotEmpty);
-    var maximum = 2147483647;
-    for (final n in thresholds) {
-      _range(n, 1, maximum);
-      maximum = (n as int) - 1;
-    }
-    return {for (final key in _reminderFields) key: state[key]};
   }
 }
 

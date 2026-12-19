@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show Random;
 
 import 'package:campus_bridge/campus_bridge.dart';
 import 'package:crypto/crypto.dart';
@@ -9,7 +10,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/electricity_balance.dart';
 import '../models/electricity_history.dart';
 import '../models/room_ref.dart';
-import '../reminders.dart';
 import '../schedule/schedule_archive.dart';
 import '../schedule/schedule_changes.dart';
 import '../schedule/schedule_conflicts.dart';
@@ -79,6 +79,38 @@ class SecureCredentialStore implements CredentialStore {
   }
 }
 
+class RefreshLease {
+  const RefreshLease._(this.key, this.token, this.revision);
+  final String key;
+  final String token;
+  final int revision;
+}
+
+/// A confirmation applies only to the exact school snapshots that were shown.
+class ScheduleReviewRequired implements Exception {
+  ScheduleReviewRequired._(this.previous, this.incoming, this.revision)
+    : _baseline = jsonEncode(previous.toJson()),
+      _candidate = jsonEncode(incoming.toJson());
+
+  final ScheduleData previous;
+  final ScheduleData incoming;
+  final int revision;
+  final String _baseline;
+  final String _candidate;
+
+  static bool needed(ScheduleData previous, ScheduleData incoming) {
+    if (previous.courses.isEmpty) return false;
+    if (incoming.courses.isEmpty) return true;
+    // The portal may truncate either entire rows or the weeks in each row.
+    int lessons(ScheduleData data) => data.courses.fold(
+      0,
+      (count, c) => count + (c.weeks.isEmpty ? 20 : c.weeks.length),
+    );
+    return incoming.courses.length * 2 <= previous.courses.length ||
+        lessons(incoming) * 2 <= lessons(previous);
+  }
+}
+
 class SettingsStore extends ChangeNotifier {
   SettingsStore(this._prefs, this._credentials, {this.widgets});
 
@@ -140,6 +172,68 @@ class SettingsStore extends ChangeNotifier {
     await _prefs.reload();
     return action();
   });
+
+  static const _powerLease = 'refresh.power';
+  static const _scheduleLease = 'refresh.schedule';
+  static const _leaseLifetime = Duration(minutes: 5);
+
+  // Claim under the native cross-engine lock. Neither HTTP nor a confirmation
+  // dialog holds that lock. A dead engine's claim can be replaced after expiry.
+  Future<RefreshLease?> claimRefresh({
+    required bool schedule,
+    required int expectedRevision,
+    DateTime? dailyAt,
+  }) {
+    final number = roomNo;
+    final room = ElectricityHistory.keyFor(resolvedRoom);
+    return _write(() async {
+      if (!_current || revision != expectedRevision) return null;
+      if (!schedule &&
+          (number != readRoomNo(_prefs) ||
+              room != ElectricityHistory.keyFor(readCachedRoom(_prefs)))) {
+        return null;
+      }
+      if (dailyAt != null &&
+          !scheduleAutoSyncDue(
+            now: dailyAt,
+            fetchedAt: _readOriginal()?.fetchedAt,
+            lastAttempt: scheduleAutoSyncAttempt,
+          )) {
+        return null;
+      }
+      final key = schedule ? _scheduleLease : _powerLease;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final old = _object(key);
+      final start = old['start'];
+      if (old['revision'] == revision && start is int &&
+          start <= now && now - start < _leaseLifetime.inMilliseconds) {
+        return null;
+      }
+      final token = jsonEncode({
+        'revision': revision,
+        'start': now,
+        'id': Random.secure().nextInt(1 << 30),
+      });
+      if (!await _prefs.setString(key, token)) return null;
+      return RefreshLease._(key, token, revision);
+    });
+  }
+
+  bool _owns(RefreshLease lease) => _current &&
+      revision == lease.revision && _prefs.get(lease.key) == lease.token;
+
+  Future<bool> ownsRefresh(RefreshLease lease) => _write(() async => _owns(lease));
+
+  Future<void> releaseRefresh(RefreshLease lease) => _write(() async {
+    if (_prefs.get(lease.key) == lease.token) await _prefs.remove(lease.key);
+  });
+
+  Future<void> reportRefreshError(RefreshLease lease, WidgetPublisher publisher) =>
+      _write(() async {
+        if (_owns(lease)) {
+          await publisher.setError(schedule: lease.key == _scheduleLease, failed: true);
+        }
+      });
 
   String get _accountHash => sha256.convert(utf8.encode(account)).toString();
   ScheduleData? _readOriginal() => readSchedule(_prefs, owner: _accountHash);
@@ -271,7 +365,7 @@ class SettingsStore extends ChangeNotifier {
     fetchedAt: DateTime.fromMillisecondsSinceEpoch(0),
   );
 
-  void _mergeSchedule() {
+  void _mergeSchedule({DateTime? startOverride}) {
     edits = const ScheduleEdits();
     _scheduleSource = (_accountHash, _prefs.get(scheduleKey), scheduleEditsKey);
     final raw = _editsSource = _prefs.get(scheduleEditsKey);
@@ -283,15 +377,14 @@ class SettingsStore extends ChangeNotifier {
       }
     }
     final base = originalSchedule ?? (edits.isEmpty ? null : _emptyTerm());
-    schedule = base == null
-        ? null
-        : schedulePreferences.apply(edits.apply(base));
     semesterStart = readSemesterStart(_prefs);
     final term = _prefs.getString(semesterStartForKey);
     if (base != null &&
         (semesterStart == null || (term != base.semester && term != ''))) {
       semesterStart = SemesterCalendar.defaultStart(base.semester);
     }
+    if (startOverride != null) semesterStart = startOverride;
+    schedule = base == null ? null : _effectiveSchedule(base, edits);
   }
 
   void _loadElectricity() {
@@ -326,10 +419,14 @@ class SettingsStore extends ChangeNotifier {
     );
   }
 
-  List<String> conflictsFor(ScheduleEdits value) => newScheduleConflicts(
-    schedule,
-    schedulePreferences.apply(value.apply(originalSchedule ?? _emptyTerm())),
-  );
+  ScheduleData _effectiveSchedule(ScheduleData base, ScheduleEdits value) =>
+      schedulePreferences.apply(value.apply(base, semesterStart: semesterStart));
+
+  ScheduleData previewEdits(ScheduleEdits value) =>
+      _effectiveSchedule(originalSchedule ?? _emptyTerm(), value);
+
+  List<String> conflictsFor(ScheduleEdits value) =>
+      newScheduleConflicts(schedule, previewEdits(value));
 
   Future<void> saveEdits(ScheduleEdits value) => _saveEdits(value, undo: false);
 
@@ -346,11 +443,21 @@ class SettingsStore extends ChangeNotifier {
           key != scheduleEditsKey ||
           previous != edits ||
           _prefs.get(key) != _editsSource ||
+          ((previous.adjustments.isNotEmpty || value.adjustments.isNotEmpty) &&
+              semesterStart != readSemesterStart(_prefs)) ||
           _preferencesSource != _prefs.get(schedulePreferencesKey) ||
           latest?.semester != originalSchedule?.semester ||
           latest?.fetchedAt != originalSchedule?.fetchedAt ||
           (undo && (_undo.isEmpty || _undo.last != value))) {
         throw StateError('账号或课表已变化');
+      }
+      if (!undo && value.adjustments != previous.adjustments) {
+        for (final rule in value.adjustments.values) {
+          if (rule != previous.adjustments[rule.target] &&
+              (schedule == null || !rule.inTerm(editingSemesterStart, maxWeek))) {
+            throw ArgumentError('调休日期须在当前学期内');
+          }
+        }
       }
       if (value.isEmpty) {
         await _prefs.remove(key);
@@ -463,8 +570,15 @@ class SettingsStore extends ChangeNotifier {
     RoomRef room, {
     RoomRef? expected,
     bool selected = true,
+    RefreshLease? lease,
+    int? expectedRevision,
   }) => _write(() async {
-    if (room.roomNo != readRoomNo(_prefs)) return false;
+    if (!_current ||
+        (expectedRevision != null && revision != expectedRevision) ||
+        (lease != null && !_owns(lease)) ||
+        room.roomNo != readRoomNo(_prefs)) {
+      return false;
+    }
     final old = ElectricityHistory.keyFor(readCachedRoom(_prefs));
     if (!selected &&
         old != ElectricityHistory.keyFor(expected) &&
@@ -472,7 +586,9 @@ class SettingsStore extends ChangeNotifier {
       return false;
     }
     if (old != null && old != ElectricityHistory.keyFor(room)) {
-      await _clearRoomCache();
+      await _clearRoomCache(keepLease: lease != null);
+    } else if (old != ElectricityHistory.keyFor(room) && lease == null) {
+      await _prefs.remove(_powerLease);
     }
     resolvedRoom = room;
     await writeCachedRoom(_prefs, room);
@@ -484,7 +600,9 @@ class SettingsStore extends ChangeNotifier {
     ElectricityBalance value, {
     DateTime? requestedAt,
     WidgetPublisher? publisher,
+    RefreshLease? lease,
   }) => _write(() async {
+    if (!_current || (lease != null && !_owns(lease))) return false;
     final room = value.room;
     final started = (requestedAt ?? value.fetchedAt).microsecondsSinceEpoch;
     final reading = double.tryParse(value.degree.trim());
@@ -510,7 +628,6 @@ class SettingsStore extends ChangeNotifier {
     final target = publisher ?? widgets;
     await target?.setError(schedule: false, failed: false);
     await target?.publishElectricity(value);
-    if (target?.enabled == true) await Reminders.onPower(value, history);
     notifyListeners();
     return true;
   });
@@ -520,15 +637,31 @@ class SettingsStore extends ChangeNotifier {
     int? expectedRevision,
     String? cookies,
     WidgetPublisher? publisher,
+    RefreshLease? lease,
+    ScheduleReviewRequired? confirmation,
   }) => _write(() async {
     if (!_current ||
+        (lease != null && !_owns(lease)) ||
         (expectedRevision != null && expectedRevision != _revision)) {
-      throw StateError('教务账号已更改');
+      throw StateError('教务账号或同步请求已更改');
     }
     final latest = _readOriginal();
+    if (confirmation != null &&
+        (revision != confirmation.revision ||
+            jsonEncode(latest?.toJson()) != confirmation._baseline ||
+            jsonEncode(value.toJson()) != confirmation._candidate)) {
+      throw StateError('课表已变化，请重新同步');
+    }
     if (latest != null && latest.fetchedAt.isAfter(value.fetchedAt)) return;
+    if (confirmation == null && latest != null &&
+        ScheduleReviewRequired.needed(latest, value)) {
+      throw ScheduleReviewRequired._(latest, value, revision);
+    }
     final changes = scheduleChanges(account.isEmpty ? null : latest, value);
-    if (cookies != null) await _credentials.saveScheduleCookies(cookies);
+    if (cookies != null) {
+      await _credentials.saveScheduleCookies(cookies);
+      if (passwordRejected) await _prefs.remove(_rejectedRevision);
+    }
     final switching = latest?.semester != value.semester;
     if (switching && (latest != null || _localTerm != value.semester)) {
       await _archiveCurrent();
@@ -581,9 +714,6 @@ class SettingsStore extends ChangeNotifier {
     if (switching) _loadArchives();
     await _persistTerm();
     final target = publisher ?? widgets;
-    if (changes.isNotEmpty && target?.enabled == true) {
-      await Reminders.changes(changes.length);
-    }
     await target?.setError(schedule: true, failed: false);
     await target?.publishSchedule(
       schedule: schedule,
@@ -594,8 +724,7 @@ class SettingsStore extends ChangeNotifier {
 
   Future<void> setSemesterStart(DateTime date) => _write(() async {
     originalSchedule = _readOriginal();
-    _mergeSchedule();
-    semesterStart = SemesterCalendar.mondayOf(date);
+    _mergeSchedule(startOverride: SemesterCalendar.mondayOf(date));
     await _persistTerm();
     await _publishSchedule();
     notifyListeners();
@@ -679,8 +808,18 @@ class SettingsStore extends ChangeNotifier {
   DateTime? get scheduleAutoSyncAttempt =>
       DateTime.tryParse(_prefs.getString(scheduleAutoSyncAttemptKey) ?? '');
 
-  Future<void> markScheduleAutoSyncAttempt(DateTime value) =>
-      _prefs.setString(scheduleAutoSyncAttemptKey, value.toIso8601String());
+  Future<bool> markScheduleAutoSyncAttempt(DateTime value, {RefreshLease? lease}) =>
+      _write(() async {
+        if (!_current || (lease != null && !_owns(lease))) return false;
+        return _prefs.setString(scheduleAutoSyncAttemptKey, value.toIso8601String());
+      });
+
+  static const _rejectedRevision = 'refresh.rejected_revision';
+  bool get passwordRejected => _prefs.get(_rejectedRevision) == revision;
+
+  Future<void> markPasswordRejected(RefreshLease lease) => _write(() async {
+    if (_owns(lease)) await _prefs.setInt(_rejectedRevision, revision);
+  });
 
   Future<void> releasePausedAttempt(DateTime started, int revision) =>
       _write(() async {
@@ -726,13 +865,13 @@ class SettingsStore extends ChangeNotifier {
     });
   }
 
-  Future<void> _clearRoomCache() async {
+  Future<void> _clearRoomCache({bool keepLease = false}) async {
+    if (!keepLease) await _prefs.remove(_powerLease);
     resolvedRoom = null;
     balance = null;
     electricityHistory = const ElectricityHistory();
     await _prefs.remove(_historyKey);
     await _prefs.remove(_powerRequest);
-    if (widgets?.enabled == true) await Reminders.clearPower();
     await widgets?.setError(schedule: false, failed: false);
     await widgets?.publishElectricity(null);
     await _prefs.remove(roomRefKey);
@@ -750,7 +889,6 @@ class SettingsStore extends ChangeNotifier {
     semesterStart = null;
     await _prefs.remove(semesterStartKey);
     await _prefs.remove(semesterStartForKey);
-    if (widgets?.enabled == true) await Reminders.reset();
     await widgets?.setError(schedule: true, failed: false);
     await _publishSchedule();
     await _prefs.remove(scheduleKey);

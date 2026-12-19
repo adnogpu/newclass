@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'package:flutter/services.dart';
 
-import '../reminders.dart';
 import 'ios_widgets.dart';
 import 'widget_bridge.dart';
 
@@ -45,5 +44,4 @@ Future<void> _publish(
   } on MissingPluginException {
     return;
   }
-  if (provider == _tasks) await Reminders.refreshTasks();
 }

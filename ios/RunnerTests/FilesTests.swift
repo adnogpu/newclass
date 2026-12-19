@@ -60,6 +60,17 @@ final class FilesTests: XCTestCase {
     XCTAssertThrowsError(try store.attach(sample(), document: false))
   }
 
+  func testDiagnosticTextExport() throws {
+    let name = "newclass-diagnostics.txt"
+    let bytes = Data("newclass 诊断报告\n系统调度 RUNNING".utf8)
+    let url = try IOSFileStore.prepareExport(name, data: bytes)
+    defer { try? fm.removeItem(at: url.deletingLastPathComponent()) }
+    XCTAssertEqual(try Data(contentsOf: url), bytes)
+    XCTAssertThrowsError(try IOSFileStore.prepareExport("other.txt", data: bytes))
+    XCTAssertThrowsError(try IOSFileStore.prepareExport(name, data: sample()))
+    XCTAssertThrowsError(try IOSFileStore.prepareExport(name, data: bytes + Data(count: 8192)))
+  }
+
   func testPrivateWallpaperAndExportValidation() throws {
     let store = IOSFileStore(support: root)
     let png = sample()

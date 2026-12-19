@@ -79,6 +79,7 @@ Uint8List scheduleCalendar(
         data.semester,
         c.editId.isEmpty ? index : c.editId,
         c.movedFromWeek ?? w,
+        if (c.makeupFrom != null) ...['makeup', _date(date), c.movedFromWeek],
       ]);
       lines.addAll([
         'BEGIN:VEVENT',

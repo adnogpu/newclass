@@ -1,7 +1,6 @@
 package com.adnogpu.newclass.widget
 
 import android.appwidget.AppWidgetManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.res.Configuration
 import android.net.Uri
@@ -62,10 +61,10 @@ internal object PlannerWidgets {
         }.sortedBy { it.at }
     }
 
-    fun update(context: Context, manager: AppWidgetManager, data: Map<String, *>, now: ZonedDateTime): Long? {
-        fun ids(type: Class<*>) = manager.getAppWidgetIds(ComponentName(context, type))
-        val taskIds = ids(TasksWidgetProvider::class.java)
-        val dateIds = ids(CountdownWidgetProvider::class.java)
+    fun update(
+        context: Context, manager: AppWidgetManager, data: Map<String, *>, now: ZonedDateTime,
+        taskIds: IntArray, dateIds: IntArray,
+    ): Long? {
         if (taskIds.isEmpty() && dateIds.isEmpty()) return null
         val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         var refresh = now.toLocalDate().plusDays(1).atStartOfDay(now.zone).toInstant().toEpochMilli()

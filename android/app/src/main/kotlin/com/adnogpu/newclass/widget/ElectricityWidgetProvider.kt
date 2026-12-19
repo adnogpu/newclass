@@ -3,19 +3,18 @@ package com.adnogpu.newclass.widget
 import android.content.Context
 import android.content.Intent
 import androidx.work.Constraints
-import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequest
 import androidx.work.WorkManager
 import dev.fluttercommunity.workmanager.BackgroundWorker
-import dev.fluttercommunity.workmanager.UNIQUE_NAME_KEY
+import dev.fluttercommunity.workmanager.buildTaskInputData
 
 class ElectricityWidgetProvider : CampusWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         if (intent.action == ACTION_REFRESH) {
-            WidgetRenderer.updateAll(context)
+            // The worker publishes the result (or error) through HomeWidget.
             enqueueRefresh(context)
         }
     }
@@ -27,13 +26,9 @@ class ElectricityWidgetProvider : CampusWidgetProvider() {
 
         private fun enqueueRefresh(context: Context) {
             try {
-                val input = Data.Builder()
-                    .putString(
-                        BackgroundWorker.DART_TASK_KEY,
-                        "electricity-refresh",
-                    )
-                    .putString(UNIQUE_NAME_KEY, MANUAL_REFRESH_WORK)
-                    .build()
+                val input = buildTaskInputData(
+                    "electricity-refresh", mapOf("electricityOnly" to true), uniqueName = MANUAL_REFRESH_WORK,
+                )
                 val request = OneTimeWorkRequest.Builder(
                     BackgroundWorker::class.java,
                 )
@@ -46,7 +41,7 @@ class ElectricityWidgetProvider : CampusWidgetProvider() {
                     .build()
                 WorkManager.getInstance(context).enqueueUniqueWork(
                     MANUAL_REFRESH_WORK,
-                    ExistingWorkPolicy.REPLACE,
+                    ExistingWorkPolicy.KEEP,
                     request,
                 )
             } catch (_: Throwable) {

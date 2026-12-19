@@ -109,8 +109,10 @@ object WidgetRenderer {
     // Android's 10-minute alarm window plus a margin for the launcher to redraw.
     private const val CLOCK_WINDOW = 15 * 60_000L
 
-    internal fun fixedClock(target: Long?, now: ZonedDateTime, exact: Boolean): String? {
-        if (target == null || exact || target - now.toInstant().toEpochMilli() > CLOCK_WINDOW) return null
+    internal fun fixedClock(target: Long?, now: ZonedDateTime, exact: Boolean, unsafe: Boolean = false): String? {
+        if (target == null) return null
+        val remaining = target - now.toInstant().toEpochMilli()
+        if (!unsafe && remaining > 0 && (exact || remaining > CLOCK_WINDOW)) return null
         return Instant.ofEpochMilli(target).atZone(now.zone).format(DateTimeFormatter.ofPattern("HH:mm"))
     }
 
@@ -129,77 +131,146 @@ object WidgetRenderer {
         return "$time · 约$distance"
     }
 
-    private data class MinuteTimer(val layout: Int, val target: Long, val ids: IntArray)
+    private data class MinuteTimer(val layout: Int, val target: Long, val ids: IntArray, var text: String?)
     private var minuteTimers = emptyList<MinuteTimer>()
+    private var lastRender: WidgetRefresh? = null
 
-    // Update only the time field, without re-binding course lists or decoding images.
-    internal fun tick(context: Context) {
-        if (minuteTimers.isEmpty()) return
+    // Screen/unlock/resume, TIME_TICK and the backup RTC can all arrive together.
+    internal fun checkLocal(context: Context, checkAge: Boolean = true) {
         val now = ZonedDateTime.now()
+        val wall = now.toInstant().toEpochMilli()
+        val elapsed = SystemClock.elapsedRealtime()
+        val last = lastRender
+        if (last == null || last.due(wall, elapsed, checkAge) ||
+            (checkAge && last.changed(HomeWidgetPlugin.getData(context).all))) return updateAll(context)
+        if (minuteTimers.isEmpty()) return
         val manager = AppWidgetManager.getInstance(context)
         for (timer in minuteTimers) {
             val text = minuteClock(timer.target, now) ?: return updateAll(context)
+            if (timer.text == text) continue
             val views = RemoteViews(context.packageName, timer.layout)
             views.setTextViewText(R.id.widget_schedule_clock, text)
-            manager.partiallyUpdateAppWidget(timer.ids, views)
+            try {
+                manager.partiallyUpdateAppWidget(timer.ids, views)
+                timer.text = text
+            } catch (_: RuntimeException) {
+                // A launcher may have dropped the full view used by partial updates.
+                return updateAll(context)
+            }
         }
+    }
+
+    private fun size(manager: AppWidgetManager, id: Int, landscape: Boolean): Pair<Int, Int> {
+        val options = manager.getAppWidgetOptions(id)
+        val width = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+        val height = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+        return width to height
     }
 
     fun needsWeather(context: Context): Boolean = runCatching {
         val manager = AppWidgetManager.getInstance(context)
         fun ids(type: Class<*>) = manager.getAppWidgetIds(ComponentName(context, type))
+        if (ids(CampusWeatherWidgetProvider::class.java).isNotEmpty()) return@runCatching true
+        val combined = ids(CombinedWidgetProvider::class.java)
+        if (ids(CampusCatWidgetProvider::class.java).isNotEmpty() &&
+            CatWidget(HomeWidgetPlugin.getData(context).getString("campus_cat_v1", null)).ready) return@runCatching true
+        if (combined.isEmpty()) return@runCatching false
         val data = HomeWidgetPlugin.getData(context).all
-        ids(CampusWeatherWidgetProvider::class.java).isNotEmpty() ||
-            ids(CombinedWidgetProvider::class.java).any { WidgetStyle.from(data, it).weather }
+        val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        combined.any {
+            val (width, height) = size(manager, it, landscape)
+            WidgetSize.fromDp(width, height) == WidgetSize.LARGE && WidgetStyle.from(data, it).weather
+        }
     }.getOrDefault(false)
 
+    internal fun providerUpdate(context: Context, ids: IntArray) {
+        val last = lastRender
+        if (last != null && last.covers(ids, HomeWidgetPlugin.getData(context).all,
+                System.currentTimeMillis(), SystemClock.elapsedRealtime())) return
+        updateAll(context)
+    }
+
     internal fun updateAll(context: Context) {
+        val previous = lastRender
+        lastRender = null
+        try {
+            renderAll(context, previous)
+        } catch (error: RuntimeException) {
+            // A rejected RemoteViews must not mark this batch fresh. Let the next
+            // broadcast rebuild from the cache even if it arrives immediately.
+            android.util.Log.w("WidgetRenderer", "Widget refresh failed", error)
+        }
+    }
+
+    private fun renderAll(context: Context, previous: WidgetRefresh?) {
         val manager = AppWidgetManager.getInstance(context)
+        val installed = mutableSetOf<Int>()
         fun ids(provider: Class<*>) = manager.getAppWidgetIds(ComponentName(context, provider))
+            .also { it.toCollection(installed) }
         val schedules = ids(TodayScheduleWidgetProvider::class.java)
         val powers = ids(ElectricityWidgetProvider::class.java)
         val combined = ids(CombinedWidgetProvider::class.java)
         val nextIds = ids(NextClassWidgetProvider::class.java)
         val weeks = ids(WeekScheduleWidgetProvider::class.java)
         val skies = ids(CampusWeatherWidgetProvider::class.java)
-        val data = HomeWidgetPlugin.getData(context).all
+        val cats = ids(CampusCatWidgetProvider::class.java)
+        val prefs = HomeWidgetPlugin.getData(context)
+        val data = prefs.all
         val now = ZonedDateTime.now()
+        val wall = now.toInstant().toEpochMilli()
+        val elapsed = SystemClock.elapsedRealtime()
         minuteTimers = emptyList()
-        val plannerRefresh = PlannerWidgets.update(context, manager, data, now)
-        val hasSchedule = needsClock(schedules.size, combined.size) || nextIds.isNotEmpty() || weeks.isNotEmpty()
-        if (!hasSchedule && powers.isEmpty() && skies.isEmpty()) {
+        val plannerRefresh = PlannerWidgets.update(context, manager, data, now,
+            ids(TasksWidgetProvider::class.java), ids(CountdownWidgetProvider::class.java))
+        val cat = if (cats.isEmpty()) null else CatWidget(data["campus_cat_v1"] as? String)
+        val hasScheduleWidget = needsClock(schedules.size, combined.size) || nextIds.isNotEmpty() || weeks.isNotEmpty()
+        val hasSchedule = hasScheduleWidget || cat?.ready == true
+        if (!hasSchedule && powers.isEmpty() && skies.isEmpty() && cats.isEmpty()) {
             TodayScheduleWidgetProvider.scheduleRefresh(context, plannerRefresh)
+            lastRender = WidgetRefresh(wall, elapsed, plannerRefresh, installed, data)
             return
         }
+        val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val sizes = combined.associateWith { size(manager, it, landscape) }
+        val extras = combined.filter { id ->
+            val (width, height) = sizes.getValue(id)
+            WidgetSize.fromDp(width, height) == WidgetSize.LARGE
+        }.map { WidgetStyle.from(data, it) }
         val schedule = WidgetSnapshot.schedule(if (hasSchedule) data["today_schedule_json"] as? String else null,
-            now, failed = data["schedule_error"] == true)
-        val power = WidgetSnapshot.electricity(data["electricity_json"] as? String, now, data["electricity_error"] == true)
-        val weather = if (skies.isNotEmpty() || combined.any { WidgetStyle.from(data, it).weather })
+            now, failed = data["schedule_error"] == true).copy(rendered = WidgetRefresh.stamp(now))
+        val power = if (powers.isNotEmpty() || combined.isNotEmpty())
+            WidgetSnapshot.electricity(data["electricity_json"] as? String, now, data["electricity_error"] == true)
+            else ElectricitySnapshot()
+        val weather = if (skies.isNotEmpty() || cat?.ready == true || extras.any { it.weather })
             WidgetWeather.from(data["campus_weather_v1"] as? String, now) else null
-        val tasks = if (combined.any { WidgetStyle.from(data, it).tasks })
+        val tasks = if (extras.any { it.tasks })
             PlannerWidgets.rows(data["planner_tasks"] as? String, true, now) else emptyList()
         val seconds = data["widget_countdown_seconds"] == true
-        val elapsedOffset = SystemClock.elapsedRealtime() - System.currentTimeMillis()
-        val boundary = listOfNotNull(schedule.nextRefresh, plannerRefresh, weather?.refreshAt,
-            tasks.firstOrNull { !it.late }?.at).minOrNull()
-        val switch = if (seconds) listOfNotNull(schedule.countdownUntil, schedule.next?.at).map { it - CLOCK_WINDOW }
-            .filter { it > now.toInstant().toEpochMilli() }.minOrNull() else null
+        val elapsedOffset = elapsed - wall
+        val boundary = listOfNotNull(schedule.nextRefresh.takeIf { hasSchedule || power.updated.isNotEmpty() || weather != null },
+            cat?.nextChange(now, schedule), plannerRefresh, weather?.refreshAt, tasks.firstOrNull { !it.late }?.at).minOrNull()
+        // After a clock jump or a missed boundary, avoid a stale launcher base
+        // for this render. The next healthy refresh restores the chosen mode.
+        val unsafe = previous?.unsafeCountdown(wall, elapsed) == true
+        val switch = if (seconds && !unsafe) listOfNotNull(
+            schedule.countdownUntil?.takeIf { needsClock(schedules.size, combined.size) &&
+                (!schedule.showingTomorrow || (schedules + combined).any { WidgetStyle.from(data, it).showTomorrow }) },
+            schedule.next?.at?.takeIf { nextIds.isNotEmpty() },
+        ).map { it - CLOCK_WINDOW }.filter { it > wall }.minOrNull() else null
         val timers = mutableMapOf<Pair<Int, Long>, MutableList<Int>>()
         fun register(layout: Int, id: Int, target: Long?) {
             if (!seconds && target != null) timers.getOrPut(layout to target) { mutableListOf() }.add(id)
         }
         // Only the seconds display needs to know the alarm precision before rendering.
         val exact = seconds && TodayScheduleWidgetProvider.scheduleRefresh(context, boundary, switch)
-        fun clock(target: Long?) = if (seconds) fixedClock(target, now, exact) else minuteClock(target, now)
-        val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        fun clock(target: Long?) = if (seconds) fixedClock(target, now, exact, unsafe) else minuteClock(target, now)
         val themes = mutableMapOf<String?, WidgetTheme>()
-        for (id in schedules + powers + combined + weeks + nextIds + skies) {
+        for (id in schedules + powers + combined + weeks + nextIds + skies + cats) {
             val theme = themes.getOrPut(data[WidgetStyle.key(id)] as? String) { themeFor(context, data, id) }
-            val options = manager.getAppWidgetOptions(id)
-            val width = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
-            val height = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+            val (width, height) = sizes[id] ?: size(manager, id, landscape)
             val views = when (id) {
                 in weeks -> WidgetCards.week(context, id, schedule, theme, width)
+                in cats -> requireNotNull(cat).render(context, theme, height, now, schedule, weather)
                 in skies -> WidgetCards.weather(context, weather, theme, height)
                 in nextIds -> WidgetCards.next(context, schedule, theme, height).apply {
                     val target = schedule.next?.at
@@ -219,10 +290,21 @@ object WidgetRenderer {
             }
             manager.updateAppWidget(id, views)
         }
+        var nextCheck = boundary
         if (!seconds) {
-            minuteTimers = timers.map { (key, ids) -> MinuteTimer(key.first, key.second, ids.toIntArray()) }
-            TodayScheduleWidgetProvider.scheduleRefresh(context, boundary, watchMinutes = minuteTimers.isNotEmpty())
+            minuteTimers = timers.map { (key, ids) ->
+                MinuteTimer(key.first, key.second, ids.toIntArray(), minuteClock(key.second, now))
+            }
+            val changes = minuteTimers.map { WidgetRefresh.hourlyChange(it.target, wall) }
+            val watchMinutes = changes.any { it == null }
+            val hourlyAt = changes.filterNotNull().minOrNull()?.takeIf { !watchMinutes && boundary != null && it < boundary }
+            TodayScheduleWidgetProvider.scheduleRefresh(context, boundary, watchMinutes = watchMinutes, hourlyAt = hourlyAt)
+            nextCheck = hourlyAt ?: boundary
+        } else if (!exact && switch != null && boundary != null && switch < boundary) {
+            nextCheck = switch
         }
+        if (hasScheduleWidget) prefs.edit().putLong(WidgetRefresh.RENDERED_AT, wall).apply()
+        lastRender = WidgetRefresh(wall, elapsed, nextCheck, installed, data)
     }
 
     private fun renderPanels(
@@ -347,7 +429,13 @@ object WidgetRenderer {
             snapshot.todays.isEmpty() -> R.string.widget_schedule_empty
             else -> R.string.widget_schedule_ended
         }))
-        val status = status(context, snapshot.updated, snapshot.failed, R.string.widget_schedule_updated)
+        val source = when {
+            snapshot.failed && snapshot.updated.isNotEmpty() -> "同步失败 · ${snapshot.updated} 缓存"
+            snapshot.failed -> "同步失败"
+            snapshot.updated.isNotEmpty() -> context.getString(R.string.widget_schedule_updated, snapshot.updated)
+            else -> ""
+        }
+        val status = listOf(snapshot.rendered, source).filter { it.isNotEmpty() }.joinToString(" · ")
         show(R.id.widget_schedule_updated, status.isNotEmpty())
         setTextViewText(R.id.widget_schedule_updated, status)
         setTextColor(R.id.widget_schedule_updated, if (snapshot.failed) palette.error else palette.muted)
@@ -356,7 +444,7 @@ object WidgetRenderer {
         setOnClickPendingIntent(R.id.widget_schedule_root, open)
         setPendingIntentTemplate(android.R.id.list, open)
         setOnClickPendingIntent(R.id.widget_schedule_refresh, PendingIntent.getBroadcast(
-            context, 0, TodayScheduleWidgetProvider.refreshIntent(context), PendingIntent.FLAG_IMMUTABLE,
+            context, 0, TodayScheduleWidgetProvider.manualIntent(context), PendingIntent.FLAG_IMMUTABLE,
         ))
     }
 

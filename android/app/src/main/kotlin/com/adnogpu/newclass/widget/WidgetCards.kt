@@ -54,7 +54,9 @@ internal object WidgetCards {
                 schedule.week == null -> "当前不在教学周"
                 else -> "第 ${schedule.week} 周 · " + if (all.isEmpty()) "本周没有课程" else "共 ${all.size} 节"
             }
-            line(R.id.widget_week_title, title + if (schedule.failed) " · 刷新失败" else "", theme.ink, 14f * scale)
+            val status = if (schedule.failed) "同步失败" else ""
+            line(R.id.widget_week_title, listOf(title, status, schedule.rendered).filter { it.isNotEmpty() }
+                .joinToString(" · "), theme.ink, 14f * scale)
             val today = schedule.date.dayOfWeek.value
             val font = (if (width >= 340) 11f else 10f) * scale
             cells.forEachIndexed { index, cell ->
@@ -102,7 +104,7 @@ internal object WidgetCards {
 
     fun next(context: Context, schedule: ScheduleSnapshot, theme: WidgetTheme, height: Int): RemoteViews {
         val next = schedule.next ?: return focus(context, theme, height, "schedule", "下一节课",
-            if (!schedule.synced) "尚未同步课表" else "暂无后续课程")
+            if (!schedule.synced) "尚未同步课表" else "暂无后续课程", detail = schedule.rendered)
         val day = when (next.date) {
             schedule.date -> "今天"
             schedule.date.plusDays(1) -> "明天"
@@ -113,7 +115,8 @@ internal object WidgetCards {
         val detail = listOf(course.room, course.teacher).filter { it.isNotBlank() }.joinToString(" · ")
         val small = height < 78 * theme.style.scale * context.resources.configuration.fontScale
         val name = if (small && course.room.isNotBlank()) "${course.name} · ${course.room}" else course.name
-        return focus(context, theme, height, "schedule", title, name, detail, course.section, timer = true)
+        val status = listOf(schedule.rendered, course.section).filter { it.isNotBlank() }.joinToString(" · ")
+        return focus(context, theme, height, "schedule", title, name, detail, status, timer = true)
     }
 
     fun weather(context: Context, weather: WidgetWeather?, theme: WidgetTheme, height: Int): RemoteViews {

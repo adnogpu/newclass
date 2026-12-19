@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import '../models/course.dart';
 import '../models/schedule_data.dart';
+import 'schedule_adjustments.dart';
 
 typedef _Patch = Map<String, dynamic>;
 
@@ -16,8 +17,10 @@ class ScheduleEdits {
     this.hidden = const {},
     this._changes = const {},
     this._moves = const {},
+    this.adjustments = const {},
   });
 
+  final Map<DateTime, ScheduleAdjustment> adjustments;
   final Map<String, Course> added;
   final Set<String> hidden;
   final Map<String, _Patch> _changes;
@@ -25,7 +28,11 @@ class ScheduleEdits {
   final Map<String, Map<int, _Patch>> _moves;
 
   bool get isEmpty =>
-      added.isEmpty && hidden.isEmpty && _changes.isEmpty && _moves.isEmpty;
+      added.isEmpty &&
+      hidden.isEmpty &&
+      _changes.isEmpty &&
+      _moves.isEmpty &&
+      adjustments.isEmpty;
   bool modified(String id) =>
       _changes.containsKey(id) || _moves.containsKey(id);
 
@@ -33,6 +40,8 @@ class ScheduleEdits {
     'added': added.map((id, c) => MapEntry(id, c.toJson())),
     'hidden': hidden.toList(),
     'changes': _changes,
+    if (adjustments.isNotEmpty)
+      'adjustments': [for (final rule in adjustments.values) rule.toJson()],
     'moves': _moves.map(
       (id, weeks) =>
           MapEntry(id, weeks.map((w, patch) => MapEntry('$w', patch))),
@@ -58,6 +67,7 @@ class ScheduleEdits {
     }
 
     return ScheduleEdits._(
+      adjustments: ScheduleAdjustment.decode(json['adjustments']),
       added: values(json['added'])
           .map((id, c) => MapEntry(id, Course.fromJson(values(c)))),
       hidden: (json['hidden'] as List? ?? const []).whereType<String>().toSet(),
@@ -78,12 +88,32 @@ class ScheduleEdits {
     Set<String>? hidden,
     Map<String, _Patch>? changes,
     Map<String, Map<int, _Patch>>? moves,
+    Map<DateTime, ScheduleAdjustment>? adjustments,
   }) => ScheduleEdits._(
+    adjustments: adjustments ?? this.adjustments,
     added: added ?? this.added,
     hidden: hidden ?? this.hidden,
     changes: changes ?? _changes,
     moves: moves ?? _moves,
   );
+
+  ScheduleEdits adjust(ScheduleAdjustment rule) =>
+      _copy(adjustments: Map.unmodifiable({...adjustments, rule.target: rule}));
+
+  ScheduleEdits undoAdjustment(DateTime target) => _copy(
+    adjustments: Map.unmodifiable(
+      {...adjustments}..remove(DateTime(target.year, target.month, target.day)),
+    ),
+  );
+
+  bool dayAdjusted(DateTime start, int weeks, int week, int day) {
+    final date = DateTime(
+      start.year,
+      start.month,
+      start.day + (week - 1) * 7 + day - 1,
+    );
+    return adjustments[date]?.inTerm(start, weeks) ?? false;
+  }
 
   ScheduleEdits add(Course course) {
     var n = DateTime.now().microsecondsSinceEpoch;
@@ -125,6 +155,9 @@ class ScheduleEdits {
   }
 
   ScheduleEdits move(Course series, int fromWeek, Course target) {
+    if (series.makeupFrom != null || target.makeupFrom != null) {
+      throw ArgumentError('补课请在课表设置中修改');
+    }
     if (target.weeks.length != 1 ||
         target.weeks.single < 1 ||
         fromWeek < 1 ||
@@ -237,7 +270,7 @@ class ScheduleEdits {
     };
   }
 
-  ScheduleData apply(ScheduleData raw) {
+  ScheduleData apply(ScheduleData raw, {DateTime? semesterStart}) {
     final all = series(raw);
     var count = raw.maxWeek;
     for (final c in all.values) {
@@ -274,7 +307,7 @@ class ScheduleEdits {
         }
       }
     }
-    return ScheduleData(
+    final merged = ScheduleData(
       semester: raw.semester,
       timeModeId: raw.timeModeId,
       weekdays: raw.weekdays,
@@ -284,6 +317,12 @@ class ScheduleEdits {
       fetchedAt: raw.fetchedAt,
       currentWeekHint: raw.currentWeekHint,
       weekCount: count,
+    );
+    if (adjustments.isEmpty) return merged;
+    return adjustSchedule(
+      merged,
+      semesterStart ?? SemesterCalendar.defaultStart(raw.semester),
+      adjustments.values,
     );
   }
 }

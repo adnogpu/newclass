@@ -46,28 +46,34 @@ class _TodayHeader extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '今日课表',
-                          style: theme.textTheme.headlineSmall,
+                  LayoutBuilder(
+                    builder: (context, constraints) => Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text('今日课表', style: theme.textTheme.headlineSmall),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (constraints.maxWidth >=
+                                196 +
+                                    MediaQuery.textScalerOf(context).scale(24) *
+                                        4)
+                              CatEntry(
+                                CatScene.forDay(
+                                  now,
+                                  agenda,
+                                  vacation: isVacation(now),
+                                ),
+                                active: active,
+                                now: now,
+                                size: 52,
+                              ),
+                            sync,
+                          ],
                         ),
-                      ),
-                      if (MediaQuery.sizeOf(context).width >=
-                          260 + MediaQuery.textScalerOf(context).scale(24) * 4)
-                        CatEntry(
-                          CatScene.forDay(
-                            now,
-                            agenda,
-                            vacation: isVacation(now),
-                          ),
-                          active: active,
-                          now: now,
-                          size: 52,
-                        ),
-                      sync,
-                    ],
+                      ],
+                    ),
                   ),
                   Text(
                     "${DateFormat('M月d日').format(now)} 周${_days[now.weekday - 1]}${week != null ? ' · 第 $week 周' : ''}",
@@ -156,9 +162,9 @@ class _DayAgenda extends StatelessWidget {
                   !hidden.contains(HomeModule.agenda)),
         );
         return SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: _HomeColumns(
             children: [
               for (final module in items)
                 Padding(
@@ -213,6 +219,7 @@ class _DayAgenda extends StatelessWidget {
     if (lesson != null) {
       return _LessonCountdown(
         lesson: lesson,
+        week: agenda.week!,
         onTap: () => onOpen(lesson.course, agenda.week!),
       );
     }
@@ -243,7 +250,9 @@ class _DayAgenda extends StatelessWidget {
       if (today.isNotEmpty) SectionLabel(text: finished ? '今日回顾' : '今日日程'),
       for (final (i, lesson) in today.indexed)
         _AgendaEntry(
+          key: ValueKey((agenda.week, lesson.course)),
           lesson: lesson,
+          week: agenda.week!,
           first: i == 0,
           last: i == today.length - 1,
           onTap: () => onOpen(lesson.course, agenda.week!),
@@ -269,7 +278,9 @@ class _DayAgenda extends StatelessWidget {
             ),
             for (final (i, lesson) in tomorrow.indexed)
               _AgendaEntry(
+                key: ValueKey((agenda.tomorrowWeek, lesson.course)),
                 lesson: lesson,
+                week: agenda.tomorrowWeek!,
                 preview: true,
                 first: i == 0,
                 last: i == tomorrow.length - 1,
@@ -292,8 +303,49 @@ class _DayAgenda extends StatelessWidget {
   }
 }
 
+class _HomeColumns extends StatelessWidget {
+  const _HomeColumns({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget column(List<Widget> cards) =>
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: cards);
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final minWidth = math.max(330.0, 265 * scale);
+        if (children.length < 2 || bounds.maxWidth < minWidth * 2 + 16) {
+          return column(children);
+        }
+        // Keep the user's module order, reading down each column.
+        final split = (children.length + 1) ~/ 2;
+        return Row(
+          key: const ValueKey('home-columns'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: column(children.sublist(0, split))),
+            const SizedBox(width: 16),
+            Expanded(child: column(children.sublist(split))),
+          ],
+        );
+      },
+    );
+  }
+}
+
+void _holdCourse(BuildContext context, Course course, int week) {
+  unawaited(AppHaptics.tap());
+  unawaited(_courseMenu(context, course, week));
+}
+
 class _LessonCountdown extends StatelessWidget {
-  const _LessonCountdown({required this.lesson, required this.onTap});
+  const _LessonCountdown({
+    required this.lesson,
+    required this.week,
+    required this.onTap,
+  });
+  final int week;
 
   final AgendaLesson lesson;
   final VoidCallback onTap;
@@ -315,6 +367,8 @@ class _LessonCountdown extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
+        enableFeedback: false,
+        onLongPress: () => _holdCourse(context, lesson.course, week),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -350,8 +404,10 @@ class _LessonCountdown extends StatelessWidget {
   }
 }
 
-class _AgendaEntry extends StatelessWidget {
+class _AgendaEntry extends StatefulWidget {
   const _AgendaEntry({
+    super.key,
+    required this.week,
     required this.lesson,
     this.preview = false,
     required this.first,
@@ -359,18 +415,84 @@ class _AgendaEntry extends StatelessWidget {
     required this.onTap,
   });
   final AgendaLesson lesson;
+  final int week;
   final bool preview;
   final bool first;
   final bool last;
   final VoidCallback onTap;
 
   @override
+  State<_AgendaEntry> createState() => _AgendaEntryState();
+}
+
+class _AgendaEntryState extends State<_AgendaEntry> {
+  bool _expanded = true;
+
+  Widget _details(BuildContext context, Course course, Duration duration) {
+    final theme = Theme.of(context);
+    final color = theme.colorScheme.onSurfaceVariant;
+    final content = !_expanded
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.only(top: 9),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 6,
+              children: [
+                for (final (icon, label) in [
+                  (Icons.place_outlined, course.room),
+                  (Icons.person_outline_rounded, course.teacher),
+                  (Icons.notes_rounded, course.note.trim()),
+                ])
+                  if (label.isNotEmpty)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(icon, color: color, size: 16),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            label,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: color,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+              ],
+            ),
+          );
+    if (duration == Duration.zero) return content;
+    return AnimatedSize(
+      alignment: Alignment.topLeft,
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      child: SizedBox(width: double.infinity, child: content),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final c = theme.colorScheme;
+    final lesson = widget.lesson;
+    final first = widget.first;
+    final last = widget.last;
     final course = lesson.course;
+    final hasDetails =
+        course.room.isNotEmpty ||
+        course.teacher.isNotEmpty ||
+        course.note.trim().isNotEmpty;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
     final tone = _courseColors(context, course);
     final times = course.timeRange.split('-');
+    final timeWidth = math.max(
+      62.0,
+      math.min(108.0, MediaQuery.textScalerOf(context).scale(12) * 4.5),
+    );
     final state = lesson.status;
     final hasTime = lesson.time != null;
     final ended = state == LessonStatus.ended;
@@ -379,18 +501,20 @@ class _AgendaEntry extends StatelessWidget {
       color: c.onSurfaceVariant,
     );
     return InkWell(
-      onTap: onTap,
+      enableFeedback: false,
+      onTap: widget.onTap,
+      onLongPress: () => _holdCourse(context, course, widget.week),
       child: Stack(
         children: [
           Positioned(
-            left: 74,
+            left: timeWidth + 12,
             top: first ? 28 : 0,
             bottom: last ? null : 0,
             height: last ? (first ? 0 : 28) : null,
             child: VerticalDivider(width: 1, color: c.outlineVariant),
           ),
           Positioned(
-            left: 68,
+            left: timeWidth + 6,
             top: 22,
             child: Container(
               width: 13,
@@ -408,7 +532,7 @@ class _AgendaEntry extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SizedBox(
-                  width: 62,
+                  width: timeWidth,
                   child: Padding(
                     padding: const EdgeInsets.only(top: 5),
                     child: Column(
@@ -478,57 +602,38 @@ class _AgendaEntry extends StatelessWidget {
                                   '调课',
                                   style: muted?.copyWith(color: c.tertiary),
                                 ),
+                              if (hasDetails)
+                                Semantics(
+                                  expanded: _expanded,
+                                  child: IconButton(
+                                    tooltip: _expanded ? '收起课程信息' : '展开课程信息',
+                                    onPressed: () {
+                                      unawaited(AppHaptics.tap());
+                                      setState(() => _expanded = !_expanded);
+                                    },
+                                    icon: AnimatedRotation(
+                                      turns: _expanded ? .5 : 0,
+                                      duration: duration,
+                                      child: const Icon(
+                                        Icons.expand_more_rounded,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                             ],
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            preview ? '明日 · ${course.name}' : course.name,
+                            widget.preview
+                                ? '明日 · ${course.name}'
+                                : course.name,
                             style: theme.textTheme.titleLarge?.copyWith(
                               height: 1.35,
                               fontSize: 19,
                               color: ended ? c.onSurfaceVariant : c.onSurface,
                             ),
                           ),
-                          if (course.room.isNotEmpty ||
-                              course.teacher.isNotEmpty ||
-                              course.note.trim().isNotEmpty) ...[
-                            const SizedBox(height: 9),
-                            Wrap(
-                              spacing: 12,
-                              runSpacing: 6,
-                              children: [
-                                for (final (icon, label) in [
-                                  (Icons.place_outlined, course.room),
-                                  (
-                                    Icons.person_outline_rounded,
-                                    course.teacher,
-                                  ),
-                                  (Icons.notes_rounded, course.note.trim()),
-                                ])
-                                  if (label.isNotEmpty)
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          icon,
-                                          color: c.onSurfaceVariant,
-                                          size: 16,
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Flexible(
-                                          child: Text(
-                                            label,
-                                            style: theme.textTheme.bodyMedium
-                                                ?.copyWith(
-                                                  color: c.onSurfaceVariant,
-                                                ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                              ],
-                            ),
-                          ],
+                          if (hasDetails) _details(context, course, duration),
                         ],
                       ),
                     ),
@@ -538,7 +643,12 @@ class _AgendaEntry extends StatelessWidget {
             ),
           ),
           if (!last)
-            const Positioned(left: 92, right: 0, bottom: 0, child: Divider()),
+            Positioned(
+              left: timeWidth + 30,
+              right: 0,
+              bottom: 0,
+              child: const Divider(),
+            ),
         ],
       ),
     );
@@ -559,7 +669,11 @@ class _HomePower extends StatelessWidget {
       child: ListTile(
         onTap: onTap,
         leading: low
-            ? const CampusCat(CatScene.battery, size: 46)
+            ? const CatEntry(
+                CatScene.battery,
+                size: 46,
+                fallback: IconBadge(icon: Icons.bolt_rounded),
+              )
             : const IconBadge(icon: Icons.bolt_rounded),
         title: Text(
           balance == null ? '宿舍电量' : '宿舍剩余 ${balance.displayDegree} 度',
@@ -634,7 +748,11 @@ class _HomePickupState extends State<_HomePickup> with WidgetsBindingObserver {
     child: ListTile(
       onTap: widget.onTap,
       leading: count > 0
-          ? const CampusCat(CatScene.meal, size: 46)
+          ? const CatEntry(
+              CatScene.meal,
+              size: 46,
+              fallback: IconBadge(icon: Icons.takeout_dining_outlined),
+            )
           : const IconBadge(icon: Icons.takeout_dining_outlined),
       title: const Text('外卖柜'),
       subtitle: Text(count == 0 ? '查看取餐信息' : '最近查询有 $count 单在柜'),

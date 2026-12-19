@@ -52,7 +52,6 @@ void main() {
 
     await tap('主页');
     expect(find.textContaining('仅控制首页卡片'), findsOneWidget);
-    expect(find.textContaining('「静音提醒」'), findsOneWidget);
     await tap('每日校园简报');
     await tap('校园天气');
     final handle = find.byType(ReorderableDragStartListener).first;
@@ -103,7 +102,13 @@ void main() {
       return CatScene.forDay(now, agenda, vacation: vacation);
     }
 
+    expect(scene(6, 59), CatScene.stretch);
+    expect(scene(7, 0), CatScene.bag);
     expect(scene(7, 40), CatScene.bag);
+    expect(scene(12, 15), CatScene.meal);
+    expect(scene(14, 0), CatScene.study);
+    expect(scene(20, 59), CatScene.study);
+    expect(scene(21, 0), CatScene.night);
     expect(scene(8, 0, vacation: true), CatScene.reading);
     expect(scene(9, 30), CatScene.desk);
     expect(scene(10, 0), CatScene.asleep);
@@ -127,7 +132,7 @@ void main() {
         ),
       ),
     );
-    expect(find.byType(CampusCat), findsNWidgets(8));
+    expect(find.byType(CampusCat), findsNWidgets(CatScene.values.length));
     expect(
       find.descendant(
         of: find.byType(CampusCat),

@@ -1,7 +1,10 @@
 import 'dart:convert';
 
 import 'package:campus_bridge/campus_bridge.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:newclass/core/widgets/widget_data.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:newclass/core/storage/settings_store.dart';
 import 'package:newclass/features/schedule/campus_cat.dart';
@@ -184,7 +187,7 @@ void main() {
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(read().nickname, '小雪');
-      await tester.ensureVisible(find.text('银渐层'));
+      await tester.scrollUntilVisible(find.text('银渐层'), 120);
       await tester.pumpAndSettle();
       await tester.tap(find.text('银渐层'));
       await tester.pumpAndSettle();
@@ -202,6 +205,97 @@ void main() {
         tester.widget<CampusCat>(find.byType(CampusCat)).role,
         CatRole.ginger,
       );
+    },
+  );
+
+  test('cat widget publishes only public fields, replaces stale account and corrupt profiles', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    const channel = MethodChannel('newclass/iosWidgets');
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+    final snapshots = <Map<String, dynamic>>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map;
+      if (args['key'] == catWidgetKey) {
+        snapshots.add(jsonDecode(args['data'] as String));
+      }
+      return null;
+    });
+    final store = SettingsStore(
+      prefs,
+      FakeCredentialStore(),
+      widgets: WidgetPublisher(),
+    );
+    await store.load();
+    await store.saveSetup(account: account, password: 'pass', roomNo: '1001');
+    await rewardTask(store, task);
+    await rewardTask(store, task);
+    expect(snapshots, hasLength(1));
+    final first = snapshots.single;
+    expect(first['state'], 'ready');
+    expect(first['fish'], 1);
+    expect(first['level'], 1);
+    expect(first['festivals']['2026-09-25'], CatFestival.moon.label);
+    final art = first['art'] as Map;
+    expect(art.keys, unorderedEquals(widgetCatScenes.map((e) => e.name)));
+    for (final png in art.values.cast<String>()) {
+      expect(png.length, lessThan(65536));
+      expect(base64Decode(png).take(4), [137, 80, 78, 71]);
+    }
+    expect(art['study'], isNot(art['night']));
+    expect(first.containsKey('rewarded'), isFalse);
+    expect(jsonEncode(first), isNot(contains(account)));
+    expect(jsonEncode(first), isNot(contains(task.id)));
+    await prefs.setString(
+      catProfileKey(account),
+      jsonEncode({...read().toJson(), 'enabled': false}),
+    );
+    await syncCatWidget(store);
+    expect(snapshots.last, {'state': 'disabled'});
+    await store.updateAccount('cat-b', password: 'pass');
+    await syncCatWidget(store);
+    expect(snapshots.last['fish'], 0);
+    await prefs.setString(catProfileKey('cat-b'), '{');
+    await syncCatWidget(store);
+    expect(snapshots.last, {'state': 'unavailable'});
+    await store.updateAccount('cat-c');
+    await syncCatWidget(store);
+    expect(snapshots.last, {'state': 'unavailable'});
+    expect(read().fish, 1);
+  });
+
+  testWidgets(
+    'growth unlocks temporary actions without spending or granting fish',
+    (tester) async {
+      final now = DateTime(2026, 12, 16, 16);
+      await tester.pumpWidget(app(CatProfilePage(now: now)));
+      await tester.pumpAndSettle();
+      CampusCat cat() => tester.widget<CampusCat>(find.byType(CampusCat).first);
+      expect(cat().scene, CatScene.study);
+      expect(
+        tester
+            .widget<ActionChip>(find.widgetWithText(ActionChip, '招招手 · 3 条'))
+            .onPressed,
+        isNull,
+      );
+      for (var i = 0; i < 7; i++) {
+        await rewardTask(settings, TaskItem(title: '任务$i', due: due));
+      }
+      await tester.pumpAndSettle();
+      expect(read().level, 3);
+      expect(read().nextRole, CatRole.cocoa);
+      await tester.tap(find.text('招招手'));
+      await tester.pumpAndSettle();
+      expect(cat().scene, CatScene.wave);
+      await tester.tap(find.text('玩毛线'));
+      await tester.pumpAndSettle();
+      expect(cat().scene, CatScene.play);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(cat().scene, CatScene.study);
+      expect(read().fish, 7);
     },
   );
 
@@ -232,6 +326,7 @@ void main() {
       await tester.tap(find.byType(SwitchListTile));
       await tester.pumpAndSettle();
       expect(read().enabled, isFalse);
+      expect(catWidgetData(read(), prefs), {'state': 'disabled'});
       expect(find.byType(CampusCat), findsNothing);
       await rewardTask(settings, TaskItem(title: '暂停', due: due));
       expect(read().fish, 1);
@@ -292,6 +387,7 @@ void main() {
         (61, 12, CatWeather.umbrella),
         (71, 1, CatWeather.scarf),
         (0, 32, CatWeather.fan),
+        (0, 24, CatWeather.sun),
       ]) {
         final data = responseData(now);
         data['current']['weather_code'] = code;
@@ -308,6 +404,8 @@ void main() {
       expect((await show(now.add(const Duration(hours: 1)))).weather, isNull);
       expect((await show(DateTime(2026, 10, 4))).festival, CatFestival.ribbon);
       expect((await show(DateTime(2027, 6, 9))).festival, CatFestival.leaf);
+      expect((await show(DateTime(2027, 1, 1))).festival, CatFestival.lantern);
+      expect((await show(DateTime(2026, 9, 10))).festival, CatFestival.flower);
       await prefs.setString(WeatherService.cacheKey, 'unreadable');
       final normal = await show(due);
       expect(normal.festival, isNull);

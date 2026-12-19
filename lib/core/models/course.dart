@@ -15,6 +15,7 @@ class Course {
     this.colorValue,
     this.editId = '',
     this.movedFromWeek,
+    this.makeupFrom,
   });
 
   final String name;
@@ -35,6 +36,9 @@ class Course {
   final String editId;
   final int? movedFromWeek;
 
+  /// A projected occurrence cannot be moved independently of its date rule.
+  final DateTime? makeupFrom;
+
   Course copyWith({
     String? name,
     String? teacher,
@@ -50,6 +54,7 @@ class Course {
     bool clearColor = false,
     String? editId,
     int? movedFromWeek,
+    DateTime? makeupFrom,
   }) => Course(
     name: name ?? this.name,
     teacher: teacher ?? this.teacher,
@@ -66,6 +71,7 @@ class Course {
     colorValue: clearColor ? null : colorValue ?? this.colorValue,
     editId: editId ?? this.editId,
     movedFromWeek: movedFromWeek ?? this.movedFromWeek,
+    makeupFrom: makeupFrom ?? this.makeupFrom,
   );
 
   int get startSection =>
@@ -96,6 +102,7 @@ class Course {
     if (colorValue != null) 'colorValue': colorValue,
     if (editId.isNotEmpty) 'editId': editId,
     if (movedFromWeek != null) 'movedFromWeek': movedFromWeek,
+    if (makeupFrom != null) 'makeupFrom': makeupFrom!.toIso8601String(),
   };
 
   factory Course.fromJson(Map<String, dynamic> json) => Course(
@@ -114,6 +121,9 @@ class Course {
     colorValue: (json['colorValue'] as num?)?.toInt(),
     editId: '${json['editId'] ?? ''}',
     movedFromWeek: (json['movedFromWeek'] as num?)?.toInt(),
+    makeupFrom: json['makeupFrom'] == null
+        ? null
+        : DateTime.tryParse('${json['makeupFrom']}'),
   );
 
   static List<int> _intList(Object? value) {

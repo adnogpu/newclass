@@ -4,13 +4,13 @@ import 'dart:io' show Platform;
 
 import 'package:campus_bridge/campus_bridge.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart'
     show WidgetsBinding, WidgetsFlutterBinding;
 import 'package:home_widget/home_widget.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/reminders.dart';
 import '../../core/widgets/ios_widgets.dart';
 
 enum Sky {
@@ -181,13 +181,25 @@ class CampusForecast {
   }
 }
 
+Future<bool> _widgetsNeedWeather() async {
+  try {
+    final demand = await backgroundChannel.invokeMapMethod<String, dynamic>(
+      'weatherDemand',
+    );
+    return demand?['widget'] == true;
+  } on PlatformException {
+    return false;
+  } on MissingPluginException {
+    return false;
+  }
+}
+
 /// Used on resume and by the existing periodic worker, even without a dorm room.
 Future<void> refreshWeatherIfNeeded({
   WeatherService? service,
   DateTime? now,
 }) async {
-  final demand = await Reminders.weatherDemand();
-  if (!demand.widget && !demand.briefing) return;
+  if (!await _widgetsNeedWeather()) return;
   final weather = service ?? WeatherService.shared;
   final owner = Object();
   weather.setActive(owner, true);
@@ -249,6 +261,20 @@ class WeatherService extends ChangeNotifier {
       _forecast?.usableAt(now) == true ? _forecast : null;
 
   static const _requestKey = '$cacheKey.request';
+  static const cacheKeys = [cacheKey, _requestKey];
+
+  Future<void> clearCache() => withCacheLock(() async {
+    if (busy) throw StateError('天气正在刷新');
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in cacheKeys) {
+      if (!await prefs.remove(key)) throw StateError('天气缓存清理失败');
+    }
+    _forecast = null;
+    _failedAt = null;
+    await _publish('');
+    notifyListeners();
+  });
+
   static const _provider =
       'com.adnogpu.newclass.widget.CampusWeatherWidgetProvider';
 
@@ -263,7 +289,7 @@ class WeatherService extends ChangeNotifier {
       if (await HomeWidget.saveWidgetData<String>(cacheKey, raw) != true) {
         return;
       }
-      if ((await Reminders.weatherDemand()).widget) {
+      if (await _widgetsNeedWeather()) {
         await HomeWidget.updateWidget(qualifiedAndroidName: _provider);
       }
     } catch (_) {

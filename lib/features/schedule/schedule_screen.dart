@@ -17,6 +17,7 @@ import '../../data/schedule_service.dart';
 import '../../data/pickup_history.dart';
 import '../briefing/briefing.dart';
 import '../calendar/campus_calendar.dart';
+import '../campus/campus_map.dart';
 import '../search/global_search.dart';
 import '../tasks/tasks.dart';
 import '../weather/campus_weather.dart';
@@ -25,6 +26,7 @@ import 'cat_profile.dart';
 import 'home_layout.dart';
 import 'schedule_preferences.dart' show pickScheduleDate;
 import 'captcha_sheet.dart';
+import 'schedule_sync_review.dart';
 import 'schedule_layout.dart' show dragScheduleCourse;
 import 'schedule_tools.dart';
 
@@ -38,39 +40,6 @@ double scheduleCourseLeft({
   required int column,
   required int columns,
 }) => (day - 1) * dayWidth + column * (dayWidth / columns) + 2;
-
-/// Only open a reminder that still matches the current account's timetable.
-Future<void> showReminderCourse(BuildContext context, Uri uri) async {
-  final store = context.read<SettingsStore>();
-  final data = store.schedule;
-  final start = store.semesterStart;
-  final params = uri.queryParameters;
-  if (data == null || start == null || params['semester'] != data.semester) {
-    return;
-  }
-  final date = DateTime.tryParse(params['date'] ?? '');
-  if (date == null || date.isBefore(start)) return;
-  final week = SemesterCalendar.weekForDate(date, start);
-  if (week > data.maxWeek ||
-      params['week'] != '$week' ||
-      params['day'] != '${date.weekday}') {
-    return;
-  }
-  for (final course in data.coursesFor(week: week, day: date.weekday)) {
-    if (course.name == params['name'] &&
-        course.teacher == params['teacher'] &&
-        course.room == params['room'] &&
-        '${course.startSection}' == params['start'] &&
-        '${course.endSection}' == params['end']) {
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        builder: (_) => _CourseDetails(course: course, week: week),
-      );
-      return;
-    }
-  }
-}
 
 class ScheduleScreen extends StatefulWidget {
   const ScheduleScreen({
@@ -213,50 +182,30 @@ class _ScheduleScreenState extends State<ScheduleScreen>
     var cancelled = false;
     final revision = _store.revision;
     try {
-      await _scheduleService.begin();
-      begun = true;
-      ScheduleData? data;
-      try {
-        data = await _scheduleService.trySilentSync();
-      } on SchedulePausedException {
-        rethrow;
-      } on ScheduleException catch (error) {
-        _snack(error.message);
+      if (await _scheduleService.joinDailySync((review) async {
+        if (!mounted || revision != _store.revision) return false;
+        return await reviewSchedule(context, review) && mounted;
+      })) {
+        if (_store.revision == revision) _snack('课表已同步');
         return;
       }
-      if (data == null && CaptchaOcr.isSupported) {
-        // The bundled OCR model handles this CAPTCHA reliably. If a challenge
-        // is unreadable or rejected, fetch a fresh one instead of asking the
-        // user to solve arithmetic in the middle of a login.
-        for (var attempt = 0; attempt < 6 && data == null; attempt++) {
-          if (!mounted) return;
-          final challenge = await _scheduleService.fetchCaptcha();
-          final answer = await CaptchaOcr.solve(challenge.imageBytes);
-          if (answer == null) continue;
-          try {
-            data = await _scheduleService.loginAndSync(
-              challenge: challenge,
-              answer: '$answer',
-            );
-          } on CaptchaRejectedException {
-            continue;
-          }
-        }
-        if (data == null) {
-          _snack('验证码自动识别失败，请重试');
-          return;
-        }
-      } else if (data == null) {
-        var challenge = await _scheduleService.fetchCaptcha();
+      if (!mounted || _store.revision != revision) return;
+      await _scheduleService.begin();
+      begun = true;
+      try {
+        var data = await _scheduleService.trySilentSync();
+        const limit = ScheduleService.maxCaptchaAttempts;
         String? notice;
-        while (mounted && data == null) {
-          if (!mounted) return;
-          final answer = await showCaptchaSheet(
-            context,
-            challenge,
-            notice: notice,
-          );
+        for (var attempt = 0; data == null && attempt < limit; attempt++) {
+          if (!mounted || revision != _store.revision) return;
+          final challenge = await _scheduleService.fetchCaptcha();
+          if (!mounted || revision != _store.revision) return;
+          final automatic = CaptchaOcr.isSupported && attempt < limit - 1;
+          final answer = automatic
+              ? await CaptchaOcr.solve(challenge.imageBytes)
+              : await showCaptchaSheet(context, challenge, notice: notice);
           if (answer == null) {
+            if (automatic) continue;
             cancelled = true;
             return;
           }
@@ -267,28 +216,37 @@ class _ScheduleScreenState extends State<ScheduleScreen>
             );
           } on CaptchaRejectedException {
             notice = '验证码错误，请重新输入';
-            challenge = await _scheduleService.fetchCaptcha();
           }
         }
+        if (data == null) throw const LoginException('验证码多次错误，请稍后再试');
+      } on ScheduleReviewRequired catch (review) {
+        cancelled = true;
+        if (!mounted ||
+            revision != _store.revision ||
+            !await reviewSchedule(context, review)) {
+          return;
+        }
+        if (!mounted || revision != _store.revision) return;
+        await _scheduleService.confirm(review);
       }
-      if (data != null) {
-        succeeded = true;
-        _snack('课表已同步');
-      }
+      succeeded = true;
+      _snack('课表已同步');
     } on SchedulePausedException catch (error) {
       cancelled = true;
       _snack(error.message);
-    } on LoginException catch (error) {
-      _snack(error.message);
     } on ScheduleException catch (error) {
       _snack(error.message);
+    } on StateError {
+      _snack('账号或课表已变化，请重新同步');
     } catch (_) {
       _snack('同步失败，请稍后重试');
     } finally {
-      if (!succeeded && !cancelled && _store.revision == revision) {
-        await _scheduleService.widgets.setError(schedule: true, failed: true);
-      }
       if (begun) {
+        try {
+          if (!succeeded && !cancelled && _store.revision == revision) {
+            await _scheduleService.reportFailure();
+          }
+        } catch (_) {}
         try {
           await _scheduleService.end();
         } catch (_) {}
@@ -318,6 +276,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
     final selected = await showModalBottomSheet<int>(
       context: context,
       isScrollControlled: true,
+      sheetAnimationStyle: _sheetMotion(context),
       builder: (_) => _WeekPicker(
         week: _week,
         currentWeek: () => _store.currentWeek(widget.now()),
@@ -365,11 +324,19 @@ class _ScheduleScreenState extends State<ScheduleScreen>
     }
   }
 
-  void _showCourse(Course course, int week) => showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    builder: (_) => _CourseDetails(course: course, week: week),
-  );
+  void _showCourse(Course course, int week) =>
+      showCourseDetails(context, course, week);
+
+  Widget _refreshable(Widget child) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return RefreshIndicator.noSpinner(onRefresh: _sync, child: child);
+    }
+    return RefreshIndicator(
+      onRefresh: _sync,
+      semanticsLabel: '下拉同步课表',
+      child: child,
+    );
+  }
 
   Widget _emptySchedule(BuildContext context) {
     final theme = Theme.of(context);
@@ -397,11 +364,10 @@ class _ScheduleScreenState extends State<ScheduleScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    _syncing ? '正在同步课表…' : '尚未同步课表',
-                    style: theme.textTheme.titleMedium,
-                  ),
-                  if (!_syncing) ...[
+                  if (_syncing)
+                    const LoadingPlaceholder(label: '正在同步课表…')
+                  else ...[
+                    Text('尚未同步课表', style: theme.textTheme.titleMedium),
                     const SizedBox(height: 8),
                     FilledButton.tonal(
                       onPressed: _sync,
@@ -435,13 +401,18 @@ class _ScheduleScreenState extends State<ScheduleScreen>
     final first = _weekStart(now);
     final date = DateFormat('M月d日');
     final sync = _syncing
-        ? const SizedBox.square(
+        ? SizedBox.square(
             dimension: 48,
             child: Center(
-              child: SizedBox.square(
-                dimension: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
+              child: MediaQuery.disableAnimationsOf(context)
+                  ? const Icon(Icons.hourglass_top, semanticLabel: '正在同步课表')
+                  : const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        semanticsLabel: '正在同步课表',
+                      ),
+                    ),
             ),
           )
         : IconButton(
@@ -449,179 +420,210 @@ class _ScheduleScreenState extends State<ScheduleScreen>
             onPressed: _sync,
             icon: const Icon(Icons.sync_rounded, size: 22),
           );
+    final separateActions =
+        MediaQuery.sizeOf(context).width <
+        288 + MediaQuery.textScalerOf(context).scale(16) * 5;
+    final weekTools = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ScheduleTools(week: _week, day: _selectedDate?.weekday ?? now.weekday),
+        sync,
+      ],
+    );
     return SafeArea(
       bottom: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (_showToday)
-            _TodayHeader(
-              now: now,
-              agenda: agenda,
-              active: widget.active,
-              sync: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    tooltip: '全局搜索',
-                    icon: const Icon(Icons.search_rounded),
-                    onPressed: () => showGlobalSearch(context),
-                  ),
-                  ScheduleTools(week: current, day: now.weekday),
-                  sync,
-                ],
-              ),
-            )
-          else
-            Container(
-              margin: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-              decoration: BoxDecoration(
-                color: colors.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      if (hasData) ...[
-                        IconButton(
-                          tooltip: '上一周',
-                          onPressed: _week > 1 ? () => _shiftWeek(-1) : null,
-                          icon: const Icon(Icons.chevron_left_rounded),
-                        ),
-                        Expanded(
-                          child: TextButton.icon(
-                            onPressed: _pickWeek,
-                            iconAlignment: IconAlignment.end,
-                            icon: const Icon(
-                              Icons.expand_more_rounded,
-                              size: 18,
-                            ),
-                            label: Text('第 $_week 周'),
-                            style: TextButton.styleFrom(
-                              minimumSize: const Size(0, 48),
-                              textStyle: Theme.of(context)
-                                  .textTheme
-                                  .titleMedium,
-                              foregroundColor: colors.onPrimaryContainer,
-                              backgroundColor: colors.primaryContainer,
-                            ),
+      child: _ScheduleFrame(
+        header: _showToday
+            ? _TodayHeader(
+                now: now,
+                agenda: agenda,
+                active: widget.active,
+                sync: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: '全局搜索',
+                      icon: const Icon(Icons.search_rounded),
+                      onPressed: () => showGlobalSearch(context),
+                    ),
+                    ScheduleTools(week: current, day: now.weekday),
+                    sync,
+                  ],
+                ),
+              )
+            : Container(
+                margin: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        if (hasData) ...[
+                          IconButton(
+                            tooltip: '上一周',
+                            onPressed: _week > 1 ? () => _shiftWeek(-1) : null,
+                            icon: const Icon(Icons.chevron_left_rounded),
                           ),
-                        ),
-                        IconButton(
-                          tooltip: '下一周',
-                          onPressed: _week < _store.maxWeek
-                              ? () => _shiftWeek(1)
-                              : null,
-                          icon: const Icon(Icons.chevron_right_rounded),
-                        ),
-                      ] else
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.only(left: 8),
-                            child: Text(
-                              '我的课表',
-                              style: Theme.of(context).textTheme.headlineSmall,
-                            ),
-                          ),
-                        ),
-                      ScheduleTools(
-                        week: _week,
-                        day: _selectedDate?.weekday ?? now.weekday,
-                      ),
-                      sync,
-                    ],
-                  ),
-                  if (schedule != null || _store.canUndoScheduleEdit)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 5, 8, 2),
-                      child: Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        spacing: 12,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (schedule != null)
-                            Tooltip(
-                              message: '按日期浏览',
-                              child: TextButton.icon(
-                                onPressed: _pickDate,
-                                icon: const Icon(
-                                  Icons.calendar_month_outlined,
-                                  size: 18,
-                                ),
-                                style: TextButton.styleFrom(
-                                  padding: EdgeInsets.zero,
-                                  minimumSize: const Size(0, 32),
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                label: Text(
-                                  '${date.format(first)} – ${date.format(first.add(const Duration(days: 6)))}',
-                                ),
+                          Expanded(
+                            child: TextButton.icon(
+                              onPressed: _pickWeek,
+                              iconAlignment: IconAlignment.end,
+                              icon: const Icon(
+                                Icons.expand_more_rounded,
+                                size: 18,
+                              ),
+                              label: Text('第 $_week 周'),
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(0, 48),
+                                textStyle: Theme.of(context)
+                                    .textTheme
+                                    .titleMedium,
+                                foregroundColor: colors.onPrimaryContainer,
+                                backgroundColor: colors.primaryContainer,
                               ),
                             ),
-                          if (_store.canUndoScheduleEdit)
-                            IconButton(
-                              tooltip: '撤销上次修改',
-                              onPressed: _undo,
-                              icon: const Icon(Icons.undo_rounded),
+                          ),
+                          IconButton(
+                            tooltip: '下一周',
+                            onPressed: _week < _store.maxWeek
+                                ? () => _shiftWeek(1)
+                                : null,
+                            icon: const Icon(Icons.chevron_right_rounded),
+                          ),
+                        ] else
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.only(left: 8),
+                              child: Text(
+                                '我的课表',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .headlineSmall,
+                              ),
                             ),
-                          if (schedule != null &&
-                              schedule.fetchedAt.millisecondsSinceEpoch != 0)
-                            Text(
-                              '上次同步 ${DateFormat('M.d HH:mm').format(schedule.fetchedAt)}',
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: colors.onSurfaceVariant),
-                            ),
-                        ],
+                          ),
+                        if (!separateActions) weekTools,
+                      ],
+                    ),
+                    if (separateActions)
+                      Align(alignment: Alignment.centerRight, child: weekTools),
+                    if (schedule != null || _store.canUndoScheduleEdit)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 5, 8, 2),
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          spacing: 12,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (schedule != null)
+                              Tooltip(
+                                message: '按日期浏览',
+                                child: TextButton.icon(
+                                  onPressed: _pickDate,
+                                  icon: const Icon(
+                                    Icons.calendar_month_outlined,
+                                    size: 18,
+                                  ),
+                                  style: TextButton.styleFrom(
+                                    padding: EdgeInsets.zero,
+                                    minimumSize: const Size(0, 32),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  label: Text(
+                                    '${date.format(first)} – ${date.format(first.add(const Duration(days: 6)))}',
+                                  ),
+                                ),
+                              ),
+                            if (_store.canUndoScheduleEdit)
+                              IconButton(
+                                tooltip: '撤销上次修改',
+                                onPressed: _undo,
+                                icon: const Icon(Icons.undo_rounded),
+                              ),
+                            if (schedule != null &&
+                                schedule.fetchedAt.millisecondsSinceEpoch != 0)
+                              Text(
+                                '上次同步 ${DateFormat('M.d HH:mm').format(schedule.fetchedAt)}',
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: colors.onSurfaceVariant),
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
-                ],
-              ),
-            ),
-          Expanded(
-            child: IndexedStack(
-              index: _showToday ? 0 : 1,
-              sizing: StackFit.expand,
-              children: [
-                _DayAgenda(
-                  key: ValueKey(DateUtils.dateOnly(now)),
-                  agenda: agenda,
-                  active: _showToday && widget.active,
-                  now: now,
-                  onPower: widget.onPower,
-                  onPickup: widget.onPickup,
-                  empty: agenda == null ? _emptySchedule(context) : null,
-                  onOpen: _showCourse,
+                  ],
                 ),
-                if (agenda == null)
-                  SingleChildScrollView(
-                    padding: const EdgeInsets.all(20),
-                    child: _emptySchedule(context),
-                  )
-                else
-                  ColoredBox(
-                    color: colors.surfaceContainerLowest,
-                    child: _WeekGrid(
-                      start: first,
-                      week: _week,
-                      selectedDate: _selectedDate,
-                      slots: _slots,
-                      courses: _weekCourses,
-                      onOpen: (course) => _showCourse(course, _week),
-                      now: now,
-                    ),
+              ),
+        child: _refreshable(
+          IndexedStack(
+            index: _showToday ? 0 : 1,
+            sizing: StackFit.expand,
+            children: [
+              _DayAgenda(
+                key: ValueKey(DateUtils.dateOnly(now)),
+                agenda: agenda,
+                active: _showToday && widget.active,
+                now: now,
+                onPower: widget.onPower,
+                onPickup: widget.onPickup,
+                empty: agenda == null ? _emptySchedule(context) : null,
+                onOpen: _showCourse,
+              ),
+              if (agenda == null)
+                SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(20),
+                  child: _emptySchedule(context),
+                )
+              else
+                ColoredBox(
+                  color: colors.surfaceContainerLowest,
+                  child: _WeekGrid(
+                    start: first,
+                    week: _week,
+                    selectedDate: _selectedDate,
+                    slots: _slots,
+                    courses: _weekCourses,
+                    onOpen: (course) => _showCourse(course, _week),
+                    now: now,
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
+}
+
+class _ScheduleFrame extends StatelessWidget {
+  const _ScheduleFrame({required this.header, required this.child});
+  final Widget header;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: bounds.maxHeight * .48),
+          child: SingleChildScrollView(
+            key: ValueKey(header.runtimeType),
+            primary: false,
+            child: header,
+          ),
+        ),
+        Expanded(child: child),
+      ],
+    ),
+  );
 }
 
 const _days = ['一', '二', '三', '四', '五', '六', '日'];

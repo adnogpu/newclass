@@ -26,9 +26,39 @@ internal data class UpdatePackage(
 
 internal data class ApkIdentity(val id: String, val code: Long, val name: String?, val signers: Set<String>)
 
-internal fun UpdatePackage.accepts(current: ApkIdentity, candidate: ApkIdentity): Boolean =
-    current.id == candidate.id && candidate.code == code && code > current.code && candidate.name == name &&
-        current.signers.isNotEmpty() && current.signers == candidate.signers
+internal enum class ArchiveError(val message: String) {
+    PATH("更新缓存路径异常，请清理更新缓存后重试"),
+    SIZE("安装包缺失或大小不符，请重新下载"),
+    DIGEST("安装包内容校验失败，请重新下载"),
+    PARSE("系统无法解析安装包，请从官网下载后用系统安装器打开"),
+    PACKAGE("安装包的应用包名不匹配，已停止安装"),
+    VERSION("安装包版本与更新信息不符，请重新检查更新"),
+    NOT_NEWER("已安装相同或更高版本，无需更新"),
+    SIGNERS_UNAVAILABLE("系统无法读取应用签名，请从官网下载后用系统安装器打开"),
+    SIGNERS_DIFFER("安装包与当前应用的签名不同，已停止安装。请核对来源，勿卸载原应用"),
+}
+
+internal fun UpdatePackage.identityError(current: ApkIdentity, candidate: ApkIdentity?): ArchiveError? = when {
+    candidate == null -> ArchiveError.PARSE
+    current.id != candidate.id -> ArchiveError.PACKAGE
+    // A version error must not conceal a confirmed signer conflict from the fallback UI.
+    current.signers.isNotEmpty() && candidate.signers.isNotEmpty() &&
+        current.signers != candidate.signers -> ArchiveError.SIGNERS_DIFFER
+    candidate.code != code || candidate.name != name -> ArchiveError.VERSION
+    code <= current.code -> ArchiveError.NOT_NEWER
+    current.signers.isEmpty() || candidate.signers.isEmpty() -> ArchiveError.SIGNERS_UNAVAILABLE
+    else -> null
+}
+
+internal fun UpdatePackage.fileError(directory: File, file: File): ArchiveError? {
+    // A device can alias the app cache. Resolve the parent, never the expected leaf.
+    val expected = File(directory.canonicalFile, "$key.apk")
+    return when {
+        file.name != expected.name || file.canonicalFile != expected -> ArchiveError.PATH
+        !file.isFile || file.length() != size -> ArchiveError.SIZE
+        else -> null
+    }
+}
 
 internal fun UpdatePackage.matches(file: File, check: () -> Unit = {}): Boolean {
     if (!file.isFile || file.length() != size) return false

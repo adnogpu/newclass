@@ -17,22 +17,19 @@ class TodayScheduleWidgetProvider : CampusWidgetProvider() {
         when (intent.action) {
             ACTION_MINUTE -> {
                 if (context.getSystemService(android.os.PowerManager::class.java).isInteractive) {
-                    val boundary = fallbackAt
-                    if (boundary == null || System.currentTimeMillis() >= boundary) {
-                        WidgetRenderer.updateAll(context)
-                    } else {
-                        WidgetRenderer.tick(context)
-                    }
+                    WidgetRenderer.checkLocal(context, checkAge = false)
                 }
             }
             ACTION_REFRESH,
+            Intent.ACTION_USER_PRESENT,
+            Intent.ACTION_SCREEN_ON,
+            -> WidgetRenderer.checkLocal(context)
+            ACTION_MANUAL,
             Intent.ACTION_DATE_CHANGED,
             Intent.ACTION_BOOT_COMPLETED,
             AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED,
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
-            Intent.ACTION_USER_PRESENT,
-            Intent.ACTION_SCREEN_ON,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             -> WidgetRenderer.updateAll(context)
         }
@@ -41,6 +38,9 @@ class TodayScheduleWidgetProvider : CampusWidgetProvider() {
     companion object {
         private const val ACTION_REFRESH = "com.adnogpu.newclass.widget.REFRESH_SCHEDULE"
         private const val ACTION_MINUTE = "com.adnogpu.newclass.widget.REFRESH_MINUTE"
+        private const val ACTION_MANUAL = "com.adnogpu.newclass.widget.MANUAL_SCHEDULE"
+
+        internal fun manualIntent(context: Context): Intent = refreshIntent(context).setAction(ACTION_MANUAL)
         private const val ALARM_REQUEST_CODE = 1001
 
         // TIME_TICK can be deferred while the app is cached. Use one shared,
@@ -87,29 +87,32 @@ class TodayScheduleWidgetProvider : CampusWidgetProvider() {
             }
         }
 
+        private var watchingMinutes = false
         private val boundaryReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                val target = fallbackAt ?: return
-                if (System.currentTimeMillis() >= target) {
-                    WidgetRenderer.updateAll(context.applicationContext)
-                } else {
-                    WidgetRenderer.tick(context.applicationContext)
-                    if (intent.action != Intent.ACTION_TIME_TICK) armCallback(context.applicationContext)
-                }
+                if (fallbackAt == null) return
+                val app = context.applicationContext
+                val minute = intent.action == Intent.ACTION_TIME_TICK
+                if (minute && (!watchingMinutes || !app.getSystemService(android.os.PowerManager::class.java).isInteractive)) return
+                WidgetRenderer.checkLocal(app, checkAge = !minute)
+                if (!minute) armCallback(app)
             }
         }
 
-        private fun watchBoundary(context: Context, target: Long?) {
+        private fun watchBoundary(context: Context, target: Long?, minutes: Boolean = false) {
             val app = context.applicationContext
-            if (target == null && fallbackAt != null) {
+            if (fallbackAt != null && (target == null || watchingMinutes != minutes)) {
                 app.unregisterReceiver(boundaryReceiver)
-            } else if (target != null && fallbackAt == null) {
+                fallbackAt = null
+            }
+            if (target != null && fallbackAt == null) {
                 ContextCompat.registerReceiver(app, boundaryReceiver, IntentFilter().apply {
-                    addAction(Intent.ACTION_TIME_TICK)
+                    if (minutes) addAction(Intent.ACTION_TIME_TICK)
                     addAction(Intent.ACTION_SCREEN_ON)
                     addAction(Intent.ACTION_USER_PRESENT)
                 }, ContextCompat.RECEIVER_NOT_EXPORTED)
             }
+            watchingMinutes = minutes
             fallbackAt = target
             armCallback(app)
         }
@@ -118,6 +121,7 @@ class TodayScheduleWidgetProvider : CampusWidgetProvider() {
         // non-waking window lets the launcher stop counting before a late alarm.
         internal fun scheduleRefresh(
             context: Context, atMillis: Long?, switchAt: Long? = null, watchMinutes: Boolean = false,
+            hourlyAt: Long? = null,
         ): Boolean {
             val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             fun alarm(code: Int) = PendingIntent.getBroadcast(
@@ -133,25 +137,27 @@ class TodayScheduleWidgetProvider : CampusWidgetProvider() {
                 manager.cancel(pending)
                 return false
             }
-            try {
+            val exact = try {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || manager.canScheduleExactAlarms()) {
                     manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pending)
-                    watchBoundary(context, atMillis.takeIf { watchMinutes })
-                    return true
-                }
+                    true
+                } else false
             } catch (_: SecurityException) {
                 // The grant can be revoked between the check and setExact.
+                false
             }
-            watchBoundary(context, atMillis)
+            // A distant next class only changes its displayed hour. Use the same
+            // non-waking slot as the seconds guard, never a minute repeat for it.
+            val guard = switchAt?.takeIf { !exact && it < atMillis }
+            watchBoundary(context, hourlyAt ?: guard ?: atMillis, watchMinutes)
             try {
-                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pending)
-                if (switchAt != null && switchAt < atMillis && switchAt > System.currentTimeMillis()) {
-                    manager.setWindow(AlarmManager.RTC, switchAt, 10 * 60_000L, switch)
-                }
+                if (!exact) manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pending)
+                if (hourlyAt != null) manager.set(AlarmManager.RTC, hourlyAt, switch)
+                else if (guard != null) manager.setWindow(AlarmManager.RTC, guard, 10 * 60_000L, switch)
             } catch (_: SecurityException) {
-                // Both schedule-bearing providers also have a 30-minute update period.
+                // The local handler and 30-minute provider updates remain available.
             }
-            return false
+            return exact
         }
     }
 }

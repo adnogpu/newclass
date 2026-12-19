@@ -53,7 +53,7 @@ jobs:
       - name: Build unsigned iPhone app and verify IPA
         if: matrix.flavor != 'simulator'
         run: |
-          flutter build ios --release --no-codesign --no-pub --build-number="$IOS_BUILD_NUMBER"
+          flutter build ios --release --dart-define=NEWCLASS_USAGE=${{ vars.NEWCLASS_USAGE == 'true' }} --no-codesign --no-pub --build-number="$IOS_BUILD_NUMBER"
           python3 -I -X utf8 tool/ios_package.py "${{ matrix.flavor }}" "$IOS_BUILD_NUMBER"
       - name: Check Flutter and boot iPhone Simulator
         if: matrix.flavor == 'simulator'

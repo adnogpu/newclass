@@ -52,7 +52,7 @@ void main() {
     messenger.setMockMethodCallHandler(native, null);
   });
 
-  test('eight providers and no unrecognized instances', () async {
+  test('registered providers and no unrecognized instances', () async {
     expect(CampusWidget.values.map((v) => v.provider).toSet(), {
       'TodayScheduleWidgetProvider',
       'ElectricityWidgetProvider',
@@ -62,6 +62,7 @@ void main() {
       'NextClassWidgetProvider',
       'WeekScheduleWidgetProvider',
       'CampusWeatherWidgetProvider',
+      'CampusCatWidgetProvider',
     });
     expect((await installedCampusWidgets()).map((i) => i.id), [12, 20]);
   });

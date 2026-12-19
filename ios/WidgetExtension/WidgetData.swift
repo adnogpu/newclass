@@ -29,7 +29,7 @@ struct CampusWeather: Decodable {
         struct Observation: Decodable {
             let time: String
             let temperature_2m: Double
-            let weather_code: Int?
+            let weather_code, is_day: Int?
         }
         struct Daily: Decodable {
             let time: [String]
@@ -91,7 +91,64 @@ struct CampusWeather: Decodable {
     }
 }
 
+struct CampusCatProjection: Decodable {
+    let state: String
+    let nickname, role: String?
+    let fish, level: Int?
+    let labels, festivals, art: [String: String]?
+    let vacations: [[String]]?
+
+    private func dayKey(_ date: Date) -> String {
+        let day = CampusClock.calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", day.year ?? 0, day.month ?? 0, day.day ?? 0)
+    }
+
+    func scene(at now: Date, schedule: CampusSchedule?) -> String {
+        var activeEnd: Date?
+        var next: Date?
+        for course in schedule?.lessons(on: now) ?? [] {
+            guard let start = course.start, let end = course.end, end > now else { continue }
+            if start <= now { activeEnd = min(activeEnd ?? end, end) }
+            else { next = min(next ?? start, start) }
+        }
+        if let activeEnd { return activeEnd.timeIntervalSince(now) <= 600 ? "desk" : "reading" }
+        if let next, next.timeIntervalSince(now) <= 3600 { return "bag" }
+        let hour = CampusClock.calendar.component(.hour, from: now)
+        if hour >= 21 || hour < 6 { return "night" }
+        let today = dayKey(now)
+        if next == nil, vacations?.contains(where: { $0.count == 2 && $0[0] <= today && today <= $0[1] }) == true {
+            return "vacation"
+        }
+        switch hour {
+        case 6, 7: return "stretch"
+        case 11, 12, 17, 18: return "meal"
+        case 14...16, 19, 20: return "study"
+        default: return "asleep"
+        }
+    }
+
+    func decorations(at now: Date, weather: CampusWeather?) -> String {
+        let day = dayKey(now)
+        let fallback = ["01-01": "新年小灯笼", "09-10": "教师节小花", "05-01": "节日蝴蝶结", "10-01": "节日蝴蝶结"]
+        let holiday = festivals?[day] ?? fallback[String(day.suffix(5))] ?? ""
+        guard let weather, let until = weather.freshUntil, now < until, weather.summary(at: now) != nil else { return holiday }
+        let observation = weather.data.current
+        let accessory: String
+        switch observation.weather_code ?? -1 {
+        case 51, 53, 55, 61, 63, 65, 80...82, 95, 96, 99: accessory = "撑起小伞"
+        case 56, 57, 66, 67, 71, 73, 75, 77, 85, 86: accessory = "围上围巾"
+        default:
+            if observation.temperature_2m <= 5 { accessory = "围上围巾" }
+            else if observation.temperature_2m >= 30 { accessory = "摇扇纳凉" }
+            else if observation.weather_code == 0 && observation.is_day != 0 { accessory = "晒太阳" }
+            else { accessory = "" }
+        }
+        return [holiday, accessory].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
 struct CampusSnapshot {
+    var cat: CampusCatProjection?
     var schedule: CampusSchedule?
     var power: CampusPower?
     var weather: CampusWeather?
@@ -102,8 +159,12 @@ struct CampusSnapshot {
     var preview = false
 
     init(_ kind: CampusKind) {
+        if kind == .cat {
+            cat = CampusProjection.cat.read(CampusCatProjection.self)
+            guard cat?.state == "ready" else { return }
+        }
         switch kind {
-        case .schedule, .nextClass, .week, .combined:
+        case .schedule, .nextClass, .week, .combined, .cat:
             schedule = CampusProjection.schedule.read(CampusSchedule.self)
             scheduleError = CampusProjection.scheduleError.read(Bool.self) ?? false
         default: break
@@ -112,7 +173,7 @@ struct CampusSnapshot {
             power = CampusProjection.power.read(CampusPower.self)
             powerError = CampusProjection.powerError.read(Bool.self) ?? false
         }
-        if kind == .weather || kind == .combined {
+        if kind == .weather || kind == .combined || kind == .cat {
             weather = CampusProjection.weather.read(CampusWeather.self)
         }
         if kind == .tasks || kind == .combined {
@@ -166,7 +227,16 @@ struct CampusProvider: TimelineProvider {
         func include(_ date: Date?) {
             if let date, date > now, date < tomorrow { dates.insert(date) }
         }
+        if snapshot.cat?.state == "ready" {
+            for hour in [6, 8, 11, 13, 14, 17, 19, 21] {
+                include(CampusClock.at("\(hour):00", on: now))
+            }
+        }
         for course in snapshot.schedule?.lessons(on: now) ?? [] {
+            if kind == .cat {
+                include(course.start?.addingTimeInterval(-3600))
+                include(course.end?.addingTimeInterval(-600))
+            }
             include(course.start)
             include(course.end)
         }

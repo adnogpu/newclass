@@ -130,6 +130,9 @@ struct IOSFileStore {
     } else if name.hasSuffix(".ics") {
       guard data.starts(with: "BEGIN:VCALENDAR\r\n".utf8),
             data.suffix(15).elementsEqual("END:VCALENDAR\r\n".utf8) else { throw Failure.invalid }
+    } else if name == "newclass-diagnostics.txt" {
+      guard data.count <= 8192,
+            String(data: data, encoding: .utf8)?.hasPrefix("newclass 诊断报告\n") == true else { throw Failure.invalid }
     } else { throw Failure.invalid }
     let fm = FileManager.default
     let dir = fm.temporaryDirectory.appendingPathComponent(SharePayload.id(), isDirectory: true)

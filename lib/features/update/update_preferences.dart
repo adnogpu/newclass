@@ -65,7 +65,7 @@ UpdateInfo _taskInfo(UpdateDownload task, UpdateSettings settings) {
   return cached != null && task.info.samePackage(cached) ? cached : task.info;
 }
 
-/// Used by both Settings and the newclass://update notification destination.
+/// Used by both Settings and the newclass://update deep link.
 Future<void> openUpdateCenter(BuildContext context) =>
     _open(context, history: false);
 
@@ -74,6 +74,7 @@ Future<void> _open(BuildContext context, {required bool history}) async {
   final request = ++_manualRequest;
   final messenger = ScaffoldMessenger.maybeOf(context);
   final service = UpdateService();
+  var offerWebsite = false;
   try {
     final settings = await UpdateSettings.load();
     if (AppVersion.isIOS) {
@@ -119,7 +120,10 @@ Future<void> _open(BuildContext context, {required bool history}) async {
             ? await service.fetchLatest(route: settings.route)
             : await settings.fetch(service, current);
       } on UpdateException catch (error) {
-        if (task == null) rethrow;
+        if (task == null) {
+          offerWebsite = !history && ApkInstaller.supported;
+          rethrow;
+        }
         info = _taskInfo(task, settings);
         warning = '${error.message}。显示上次任务';
       } finally {
@@ -148,6 +152,28 @@ Future<void> _open(BuildContext context, {required bool history}) async {
           content: Text(
             error is UpdateException ? error.message : '检查更新失败，请稍后重试',
           ),
+          action: offerWebsite
+              ? SnackBarAction(
+                  label: '官网下载',
+                  onPressed: () async {
+                    try {
+                      await ApkInstaller.openWebsite();
+                    } catch (error) {
+                      if (messenger.mounted) {
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              error is UpdateException
+                                  ? error.message
+                                  : '无法打开官网',
+                            ),
+                          ),
+                        );
+                      }
+                    }
+                  },
+                )
+              : null,
         ),
       );
     }

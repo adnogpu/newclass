@@ -11,7 +11,6 @@
 	<key>FlutterDeepLinkingEnabled</key><false/>
 	<key>UIBackgroundModes</key><array><string>fetch</string></array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key><array><string>com.adnogpu.newclass.refresh</string></array>
-	<key>NSSupportsLiveActivities</key><true/>
 	<key>UIApplicationShortcutItems</key>
 	<array>
 		<dict><key>UIApplicationShortcutItemTitle</key><string>周课表</string><key>UIApplicationShortcutItemType</key><string>newclass://week</string><key>UIApplicationShortcutItemIconType</key><string>UIApplicationShortcutIconTypeDate</string></dict>

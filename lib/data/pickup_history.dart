@@ -63,16 +63,6 @@ class PickupHistoryEntry {
   PickupGroup get group => PickupGroup.of(saved, isElsewhere);
   String get orderTail => pickupOrderTail(orderSn);
 
-  PickupResult toResult() => PickupResult(
-    orderSn: orderSn,
-    cabinet: cabinetName.isEmpty && box.isEmpty
-        ? null
-        : PickupCabinet(name: cabinetName, box: box, scene: ''),
-    pickupCode: pickupCode,
-    saved: saved,
-    otherCabinet: otherCabinet,
-  );
-
   factory PickupHistoryEntry.fromJson(Map<String, dynamic> json) {
     final orderSn = '${json['orderSn'] ?? ''}'.trim();
     if (!RegExp(r'^\d{6,32}$').hasMatch(orderSn)) {
@@ -108,8 +98,7 @@ class PickupHistoryEntry {
 typedef PickupOwner = ({String suffix, int revision});
 typedef PickupStore = ({SharedPreferences prefs, PickupOwner owner});
 
-// Preferences are cached per engine. Resolve the identity under the same lock
-// as SettingsStore, including on a cold background launch without a UI store.
+// Resolve the identity under the same cache lock as SettingsStore.
 Future<T?> withPickupStore<T>(
   Future<T> Function(PickupStore store) action, {
   PickupOwner? expected,
@@ -181,16 +170,18 @@ class PickupHistoryStore {
   Future<List<PickupHistoryEntry>> add(
     PickupResult result, {
     DateTime? at,
+    PickupOwner? expected,
   }) async =>
-      await withPickupStore((store) => addLocked(store, result, at: at)) ??
+      await withPickupStore(
+        (store) => _addLocked(store, result, at: at),
+        expected: expected,
+      ) ??
       const [];
 
-  /// Also used when completing a watch under the same cache lock.
-  Future<List<PickupHistoryEntry>> addLocked(
+  Future<List<PickupHistoryEntry>> _addLocked(
     PickupStore store,
     PickupResult result, {
     DateTime? at,
-    bool rememberInput = true,
   }) async {
     final entry = PickupHistoryEntry(
       orderSn: result.orderSn,
@@ -206,9 +197,7 @@ class PickupHistoryStore {
       ...readLocked(store).where((item) => item.orderSn != result.orderSn),
     ].take(limit).toList();
     await store.prefs.setString(_key(store), jsonEncode(next));
-    if (rememberInput) {
-      await store.prefs.setString(_last(store), result.orderSn);
-    }
+    await store.prefs.setString(_last(store), result.orderSn);
     return next;
   }
 
