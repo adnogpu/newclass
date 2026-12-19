@@ -15,6 +15,13 @@ function empty(status, extra) {
   return new Response(null, { status, headers: { ...HEADERS, ...extra } });
 }
 
+// EdgeOne redirects HTTP to HTTPS before invoking the cloud function. Its
+// internal request URL may use http even when the public request used TLS.
+// Only trust platform context, never a client-supplied forwarding header.
+function secureIngress({ request, server }) {
+  return new URL(request.url).protocol === 'https:' || Boolean(server?.requestId);
+}
+
 function digest(text) {
   return createHash('sha256').update(text).digest();
 }
@@ -87,7 +94,7 @@ async function parseReport(request, now) {
 
 export async function report(context, getStore, now = Date.now()) {
   const { request, clientIp } = context;
-  if (new URL(request.url).protocol !== 'https:') return empty(403);
+  if (!secureIngress(context)) return empty(403);
   if (request.method !== 'POST') return empty(405, { Allow: 'POST' });
   if (!allowedSource('report', clientIp, now)) return throttled(now);
   let data;
@@ -119,7 +126,7 @@ function authorized(context) {
 
 export async function admin(context, getStore, now = Date.now()) {
   // Never challenge for Basic credentials over a plaintext connection.
-  if (new URL(context.request.url).protocol !== 'https:') return empty(403);
+  if (!secureIngress(context)) return empty(403);
   if (context.request.method !== 'GET') return empty(405, { Allow: 'GET' });
   if (!allowedSource('admin', context.clientIp, now)) return throttled(now);
   if (!authorized(context)) {

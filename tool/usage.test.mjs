@@ -93,6 +93,18 @@ test('明文 HTTP 不接受上报，也不会提示用户提交管理员密码',
   assert.equal(store.events.length, 0);
 });
 
+test('云函数内部转发仍需认证，外部请求头不能替代平台上下文', async () => {
+  const store = new MemoryBlob();
+  const request = new Request('http://synthetic.invalid/admin/usage', {
+    headers: { 'x-forwarded-proto': 'https' },
+  });
+  const context = { request, clientIp: ip };
+  assert.equal((await admin(context, factory(store), now)).status, 403);
+  context.server = { requestId: 'synthetic' };
+  assert.equal((await admin(context, factory(store), now)).status, 401);
+  assert.equal(store.events.length, 0);
+});
+
 async function seed(store, count, day = expired.day) {
   for (let i = 1; i <= count; i++) {
     await accept(store, { day, id: i.toString(16).padStart(32, '0'), seconds: i });
