@@ -64,8 +64,12 @@ class _UsagePreferencesState extends State<UsagePreferences> {
         !tracker.available
             ? '此版本未启用统计服务，不收集数据'
             : tracker.enabled
-            ? '仅上报每日随机标识、日期和前台时长，关闭后清空待上传记录'
-            : '自愿参与，帮助了解每日活跃设备数和平均使用时长',
+            ? switch (tracker.todayConfirmed) {
+                true => '服务器已确认今日活跃，使用时长会继续更新',
+                false => '今日活跃尚未确认，稍后会自动重试',
+                null => '正在等待服务器确认今日活跃',
+              }
+            : '自愿参与，帮助了解每日活跃安装数和平均使用时长',
       ),
       value: tracker.enabled,
       onChanged: _busy || !tracker.available

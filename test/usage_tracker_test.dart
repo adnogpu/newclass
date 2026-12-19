@@ -197,6 +197,43 @@ void main() {
     expect(sent.map((s) => s['seconds']), [15, 15]);
   });
 
+  test(
+    'first opt-in in the foreground registers immediately and only once',
+    () async {
+      tracker.foreground(true);
+      expect(sent, isEmpty);
+      await tracker.setEnabled(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(sent.single['seconds'], 0);
+      expect(tracker.todayConfirmed, isTrue);
+      tracker.foreground(false);
+      await tracker.flush();
+      tracker.foreground(true);
+      await tracker.flush();
+      expect(sent, hasLength(1));
+      await tracker.setEnabled(false);
+      expect(tracker.todayConfirmed, isNull);
+    },
+  );
+
+  test(
+    'failed first visit is confirmed only after a successful retry',
+    () async {
+      tracker.foreground(true);
+      response = 503;
+      await tracker.setEnabled(true);
+      await tracker.flush();
+      expect(tracker.todayConfirmed, isFalse);
+      response = 204;
+      pass(7);
+      tracker.foreground(false);
+      await tracker.flush();
+      expect(tracker.todayConfirmed, isTrue);
+      expect(sent.map((s) => s['seconds']), [0, 7]);
+      expect(sent.first['id'], sent.last['id']);
+    },
+  );
+
   test('old failed uploads expire after two previous days', () async {
     response = 500;
     await tracker.setEnabled(true);

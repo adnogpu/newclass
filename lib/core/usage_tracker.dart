@@ -88,6 +88,15 @@ class UsageTracker extends ChangeNotifier {
   int get _now => _clock().millisecondsSinceEpoch + _offset.inMilliseconds;
   bool _enabled = false;
   bool get enabled => _enabled;
+
+  // A zero-second acknowledgement already counts as one active installation.
+  bool? get todayConfirmed {
+    final day = _days[_now ~/ _dayMs];
+    if (!enabled || day == null) return null;
+    if (day.acknowledged >= 0) return true;
+    return _attempt != null && _sending == null ? false : null;
+  }
+
   bool _foreground = false;
   int? _started;
   int? _attempt;
@@ -136,7 +145,7 @@ class UsageTracker extends ChangeNotifier {
       _sample();
       _stop();
       // A periodic upload can still be sending an earlier foreground total.
-      if (_sending != null) _flushAgain = true;
+      if (_client != null) _flushAgain = true;
       unawaited(flush());
     }
   }
@@ -144,17 +153,21 @@ class UsageTracker extends ChangeNotifier {
   void _start() {
     _started = _elapsedMs();
     _sample();
-    _timer = Timer.periodic(const Duration(seconds: 30), (_) {
+    _timer = Timer.periodic(const Duration(seconds: 30), (timer) {
+      final previousDay = _days.keys.last;
       _sample();
       final last = _attempt;
-      if (last == null || _elapsedMs() - last >= 300000) unawaited(flush());
+      final day = _now ~/ _dayMs;
+      if (last == null ||
+          day != previousDay ||
+          (timer.tick == 1 && _days[day]?.acknowledged == 0) ||
+          _elapsedMs() - last >= 300000) {
+        unawaited(flush());
+      }
     });
-    // Retry earlier days on the next foreground visit, without a background job.
-    if (_days.keys.any(
-      (day) =>
-          day < _now ~/ _dayMs &&
-          _days[day]!.seconds > _days[day]!.acknowledged,
-    )) {
+    // Register the first foreground visit without waiting for the 30 s sample.
+    // On subsequent visits only retry totals that the server has not received.
+    if (_days.values.any((day) => day.seconds > day.acknowledged)) {
       unawaited(flush());
     }
   }
@@ -216,6 +229,7 @@ class UsageTracker extends ChangeNotifier {
       } while (enabled && _flushAgain);
     } finally {
       _sending = null;
+      if (enabled) notifyListeners();
     }
   }
 
