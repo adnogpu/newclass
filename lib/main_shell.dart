@@ -1,7 +1,9 @@
 part of 'app.dart';
 
 class _MainShell extends StatefulWidget {
-  const _MainShell({super.key, required this.destination});
+  const _MainShell({super.key, required this.destination, required this.now});
+
+  final DateTime Function() now;
 
   final ValueNotifier<_Destination> destination;
 
@@ -30,8 +32,8 @@ class _MainShellState extends State<_MainShell>
     ),
     _MainTab.week: (
       label: '课表',
-      icon: Icons.calendar_view_week_outlined,
-      active: Icons.calendar_view_week_rounded,
+      icon: Icons.grid_view_outlined,
+      active: Icons.grid_view_rounded,
     ),
     _MainTab.study: (
       label: '学习',
@@ -40,8 +42,8 @@ class _MainShellState extends State<_MainShell>
     ),
     _MainTab.campus: (
       label: '校园',
-      icon: Icons.school_outlined,
-      active: Icons.school_rounded,
+      icon: Icons.account_balance_outlined,
+      active: Icons.account_balance_rounded,
     ),
     _MainTab.settings: (
       label: '设置',
@@ -108,6 +110,7 @@ class _MainShellState extends State<_MainShell>
         final tab = destination.main;
         return AppBackground(
           child: Scaffold(
+            backgroundColor: Colors.transparent,
             body: Row(
               children: [
                 if (wide)
@@ -175,6 +178,7 @@ class _MainShellState extends State<_MainShell>
                               ? 1160
                               : 680,
                           ScheduleScreen(
+                            now: widget.now,
                             showToday: _scheduleTab == _MainTab.today,
                             active: tab == _MainTab.today,
                             onPower: () => _selectCampus(CampusTab.electricity),
@@ -182,7 +186,7 @@ class _MainShellState extends State<_MainShell>
                           ),
                         ),
                         if (tab == _MainTab.study)
-                          _limit(760, const StudyScreen())
+                          _limit(760, StudyScreen(now: widget.now))
                         else
                           const SizedBox.shrink(),
                         if (_visited.contains(_MainTab.campus))
@@ -224,9 +228,7 @@ class _MainShellState extends State<_MainShell>
   Widget _navigationButton(ThemeData theme, _MainTab item, bool selected) {
     final destination = _items[item]!;
     final colors = theme.colorScheme;
-    final foreground = selected
-        ? colors.onPrimaryContainer
-        : colors.onSurfaceVariant;
+    final foreground = selected ? colors.primary : colors.onSurfaceVariant;
     return Semantics(
       selected: selected,
       button: true,
@@ -235,12 +237,12 @@ class _MainShellState extends State<_MainShell>
         customBorder: const StadiumBorder(),
         onTap: () => _select(item),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 3),
+          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               SizedBox(
-                height: 30,
+                height: 34,
                 child: Center(
                   child: AnimatedScale(
                     scale: selected ? 1.08 : 1,
@@ -250,7 +252,7 @@ class _MainShellState extends State<_MainShell>
                     curve: Curves.easeOutCubic,
                     child: Icon(
                       selected ? destination.active : destination.icon,
-                      size: 22,
+                      size: 23,
                       color: foreground,
                     ),
                   ),
@@ -260,7 +262,8 @@ class _MainShellState extends State<_MainShell>
               Text(
                 destination.label,
                 textAlign: TextAlign.center,
-                style: theme.textTheme.labelSmall?.copyWith(
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontSize: 11.7,
                   color: foreground,
                   fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
                 ),
@@ -277,20 +280,21 @@ class _MainShellState extends State<_MainShell>
     final colors = theme.colorScheme;
     return SafeArea(
       top: false,
-      minimum: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+      minimum: const EdgeInsets.fromLTRB(15, 0, 15, 10),
       child: Padding(
         padding: const EdgeInsets.only(top: 6, bottom: 4),
         child: Material(
-          color: colors.surfaceContainerLow,
-          elevation: 2,
-          shadowColor: colors.shadow.withValues(alpha: .18),
-          shape: StadiumBorder(side: BorderSide(color: colors.outlineVariant)),
+          color: colors.surfaceContainerLowest,
+          elevation: 6,
+          surfaceTintColor: Colors.transparent,
+          shadowColor: colors.shadow.withValues(alpha: .23),
+          borderRadius: BorderRadius.circular(35),
           child: Padding(
-            padding: const EdgeInsets.all(5),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
             child: LayoutBuilder(
               builder: (context, bounds) {
                 final slot = bounds.maxWidth / _items.length;
-                final width = (slot * .78).clamp(0.0, 54.0).toDouble();
+                final width = (slot * .86).clamp(0.0, 62.0).toDouble();
                 final start = slot * tab.index + (slot - width) / 2;
                 final indicator = IgnorePointer(
                   key: const ValueKey('main-indicator'),
@@ -306,17 +310,17 @@ class _MainShellState extends State<_MainShell>
                     if (_reduceMotion)
                       PositionedDirectional(
                         start: start,
-                        top: 4,
+                        top: 7,
                         width: width,
-                        height: 30,
+                        height: 34,
                         child: indicator,
                       )
                     else
                       AnimatedPositionedDirectional(
                         start: start,
-                        top: 4,
+                        top: 7,
                         width: width,
-                        height: 30,
+                        height: 34,
                         duration: const Duration(milliseconds: 260),
                         curve: Curves.easeOutCubic,
                         child: indicator,

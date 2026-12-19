@@ -26,21 +26,154 @@ class ElectricitySummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final paper = scheme.tertiaryContainer;
-    final ink = scheme.onTertiaryContainer;
+    final dark = theme.brightness == Brightness.dark;
+    final ink = dark ? scheme.onPrimaryContainer : scheme.onPrimary;
+    final paper = dark ? scheme.primaryContainer : scheme.primary;
     final degree = balance?.displayDegree ?? '';
     final roomName = room?.displayName ?? '';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainerLowest,
-            border: Border.all(color: scheme.outlineVariant),
-            borderRadius: BorderRadius.circular(22),
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Ink(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [paper, Color.lerp(paper, ink, .16)!],
+                begin: Alignment.centerLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 12, 14, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.bolt_rounded, size: 23, color: ink),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '剩余电量',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: ink,
+                          ),
+                        ),
+                      ),
+                      IconButton.filledTonal(
+                        tooltip: '刷新',
+                        onPressed: loading ? null : onRefresh,
+                        style: IconButton.styleFrom(
+                          backgroundColor: ink.withValues(alpha: .15),
+                          foregroundColor: ink,
+                        ),
+                        icon: loading
+                            ? SizedBox.square(
+                                dimension: 19,
+                                child: CircularProgressIndicator(
+                                  color: ink,
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.refresh_rounded),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        flex: 6,
+                        child: FittedBox(
+                          alignment: AlignmentDirectional.centerStart,
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Text(
+                                degree.isEmpty ? '—' : degree,
+                                style: TextStyle(
+                                  color: ink,
+                                  fontSize: 52,
+                                  height: 1.08,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -1,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '度',
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  color: ink,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 4,
+                        child: Align(
+                          alignment: AlignmentDirectional.bottomEnd,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 180),
+                            child: AspectRatio(
+                              aspectRatio: 340 / 146,
+                              child: CustomPaint(
+                                painter: _CampusPainter(
+                                  ink: ink,
+                                  paper: Color.lerp(paper, ink, .18)!,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (updatedLabel.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Icon(
+                            Icons.schedule_rounded,
+                            size: 15,
+                            color: ink,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            updatedLabel,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: ink,
+                              height: 1.55,
+                              fontSize: 13,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
             child: Row(
               children: [
                 const IconBadge(icon: Icons.apartment_rounded),
@@ -66,124 +199,8 @@ class ElectricitySummaryCard extends StatelessWidget {
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 12),
-        Material(
-          color: paper,
-          borderRadius: BorderRadius.circular(26),
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 12, 14, 18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.bolt_rounded, size: 23, color: ink),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        '剩余电量',
-                        style: theme.textTheme.titleSmall?.copyWith(color: ink),
-                      ),
-                    ),
-                    IconButton.filledTonal(
-                      tooltip: '刷新',
-                      onPressed: loading ? null : onRefresh,
-                      style: IconButton.styleFrom(
-                        backgroundColor: ink.withValues(alpha: .09),
-                        foregroundColor: ink,
-                      ),
-                      icon: loading
-                          ? SizedBox.square(
-                              dimension: 19,
-                              child: CircularProgressIndicator(
-                                color: ink,
-                                strokeWidth: 2,
-                              ),
-                            )
-                          : const Icon(Icons.refresh_rounded),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      flex: 6,
-                      child: FittedBox(
-                        alignment: AlignmentDirectional.centerStart,
-                        fit: BoxFit.scaleDown,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.baseline,
-                          textBaseline: TextBaseline.alphabetic,
-                          children: [
-                            Text(
-                              degree.isEmpty ? '—' : degree,
-                              style: TextStyle(
-                                color: ink,
-                                fontSize: 68,
-                                height: 1.08,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -2,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              '度',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                color: ink,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 4,
-                      child: Align(
-                        alignment: AlignmentDirectional.bottomEnd,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 180),
-                          child: AspectRatio(
-                            aspectRatio: 340 / 146,
-                            child: CustomPaint(
-                              painter: _CampusPainter(ink: ink, paper: paper),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (updatedLabel.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Icon(Icons.schedule_rounded, size: 15, color: ink),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          updatedLabel,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: ink,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

@@ -261,26 +261,22 @@ class _PickupScreenState extends State<PickupScreen> {
       padding: const EdgeInsets.only(top: 12),
       child: GestureDetector(
         onLongPress: _loading ? null : () => _delete(order),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (result != null)
-              _PickupTicket(result: result)
-            else
-              ListTile(
-                title: Text('订单尾号 ${pickupOrderTail(order)}'),
-                subtitle: Text(error ?? '查询中…'),
-                trailing: error == null
-                    ? null
-                    : TextButton(
-                        onPressed: _loading
-                            ? null
-                            : () => _query([order], retry: true),
-                        child: const Text('重试'),
-                      ),
+        child: result != null
+            ? _PickupTicket(result: result)
+            : Card(
+                child: ListTile(
+                  title: Text('订单尾号 ${pickupOrderTail(order)}'),
+                  subtitle: Text(error ?? '查询中…'),
+                  trailing: error == null
+                      ? null
+                      : TextButton(
+                          onPressed: _loading
+                              ? null
+                              : () => _query([order], retry: true),
+                          child: const Text('重试'),
+                        ),
+                ),
               ),
-          ],
-        ),
       ),
     );
   }
@@ -291,82 +287,91 @@ class _PickupScreenState extends State<PickupScreen> {
   });
 
   Widget _input(ColorScheme scheme) {
-    return Material(
-      color: scheme.surfaceContainerLowest,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(22),
-        side: BorderSide(color: scheme.outlineVariant),
+    final field = TextField(
+      controller: _controller,
+      readOnly: _loading,
+      minLines: 1,
+      maxLines: 3,
+      keyboardType: TextInputType.multiline,
+      textInputAction: TextInputAction.search,
+      onSubmitted: _submit,
+      onChanged: (_) => _resetResult(),
+      decoration: InputDecoration(
+        labelText: '订单号',
+        filled: true,
+        fillColor: scheme.surfaceContainerLow,
+        enabledBorder: OutlineInputBorder(
+          borderSide: BorderSide.none,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        suffixIcon: _controller.text.isEmpty
+            ? null
+            : IconButton(
+                tooltip: '清空输入',
+                onPressed: _loading
+                    ? null
+                    : () {
+                        _controller.clear();
+                        _resetResult();
+                      },
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
       ),
+    );
+    final search = FilledButton(
+      onPressed: _loading ? null : () => _submit(_controller.text),
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(76, 56),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      child: _loading
+          ? const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Text('查询'),
+    );
+    return Card(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _controller,
-                    readOnly: _loading,
-                    minLines: 1,
-                    maxLines: 3,
-                    keyboardType: TextInputType.multiline,
-                    textInputAction: TextInputAction.search,
-                    onSubmitted: _submit,
-                    onChanged: (_) => _resetResult(),
-                    decoration: InputDecoration(
-                      labelText: '订单号',
-                      filled: true,
-                      fillColor: scheme.surfaceContainerLow,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      suffixIcon: _controller.text.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: '清空输入',
-                              onPressed: _loading
-                                  ? null
-                                  : () {
-                                      _controller.clear();
-                                      _resetResult();
-                                    },
-                              icon: const Icon(Icons.close_rounded, size: 18),
-                            ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: _loading ? null : () => _submit(_controller.text),
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(76, 52),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  child: _loading
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('查询'),
-                ),
-              ],
+            LayoutBuilder(
+              builder: (context, bounds) {
+                final stacked =
+                    bounds.maxWidth <
+                    150 + MediaQuery.textScalerOf(context).scale(16) * 6;
+                return stacked
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 10,
+                        children: [field, search],
+                      )
+                    : Row(
+                        spacing: 10,
+                        children: [
+                          Expanded(child: field),
+                          search,
+                        ],
+                      );
+              },
             ),
-            Row(
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 4,
               children: [
                 TextButton.icon(
                   onPressed: _loading ? null : _paste,
                   icon: const Icon(Icons.content_paste_rounded, size: 18),
                   label: const Text('粘贴识别'),
                 ),
-                Expanded(
-                  child: Text(
-                    '自动去重 · 最多 ${PickupOrders.limit} 单',
-                    textAlign: TextAlign.end,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
+                Text(
+                  '自动去重 · 最多 ${PickupOrders.limit} 单',
+                  textAlign: TextAlign.end,
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: scheme.onSurfaceVariant),
                 ),
               ],
             ),
@@ -381,11 +386,36 @@ class _PickupScreenState extends State<PickupScreen> {
     );
   }
 
+  Widget _historyCard(List<PickupHistoryEntry> entries) => Card(
+    clipBehavior: Clip.antiAlias,
+    child: Column(
+      children: [
+        for (final (i, entry) in entries.indexed) ...[
+          if (i > 0) const Divider(height: 1, indent: 16, endIndent: 16),
+          _HistoryTile(
+            entry: entry,
+            onTap: _loading ? null : () => _query([entry.orderSn]),
+            onDelete: _loading ? null : () => _delete(entry.orderSn),
+          ),
+        ],
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final current = [
+      for (final group in PickupGroup.values)
+        if (group != PickupGroup.collected)
+          ..._history.where((e) => e.group == group),
+    ];
+    final collected = _history
+        .where((e) => e.group == PickupGroup.collected)
+        .toList();
     return Material(
-      color: scheme.surface,
+      type: widget.embedded ? MaterialType.transparency : MaterialType.canvas,
+      color: widget.embedded ? null : scheme.surface,
       child: SafeArea(
         top: !widget.embedded,
         left: !widget.embedded,
@@ -411,63 +441,46 @@ class _PickupScreenState extends State<PickupScreen> {
               const _PickupEmptyCard(),
             ],
             if (_history.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Material(
-                color: scheme.surfaceContainerLowest,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(22),
-                  side: BorderSide(color: scheme.outlineVariant),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 2, 6, 0),
-                      child: SectionLabel(
-                        text: '历史订单',
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '长按删除',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                            TextButton(
-                              onPressed: _loading ? null : _delete,
-                              child: const Text('清空'),
-                            ),
-                          ],
+              const SizedBox(height: 16),
+              Padding(
+                padding: const EdgeInsets.only(left: 3, bottom: 6),
+                child: SectionLabel(
+                  text: '历史订单',
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          '长按删除',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
                         ),
                       ),
-                    ),
-                    for (final group in PickupGroup.values) ...[
-                      if (group == PickupGroup.collected &&
-                          _history.any((e) => e.group == group))
-                        const Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                          child: SectionLabel(text: '已取订单'),
-                        ),
-                      for (final entry in _history.where(
-                        (e) => e.group == group,
-                      )) ...[
-                        const Divider(height: 1, indent: 14, endIndent: 14),
-                        _HistoryTile(
-                          entry: entry,
-                          onTap: _loading
-                              ? null
-                              : () => _query([entry.orderSn]),
-                          onDelete: _loading
-                              ? null
-                              : () => _delete(entry.orderSn),
-                        ),
-                      ],
+                      TextButton(
+                        onPressed: _loading ? null : _delete,
+                        child: const Text('清空'),
+                      ),
                     ],
-                  ],
+                  ),
                 ),
               ),
+              if (current.isNotEmpty) _historyCard(current),
+              if (collected.isNotEmpty) ...[
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    3,
+                    current.isEmpty ? 0 : 18,
+                    3,
+                    10,
+                  ),
+                  child: Text(
+                    '已取订单',
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ),
+                _historyCard(collected),
+              ],
             ],
           ],
         ),

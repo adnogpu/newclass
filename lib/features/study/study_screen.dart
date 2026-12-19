@@ -16,7 +16,9 @@ import '../tasks/task_store.dart';
 import '../tasks/tasks.dart';
 
 class StudyScreen extends StatefulWidget {
-  const StudyScreen({super.key});
+  const StudyScreen({super.key, this.now = DateTime.now});
+
+  final DateTime Function() now;
 
   @override
   State<StudyScreen> createState() => _StudyScreenState();
@@ -50,7 +52,7 @@ class _StudyScreenState extends State<StudyScreen> {
     final settings = context.watch<SettingsStore>();
     final tasks = TaskStore.of(settings);
     final colors = Theme.of(context).colorScheme;
-    final now = DateTime.now();
+    final now = widget.now();
     final stats = settings.schedule == null
         ? null
         : courseStatistics(settings, now);
@@ -65,8 +67,7 @@ class _StudyScreenState extends State<StudyScreen> {
           return _Summary(
             title: '作业与待办',
             icon: Icons.checklist_rounded,
-            color: colors.primaryContainer,
-            foreground: colors.onPrimaryContainer,
+            color: colors.primary,
             value: !tasks.ready
                 ? '读取中…'
                 : tasks.failed
@@ -82,8 +83,7 @@ class _StudyScreenState extends State<StudyScreen> {
       _Summary(
         title: '课程统计',
         icon: Icons.bar_chart_rounded,
-        color: colors.secondaryContainer,
-        foreground: colors.onSecondaryContainer,
+        color: colors.secondary,
         value: stats == null ? '暂无课表' : '本周剩 ${stats.thisWeek.remaining} 次',
         detail: stats == null
             ? '同步或添加后查看'
@@ -94,16 +94,22 @@ class _StudyScreenState extends State<StudyScreen> {
     return SafeArea(
       child: LayoutBuilder(
         builder: (context, bounds) {
-          final narrow =
-              bounds.maxWidth < MediaQuery.textScalerOf(context).scale(316);
+          final scaler = MediaQuery.textScalerOf(context);
+          final available = bounds.maxWidth - 40;
+          final narrow = available < 12 + 2 * (72 + scaler.scale(15) * 5);
+          final wide = available >= 16 + 2 * (102 + scaler.scale(16) * 9);
           return ListView(
             key: const PageStorageKey('study'),
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
             children: [
               PageHeader(
                 title: '学习',
                 actions: [
-                  IconButton(
+                  IconButton.filled(
+                    style: IconButton.styleFrom(
+                      backgroundColor: colors.surfaceContainerLowest,
+                      foregroundColor: colors.onSurface,
+                    ),
                     tooltip: '全局搜索',
                     onPressed: () => showGlobalSearch(context),
                     icon: const Icon(Icons.search_rounded),
@@ -127,16 +133,41 @@ class _StudyScreenState extends State<StudyScreen> {
                     ],
                   ),
                 ),
-              const _Group('日程与自习', [
-                ('校历与倒计时', Icons.event_available_outlined, CalendarPage()),
-                ('空教室查询', Icons.meeting_room_outlined, ClassroomsPage()),
-                ('好友课表', Icons.people_outline_rounded, FriendsPage()),
-              ]),
-              const _Group('课表与学期', [
-                ('课表变动', Icons.swap_horiz_rounded, ChangesPage()),
-                ('学期回顾', Icons.auto_stories_outlined, SemesterReportPage()),
-                ('课表偏好与学期存档', Icons.tune_rounded, SchedulePreferencesPage()),
-              ]),
+              const SizedBox(height: 24),
+              Flex(
+                direction: wide ? Axis.horizontal : Axis.vertical,
+                crossAxisAlignment: wide
+                    ? CrossAxisAlignment.start
+                    : CrossAxisAlignment.stretch,
+                spacing: wide ? 16 : 24,
+                children: [
+                  for (final group in const [
+                    _Group('日程与自习', [
+                      (
+                        '校历与倒计时',
+                        Icons.event_available_outlined,
+                        CalendarPage(),
+                      ),
+                      ('空教室查询', Icons.meeting_room_outlined, ClassroomsPage()),
+                      ('好友课表', Icons.people_outline_rounded, FriendsPage()),
+                    ]),
+                    _Group('课表与学期', [
+                      ('课表变动', Icons.swap_horiz_rounded, ChangesPage()),
+                      (
+                        '学期回顾',
+                        Icons.auto_stories_outlined,
+                        SemesterReportPage(),
+                      ),
+                      (
+                        '课表偏好与学期存档',
+                        Icons.tune_rounded,
+                        SchedulePreferencesPage(),
+                      ),
+                    ]),
+                  ])
+                    if (wide) Expanded(child: group) else group,
+                ],
+              ),
             ],
           );
         },
@@ -155,7 +186,6 @@ class _Summary extends StatelessWidget {
     required this.title,
     required this.icon,
     required this.color,
-    required this.foreground,
     required this.value,
     required this.detail,
     required this.page,
@@ -163,16 +193,14 @@ class _Summary extends StatelessWidget {
 
   final String title, value, detail;
   final IconData icon;
-  final Color color, foreground;
+  final Color color;
   final Widget page;
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme
-        .apply(bodyColor: foreground, displayColor: foreground);
-    return Material(
-      color: color,
-      borderRadius: BorderRadius.circular(24),
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => _open(context, page),
@@ -182,22 +210,35 @@ class _Summary extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Icon(icon, color: foreground, size: 26),
+                  Icon(icon, color: color, size: 21),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(title, style: theme.textTheme.titleSmall),
+                  ),
                   Icon(
                     Icons.chevron_right_rounded,
-                    color: foreground,
-                    size: 20,
+                    color: colors.outline,
+                    size: 18,
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-              Text(title, style: text.titleMedium),
-              const SizedBox(height: 14),
-              Text(value, style: text.titleLarge),
+              const SizedBox(height: 16),
+              Text(
+                value,
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
               const SizedBox(height: 4),
-              Text(detail, style: text.bodySmall),
+              Text(
+                detail,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  fontSize: 13,
+                ),
+              ),
             ],
           ),
         ),
@@ -214,69 +255,40 @@ class _Group extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), colors = theme.colorScheme;
-    final accents = [
-      (colors.tertiaryContainer, colors.onTertiaryContainer),
-      (colors.secondaryContainer, colors.onSecondaryContainer),
-      (colors.primaryContainer, colors.onPrimaryContainer),
-    ];
+    final accents = [colors.primary, colors.secondary, colors.tertiary];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 24),
-        SectionLabel(text: title),
-        const SizedBox(height: 10),
-        Material(
-          color: colors.surfaceContainerLowest,
-          borderRadius: BorderRadius.circular(24),
+        Padding(
+          padding: const EdgeInsets.only(left: 3, bottom: 12),
+          child: SectionLabel(text: title),
+        ),
+        Card(
           clipBehavior: Clip.antiAlias,
-          child: LayoutBuilder(
-            builder: (context, bounds) {
-              final compact =
-                  bounds.maxWidth < MediaQuery.textScalerOf(context).scale(270);
-              final items = [
-                for (final (i, (label, icon, page)) in links.indexed)
-                  InkWell(
-                    onTap: () => _open(context, page),
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        vertical: compact ? 10 : 18,
-                        horizontal: compact ? 14 : 5,
-                      ),
-                      child: Flex(
-                        direction: compact ? Axis.horizontal : Axis.vertical,
-                        spacing: 9,
-                        children: [
-                          IconBadge(
-                            icon: icon,
-                            background: accents[i].$1,
-                            color: accents[i].$2,
-                          ),
-                          if (compact)
-                            Expanded(
-                              child: Text(
-                                label,
-                                style: theme.textTheme.titleSmall,
-                              ),
-                            )
-                          else
-                            Text(
-                              label,
-                              style: theme.textTheme.titleSmall,
-                              textAlign: TextAlign.center,
-                            ),
-                        ],
-                      ),
-                    ),
+          child: Column(
+            children: [
+              for (final (i, (label, icon, page)) in links.indexed) ...[
+                if (i != 0) const Divider(height: 1, indent: 66, endIndent: 16),
+                ListTile(
+                  contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
+                  horizontalTitleGap: 12,
+                  leading: IconBadge(
+                    icon: icon,
+                    size: 38,
+                    radius: 12,
+                    background: accents[i].withValues(alpha: .11),
+                    color: accents[i],
                   ),
-              ];
-              if (compact) return Column(children: items);
-              return IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [for (final item in items) Expanded(child: item)],
+                  title: Text(label, style: theme.textTheme.titleMedium),
+                  trailing: Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: colors.outline,
+                  ),
+                  onTap: () => _open(context, page),
                 ),
-              );
-            },
+              ],
+            ],
           ),
         ),
       ],

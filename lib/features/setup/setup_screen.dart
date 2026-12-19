@@ -127,135 +127,167 @@ class _SetupScreenState extends State<SetupScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final compact = MediaQuery.sizeOf(context).height < 690;
+    final colors = theme.colorScheme;
+    final compact = MediaQuery.sizeOf(context).height < 720;
     return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: AutofillGroup(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.auto_stories_rounded,
-                          size: 32,
-                          color: theme.colorScheme.primary,
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          'newclass',
-                          style: theme.textTheme.headlineSmall?.copyWith(
-                            letterSpacing: -1.3,
+      body: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [colors.primaryContainer, colors.surface],
+            stops: const [0, .48],
+          ),
+        ),
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: AutofillGroup(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.auto_stories_rounded,
+                            size: 32,
+                            color: colors.primary,
                           ),
+                          const SizedBox(width: 10),
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'newclass',
+                                style: theme.textTheme.headlineSmall,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '南京理工大学泰州科技学院',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
                         ),
+                      ),
+                      if (!compact) ...[
+                        const SizedBox(height: 16),
+                        const CampusDrawing(),
                       ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '南京理工大学泰州科技学院',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    if (!compact) ...[
-                      const SizedBox(height: 16),
-                      const CampusDrawing(),
-                    ],
-                    const SizedBox(height: 26),
-                    const SectionLabel(text: '教务登录'),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _accountController,
-                      readOnly: _restore?.account != null,
-                      textInputAction: TextInputAction.next,
-                      autofillHints: const [AutofillHints.username],
-                      decoration: const InputDecoration(
-                        labelText: '教务账号',
-                        prefixIcon: Icon(Icons.person_outline_rounded),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _passwordController,
-                      obscureText: _obscurePassword,
-                      textInputAction: TextInputAction.next,
-                      autofillHints: const [AutofillHints.password],
-                      decoration: InputDecoration(
-                        labelText: '密码',
-                        prefixIcon: const Icon(Icons.lock_outline_rounded),
-                        suffixIcon: IconButton(
-                          tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
-                          onPressed: () => setState(
-                            () => _obscurePassword = !_obscurePassword,
-                          ),
-                          icon: Icon(
-                            _obscurePassword
-                                ? Icons.visibility_off_outlined
-                                : Icons.visibility_outlined,
+                      const SizedBox(height: 20),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(18),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const SectionLabel(text: '教务登录'),
+                              const SizedBox(height: 14),
+                              TextField(
+                                controller: _accountController,
+                                readOnly: _restore?.account != null,
+                                textInputAction: TextInputAction.next,
+                                autofillHints: const [AutofillHints.username],
+                                decoration: const InputDecoration(
+                                  labelText: '教务账号',
+                                  prefixIcon: Icon(
+                                    Icons.person_outline_rounded,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              TextField(
+                                controller: _passwordController,
+                                obscureText: _obscurePassword,
+                                textInputAction: TextInputAction.next,
+                                autofillHints: const [AutofillHints.password],
+                                decoration: InputDecoration(
+                                  labelText: '密码',
+                                  prefixIcon: const Icon(
+                                    Icons.lock_outline_rounded,
+                                  ),
+                                  suffixIcon: IconButton(
+                                    tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
+                                    onPressed: () => setState(
+                                      () =>
+                                          _obscurePassword = !_obscurePassword,
+                                    ),
+                                    icon: Icon(
+                                      _obscurePassword
+                                          ? Icons.visibility_off_outlined
+                                          : Icons.visibility_outlined,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 22),
+                              const SectionLabel(text: '寝室电费'),
+                              const SizedBox(height: 14),
+                              TextField(
+                                controller: _roomController,
+                                keyboardType: TextInputType.number,
+                                textInputAction: TextInputAction.done,
+                                onSubmitted: (_) => _submit(),
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                  LengthLimitingTextInputFormatter(6),
+                                ],
+                                decoration: InputDecoration(
+                                  labelText: '宿舍房间号',
+                                  hintText: '3–6 位数字',
+                                  errorText:
+                                      _roomController.text.isNotEmpty &&
+                                          !SettingsStore.isValidRoomNo(
+                                            _roomController.text,
+                                          )
+                                      ? '请输入 3–6 位数字'
+                                      : null,
+                                  prefixIcon: const Icon(
+                                    Icons.meeting_room_outlined,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 24),
-                    const SectionLabel(text: '寝室电费'),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _roomController,
-                      keyboardType: TextInputType.number,
-                      textInputAction: TextInputAction.done,
-                      onSubmitted: (_) => _submit(),
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(6),
+                      const SizedBox(height: 18),
+                      PrimaryButton(
+                        label: '开始使用',
+                        icon: Icons.arrow_forward_rounded,
+                        loading: _saving,
+                        onPressed: _valid ? _submit : null,
+                      ),
+                      if (supportsSettingsCode) ...[
+                        const SizedBox(height: 8),
+                        if (_restore case final restore?)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.qr_code_rounded),
+                            title: Text('已选择 ${restore.count} 项个人设置'),
+                            subtitle: const Text('开始使用后应用，课表需登录同步'),
+                            trailing: IconButton(
+                              tooltip: '取消导入',
+                              onPressed: _saving ? null : _discardRestore,
+                              icon: const Icon(Icons.close_rounded),
+                            ),
+                          )
+                        else
+                          TextButton.icon(
+                            onPressed: _saving ? null : _chooseSettings,
+                            icon: const Icon(Icons.qr_code_scanner_rounded),
+                            label: const Text('从设置码恢复'),
+                          ),
                       ],
-                      decoration: InputDecoration(
-                        labelText: '宿舍房间号',
-                        hintText: '3–6 位数字',
-                        errorText:
-                            _roomController.text.isNotEmpty &&
-                                !SettingsStore.isValidRoomNo(
-                                  _roomController.text,
-                                )
-                            ? '请输入 3–6 位数字'
-                            : null,
-                        prefixIcon: const Icon(Icons.meeting_room_outlined),
-                      ),
-                    ),
-
-                    const SizedBox(height: 26),
-                    PrimaryButton(
-                      label: '开始使用',
-                      icon: Icons.arrow_forward_rounded,
-                      loading: _saving,
-                      onPressed: _valid ? _submit : null,
-                    ),
-                    if (supportsSettingsCode) ...[
-                      const SizedBox(height: 8),
-                      if (_restore case final restore?)
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.qr_code_rounded),
-                          title: Text('已选择 ${restore.count} 项个人设置'),
-                          subtitle: const Text('开始使用后应用，课表需登录同步'),
-                          trailing: IconButton(
-                            tooltip: '取消导入',
-                            onPressed: _saving ? null : _discardRestore,
-                            icon: const Icon(Icons.close_rounded),
-                          ),
-                        )
-                      else
-                        TextButton.icon(
-                          onPressed: _saving ? null : _chooseSettings,
-                          icon: const Icon(Icons.qr_code_scanner_rounded),
-                          label: const Text('从设置码恢复'),
-                        ),
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),

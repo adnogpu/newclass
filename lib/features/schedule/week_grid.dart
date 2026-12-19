@@ -96,9 +96,9 @@ class _WeekGridState extends State<_WeekGrid> {
       widget.week,
       day,
     )) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('目标日期已有调休安排，请先撤销调休或选择其他日期')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('目标日期已有调休安排，请先撤销调休或选择其他日期')));
       return;
     }
     final series = store.edits.series(store.originalSchedule)[course.editId];
@@ -210,354 +210,422 @@ class _WeekGridState extends State<_WeekGrid> {
           slots,
         ),
     ];
-    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-    final axis = 48.0 * scale.clamp(1.0, 1.55);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final compact = constraints.maxHeight < 150 * scale;
-        final headerHeight = math.min(
-          (compact ? 32.0 : 64.0) * math.max(1.0, scale),
-          constraints.maxHeight * .5,
-        );
-        final viewport = constraints.maxWidth - axis;
-        final row = math
-            .max(
-              106.0 * scale,
-              (constraints.maxHeight - headerHeight - 1) / slots.length,
-            )
-            .clamp(100.0, math.max(200.0, 106.0 * scale))
-            .toDouble();
-        // Fit whole days in the viewport, allowing conflicting classes to widen one day.
-        final visibleDays = (viewport / (78 * math.max(1.0, scale)))
-            .floor()
-            .clamp(1, count);
-        final dayWidth = viewport / visibleDays;
-        final widths = byDay
-            .map(
-              (items) => items.fold(
-                dayWidth,
-                (w, item) => math.max(w, item.columns * 74.0 * scale),
-              ),
-            )
-            .toList();
-        final starts = <double>[0];
-        for (final width in widths) {
-          starts.add(starts.last + width);
-        }
-        final focus = selected != null
-            ? selected.weekday - 1
-            : today < count
-            ? today
-            : -1;
-        final key = (widget.start, viewport, focus, count);
-        if (_positioned != key) {
-          _positioned = key;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted || !_daysScroll.hasClients || _positioned != key) {
-              return;
-            }
-            // Start on a day boundary and keep today visible even if earlier
-            // days expanded to accommodate simultaneous courses.
-            var leading = math.max(0, focus - (visibleDays - 1) ~/ 2);
-            while (leading < focus &&
-                starts[focus + 1] - starts[leading] > viewport) {
-              leading++;
-            }
-            final target = starts[leading];
-            _daysScroll.jumpTo(
-              target.clamp(0.0, _daysScroll.position.maxScrollExtent),
-            );
-            _follow();
-          });
-        }
-        Widget header(int i) {
-          final active = i == focus;
-          final day = widget.start.add(Duration(days: i));
-          if (compact) {
-            return SizedBox(
-              width: widths[i],
-              child: Center(
-                child: Text(
-                  '周${_days[i]} ${day.day}',
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: active ? colors.primary : colors.onSurfaceVariant,
-                    fontWeight: active ? FontWeight.bold : null,
-                  ),
-                ),
-              ),
-            );
-          }
-          return SizedBox(
-            width: widths[i],
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  '周${_days[i]}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: active ? colors.primary : colors.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Container(
-                  alignment: Alignment.center,
-                  width: 30 * scale,
-                  height: 30 * scale,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: active ? colors.primary : null,
-                  ),
-                  child: Text(
-                    '${day.day}',
-                    style: TextStyle(
-                      color: active ? colors.onPrimary : colors.onSurface,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-        }
-
-        Widget timeCell(ScheduleSlot slot) => SizedBox(
-          height: row,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  slot.sections.isEmpty ? slot.label : slot.sections.join('·'),
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14,
-                  ),
-                ),
-              ),
-              if (slot.timeRange.isNotEmpty) ...[
-                const SizedBox(height: 5),
-                for (final time in slot.timeRange.split('-'))
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      time.trim(),
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-              ],
-            ],
+    List<String> details(Course course) => [
+      if (preferences.room && course.room.isNotEmpty) course.room,
+      if (preferences.teacher && course.teacher.isNotEmpty) course.teacher,
+      if (preferences.note && course.note.isNotEmpty) course.note,
+    ];
+    final scale = math.max(
+      1.0,
+      MediaQuery.textScalerOf(context).scale(12) / 12,
+    );
+    final axis = 40.0 * scale.clamp(1.0, 1.7);
+    final dark = colors.brightness == Brightness.dark;
+    final highlight = colors.primary.withValues(alpha: dark ? .13 : .075);
+    final line = dark
+        ? colors.outlineVariant.withValues(alpha: .55)
+        : const Color(0xFFE8EEF6);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(11, 4, 11, 10),
+      padding: const EdgeInsets.only(top: 5, right: 3, bottom: 7),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        color: colors.surfaceContainerLowest,
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0D203864),
+            blurRadius: 18,
+            offset: Offset(0, 4),
           ),
-        );
-        (int, int)? cell(Offset global) {
-          final box = _grid.currentContext?.findRenderObject() as RenderBox?;
-          if (box == null) return null;
-          final local = box.globalToLocal(global);
-          final day = starts.indexWhere((x) => x > local.dx);
-          final index = (local.dy / row).floor();
-          return day > 0 && index >= 0 && index < slots.length
-              ? (day, index)
-              : null;
-        }
-
-        return Column(
-          children: [
-            const Divider(),
-            SizedBox(
-              height: headerHeight,
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: axis,
-                    child: Center(
-                      child: Text(
-                        '节次',
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: colors.onSurfaceVariant),
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      key: const ValueKey('week-dates'),
-                      controller: _header,
-                      scrollDirection: Axis.horizontal,
-                      physics: const NeverScrollableScrollPhysics(),
-                      child: Row(
-                        children: [for (var i = 0; i < count; i++) header(i)],
-                      ),
-                    ),
-                  ),
-                ],
+        ],
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxHeight < 150 * scale;
+          final headerHeight = math.min(
+            (compact ? 32.0 : 58.0) * scale,
+            constraints.maxHeight * .5,
+          );
+          final viewport = constraints.maxWidth - axis;
+          final rows = ScheduleRows(
+            slots,
+            viewport: constraints.maxHeight - headerHeight,
+            scale: scale,
+            courses: byDay.expand((day) => day),
+            detailCount: (course) => details(course).length,
+          );
+          // A phone opens Monday–Friday. Leave space for enlarged text and
+          // simultaneous classes, and use the full week on wide screens.
+          final visibleDays = viewport >= 7 * 88 * scale
+              ? count
+              : (viewport / (50 * scale)).floor().clamp(1, 5);
+          final dayWidth = viewport / visibleDays;
+          final widths = [
+            for (final items in byDay)
+              items.fold(
+                dayWidth,
+                (w, item) => item.columns == 1
+                    ? w
+                    : math.max(w, item.columns * 64.0 * scale),
               ),
-            ),
-            Expanded(
-              child: SingleChildScrollView(
-                controller: _periods,
-                physics: const AlwaysScrollableScrollPhysics(),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: axis,
-                      child: Column(
-                        children: [for (final slot in slots) timeCell(slot)],
-                      ),
-                    ),
-                    Expanded(
-                      child: Scrollbar(
-                        controller: _daysScroll,
-                        child: SingleChildScrollView(
-                          key: const ValueKey('week-days'),
-                          controller: _daysScroll,
-                          scrollDirection: Axis.horizontal,
-                          child: SizedBox(
-                            width: starts.last,
-                            height: slots.length * row,
-                            key: _grid,
-                            child: DragTarget<Course>(
-                              onWillAcceptWithDetails: (d) =>
-                                  widget.courses.contains(d.data),
-                              onMove: (d) => _track(d.offset, cell),
-                              onLeave: (_) => _endDrag(),
-                              onAcceptWithDetails: (d) {
-                                final held = _holdOrigin != null;
-                                _endDrag();
-                                if (held) {
-                                  _courseMenu(context, d.data, widget.week);
-                                  return;
-                                }
-                                if (cell(d.offset) case (
-                                  final day,
-                                  final index,
-                                )) {
-                                  _drop(d.data, day, index);
-                                }
-                              },
-                              builder: (context, candidates, rejected) => Stack(
-                                children: [
-                                  for (var i = 0; i < count; i++)
-                                    Positioned(
-                                      left: starts[i],
-                                      top: 0,
-                                      bottom: 0,
-                                      width: widths[i],
-                                      child: GestureDetector(
-                                        behavior: HitTestBehavior.opaque,
-                                        onLongPressStart: (details) {
-                                          final index =
-                                              (details.localPosition.dy / row)
-                                                  .floor()
-                                                  .clamp(0, slots.length - 1);
-                                          final start =
-                                              context
-                                                  .read<SettingsStore>()
-                                                  .semesterStart ??
-                                              widget.start;
-                                          openScheduleEditor(
-                                            context,
-                                            week: SemesterCalendar.weekForDate(
-                                              widget.start,
-                                              start,
-                                            ),
-                                            day: i + 1,
-                                            slot: slots[index],
-                                          );
-                                        },
-                                        child: DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            color: i == focus
-                                                ? colors.primary.withValues(
-                                                    alpha: 0.045,
-                                                  )
-                                                : null,
-                                            border: Border(
-                                              left: BorderSide(
-                                                color: colors.outlineVariant
-                                                    .withValues(alpha: .55),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  for (var i = 0; i < slots.length; i++)
-                                    Positioned(
-                                      top: i * row,
-                                      left: 0,
-                                      right: 0,
-                                      child: const Divider(),
-                                    ),
-                                  for (var i = 0; i < count; i++)
-                                    for (final item in byDay[i])
-                                      Positioned(
-                                        left:
-                                            starts[i] +
-                                            scheduleCourseLeft(
-                                              day: 1,
-                                              dayWidth: widths[i],
-                                              column: item.column,
-                                              columns: item.columns,
-                                            ),
-                                        top: item.start * row + 3,
-                                        width: widths[i] / item.columns - 4,
-                                        height:
-                                            (item.end - item.start + 1) * row -
-                                            6,
-                                        child: _CourseBlock(
-                                          course: item.course,
-                                          onHold: (origin) =>
-                                              _holdOrigin = origin,
-                                          onTap: () =>
-                                              widget.onOpen(item.course),
-                                        ),
-                                      ),
-                                  if (_hover case (final day, final index)
-                                      when day <= count)
-                                    Positioned(
-                                      left: starts[day - 1],
-                                      top: row * index,
-                                      width: widths[day - 1],
-                                      height: row,
-                                      child: IgnorePointer(
-                                        child: DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            color: colors.primary.withValues(
-                                              alpha: .14,
-                                            ),
-                                            border: Border.all(
-                                              color: colors.primary,
-                                              width: 2,
-                                            ),
-                                            borderRadius: BorderRadius.circular(
-                                              10,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                ],
+          ];
+          final starts = <double>[0];
+          for (final width in widths) {
+            starts.add(starts.last + width);
+          }
+          final focus = selected != null
+              ? selected.weekday - 1
+              : today < count
+              ? today
+              : -1;
+          final key = (widget.start, viewport, focus, Object.hashAll(widths));
+          if (_positioned != key) {
+            _positioned = key;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted || !_daysScroll.hasClients || _positioned != key) {
+                return;
+              }
+              // Start on a day boundary and keep today visible even if earlier
+              // days expanded to accommodate simultaneous courses.
+              var leading = 0;
+              while (leading < focus &&
+                  starts[focus + 1] - starts[leading] > viewport + .01) {
+                leading++;
+              }
+              final target = starts[leading];
+              _daysScroll.jumpTo(
+                target.clamp(0.0, _daysScroll.position.maxScrollExtent),
+              );
+              _follow();
+            });
+          }
+          Widget header(int i) {
+            final active = i == focus || i == today;
+            final day = widget.start.add(Duration(days: i));
+            return Container(
+              width: widths[i],
+              height: headerHeight,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: i == focus ? highlight : null,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(17),
+                ),
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: compact
+                    ? Text(
+                        '周${_days[i]} ${day.day}',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: active
+                              ? colors.primary
+                              : colors.onSurfaceVariant,
+                          fontWeight: active ? FontWeight.bold : null,
+                        ),
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            '周${_days[i]}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: active
+                                  ? colors.primary
+                                  : colors.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Container(
+                            alignment: Alignment.center,
+                            width: 28 * scale,
+                            height: 28 * scale,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: i == today ? colors.primary : null,
+                              border: active && i != today
+                                  ? Border.all(color: colors.primary)
+                                  : null,
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                '${day.day}',
+                                style: TextStyle(
+                                  color: i == today
+                                      ? colors.onPrimary
+                                      : colors.onSurface,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                ),
                               ),
                             ),
                           ),
+                        ],
+                      ),
+              ),
+            );
+          }
+
+          Widget timeCell(int i, ScheduleSlot slot) => Container(
+            height: rows.bottoms[i] - rows.tops[i],
+            width: axis,
+            padding: const EdgeInsets.symmetric(horizontal: 3),
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: line, width: .8)),
+            ),
+            alignment: Alignment.center,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    slot.sections.isEmpty
+                        ? slot.label
+                        : slot.sections.join('·'),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  if (slot.timeRange.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    for (final time in slot.timeRange.split('-'))
+                      Text(
+                        time.trim(),
+                        style: TextStyle(
+                          fontSize: 10,
+                          height: 1.25,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          );
+          (int, int)? cell(Offset global) {
+            final box = _grid.currentContext?.findRenderObject() as RenderBox?;
+            if (box == null) return null;
+            final local = box.globalToLocal(global);
+            final day = starts.indexWhere((x) => x > local.dx);
+            final index = rows.rowAt(local.dy);
+            return day > 0 && index != null ? (day, index) : null;
+          }
+
+          final cells = Stack(
+            children: [
+              for (var i = 0; i < count; i++)
+                Positioned(
+                  left: starts[i],
+                  top: 0,
+                  bottom: 0,
+                  width: widths[i],
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onLongPressStart: (details) {
+                      final index = rows.rowAt(details.localPosition.dy);
+                      if (index == null) return;
+                      final start =
+                          context.read<SettingsStore>().semesterStart ??
+                          widget.start;
+                      openScheduleEditor(
+                        context,
+                        week: SemesterCalendar.weekForDate(widget.start, start),
+                        day: i + 1,
+                        slot: slots[index],
+                      );
+                    },
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: i == focus ? highlight : null,
+                        border: i == 0
+                            ? null
+                            : Border(left: BorderSide(color: line, width: .7)),
+                      ),
+                    ),
+                  ),
+                ),
+              for (var i = 0; i < slots.length; i++)
+                Positioned(
+                  top: rows.tops[i],
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: SizedBox(height: .8, child: ColoredBox(color: line)),
+                  ),
+                ),
+              for (var i = 0; i < count; i++)
+                for (final item in byDay[i])
+                  Positioned(
+                    left:
+                        starts[i] +
+                        scheduleCourseLeft(
+                          day: 1,
+                          dayWidth: widths[i],
+                          column: item.column,
+                          columns: item.columns,
+                        ),
+                    top: rows.tops[item.start] + 3,
+                    width: widths[i] / item.columns - 4,
+                    height: rows.bottoms[item.end] - rows.tops[item.start] - 6,
+                    child: _CourseBlock(
+                      course: item.course,
+                      details: details(item.course),
+                      onHold: (origin) => _holdOrigin = origin,
+                      onTap: () => widget.onOpen(item.course),
+                    ),
+                  ),
+              if (_hover case (final day, final index)
+                  when day <= count && index < slots.length)
+                Positioned(
+                  left: starts[day - 1],
+                  top: rows.tops[index],
+                  width: widths[day - 1],
+                  height: rows.bottoms[index] - rows.tops[index],
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: colors.primary.withValues(alpha: .14),
+                        border: Border.all(color: colors.primary, width: 2),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+
+          final days = Scrollbar(
+            controller: _daysScroll,
+            child: SingleChildScrollView(
+              key: const ValueKey('week-days'),
+              controller: _daysScroll,
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: starts.last,
+                height: rows.height,
+                key: _grid,
+                child: DragTarget<Course>(
+                  onWillAcceptWithDetails: (d) =>
+                      widget.courses.contains(d.data),
+                  onMove: (d) => _track(d.offset, cell),
+                  onLeave: (_) => _endDrag(),
+                  onAcceptWithDetails: (d) {
+                    final held = _holdOrigin != null;
+                    _endDrag();
+                    if (held) {
+                      _courseMenu(context, d.data, widget.week);
+                      return;
+                    }
+                    if (cell(d.offset) case (final day, final index)) {
+                      _drop(d.data, day, index);
+                    }
+                  },
+                  builder: (context, candidates, rejected) => cells,
+                ),
+              ),
+            ),
+          );
+
+          return Column(
+            children: [
+              SizedBox(
+                height: headerHeight,
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: axis,
+                      child: Center(
+                        child: Text(
+                          '${widget.start.month}月',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        key: const ValueKey('week-dates'),
+                        controller: _header,
+                        scrollDirection: Axis.horizontal,
+                        physics: const NeverScrollableScrollPhysics(),
+                        child: Row(
+                          children: [for (var i = 0; i < count; i++) header(i)],
                         ),
                       ),
                     ),
                   ],
                 ),
               ),
-            ),
-          ],
-        );
-      },
+              Expanded(
+                child: SingleChildScrollView(
+                  controller: _periods,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  child: Stack(
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: axis,
+                            child: Column(
+                              children: [
+                                for (final (i, slot) in slots.indexed) ...[
+                                  if (rows.breaks.containsKey(i))
+                                    SizedBox(height: rows.breakHeight),
+                                  timeCell(i, slot),
+                                ],
+                              ],
+                            ),
+                          ),
+                          Expanded(child: days),
+                        ],
+                      ),
+                      for (final entry in rows.breaks.entries)
+                        Positioned(
+                          top: rows.tops[entry.key] - rows.breakHeight,
+                          left: 5,
+                          right: 2,
+                          height: rows.breakHeight,
+                          child: IgnorePointer(
+                            child: Container(
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: dark
+                                    ? colors.surfaceContainer
+                                    : const Color(0xFFF6F8FC),
+                                borderRadius: BorderRadius.circular(7),
+                              ),
+                              child: Text(
+                                entry.value,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  letterSpacing: 4,
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -567,56 +635,137 @@ class _CourseBlock extends StatelessWidget {
     required this.course,
     required this.onTap,
     required this.onHold,
+    required this.details,
   });
   final ValueChanged<Offset> onHold;
+  final List<String> details;
   final Course course;
   final VoidCallback onTap;
+
+  static final _fourHan = RegExp(r'^[\u3400-\u9fff]{4}$');
+  static final _roomNumber = RegExp(r'([a-zA-Z]*\d+[a-zA-Z0-9-]*)室?$');
+
+  // Only shorten the displayed location. Keep the original for accessibility,
+  // course details, editing and exports.
+  String _shortRoom(double available, double Function(String) measure) {
+    final room = course.room;
+    if (measure(room) <= available) return room;
+    final compact = room.replaceAll(RegExp(r'\s+'), '');
+    final match = _roomNumber.firstMatch(compact);
+    if (match == null) return room;
+    final number = match[1]!;
+    final building = compact.substring(0, match.start);
+    if (building == '教学楼' || building == '教室') return number;
+    final short = '${building.replaceFirst(RegExp(r'楼$'), '')}$number';
+    return measure(short) <= available * 1.15 ? short : number;
+  }
+
   @override
   Widget build(BuildContext context) {
     final tone = _courseColors(context, course);
     final prefs = context.watch<SettingsStore>().schedulePreferences;
     final block = Material(
       color: tone.paper.withValues(alpha: prefs.opacity),
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(7, 8, 6, 7),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text(
-                  '${course.flag == 'P' ? '调 · ' : ''}${course.name}',
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 8,
-                  style: TextStyle(
-                    color: tone.ink,
-                    fontSize: 13,
-                    height: 1.27,
-                    fontWeight: FontWeight.w700,
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final scaler = MediaQuery.textScalerOf(context);
+            final name = '${course.flag == 'P' ? '调 · ' : ''}${course.name}';
+            final inset = bounds.maxWidth < 58 || name.length > 6 ? 4.0 : 7.0;
+            final available = bounds.maxWidth - inset * 2;
+            final titleHeight =
+                bounds.maxHeight -
+                21 -
+                details.length * scaler.scale(11.5) * 1.25;
+            // Use the space above the location for as many full lines as fit.
+            final fontSize = name.length > 6 && available < scaler.scale(13) * 5
+                ? 12.0
+                : 13.2;
+            final lines = math.max(
+              1,
+              (titleHeight / (scaler.scale(fontSize) * 1.25)).floor(),
+            );
+            final titleStyle = TextStyle(
+              color: tone.ink,
+              fontSize: fontSize,
+              height: 1.25,
+              fontWeight: FontWeight.w700,
+            );
+            final detailStyle = TextStyle(
+              color: tone.ink,
+              fontSize: 11.5,
+              height: 1.25,
+              fontWeight: FontWeight.w500,
+            );
+            double measure(String text, TextStyle style) =>
+                TextPainter.computeWidth(
+                  text: TextSpan(
+                    text: text,
+                    style: DefaultTextStyle.of(context).style.merge(style),
                   ),
-                ),
-              ),
-              for (final text in [
-                if (prefs.room) course.room,
-                if (prefs.teacher) course.teacher,
-                if (prefs.note) course.note,
-              ])
-                if (text.isNotEmpty)
-                  Text(
-                    text,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: tone.ink,
-                      fontSize: 11,
-                      height: 1.4,
+                  textDirection: Directionality.of(context),
+                  textScaler: scaler,
+                );
+            // Constrain the title instead of inserting a newline into its name.
+            final balance =
+                lines >= 2 &&
+                _fourHan.hasMatch(name) &&
+                measure(name, titleStyle) > available;
+            final room = prefs.room && course.room.isNotEmpty
+                ? _shortRoom(available, (s) => measure(s, detailStyle))
+                : null;
+            return Padding(
+              padding: EdgeInsets.fromLTRB(inset, 8, inset, 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 15,
+                    height: 3,
+                    decoration: BoxDecoration(
+                      color: scheduleCourseAccent(
+                        course,
+                        dark: Theme.of(context).brightness == Brightness.dark,
+                      ),
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
-            ],
-          ),
+                  const SizedBox(height: 4),
+                  Expanded(
+                    child: SizedBox(
+                      width: balance ? scaler.scale(fontSize) * 2.5 : available,
+                      child: Text(
+                        name,
+                        overflow: TextOverflow.ellipsis,
+                        maxLines: lines,
+                        style: titleStyle,
+                      ),
+                    ),
+                  ),
+                  if (room != null)
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        room,
+                        maxLines: 1,
+                        style: detailStyle,
+                        semanticsLabel: course.room,
+                      ),
+                    ),
+                  for (final text in details.skip(room != null ? 1 : 0))
+                    Text(
+                      text,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: detailStyle,
+                    ),
+                ],
+              ),
+            );
+          },
         ),
       ),
     );

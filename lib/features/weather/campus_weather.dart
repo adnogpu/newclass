@@ -15,12 +15,14 @@ class CampusWeather extends StatefulWidget {
     required this.now,
     required this.agenda,
     required this.active,
+    this.compact = false,
     this.createClient,
   });
 
   final DateTime now;
   final TodayAgenda? agenda;
   final bool active;
+  final bool compact;
   final http.Client Function()? createClient;
 
   @override
@@ -128,10 +130,100 @@ class _CampusWeatherState extends State<CampusWeather>
     _sheetOpen = false;
   }
 
+  Widget _compact(BuildContext context, Widget? _) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final forecast = _service.forecastAt(widget.now);
+    final fresh = forecast?.freshAt(widget.now) == true;
+    final day = forecast?.days.first;
+    final label = forecast == null
+        ? (_service.busy ? '正在更新' : '暂不可用，点按重试')
+        : fresh
+        ? '泰州 · ${forecast.sky.label} ${forecast.temperature.round()}°，${_range(day!)}${_rain(day.rain)}'
+        : '缓存已过期 · ${_stamp(forecast)}';
+    final sunny =
+        fresh &&
+        forecast!.daylight &&
+        (forecast.sky == Sky.clear || forecast.sky == Sky.mostlyClear);
+    final summary = '校园天气，$label${forecast == null ? '' : ' · Open-Meteo.com'}';
+    return Semantics(
+      button: true,
+      label: summary,
+      child: Tooltip(
+        excludeFromSemantics: true,
+        message: summary,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: _showDetails,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Ink(
+                decoration: ShapeDecoration(
+                  color: colors.surfaceContainerLowest.withValues(alpha: .85),
+                  shape: const StadiumBorder(),
+                ),
+                child: ExcludeSemantics(
+                  child: Container(
+                    constraints: const BoxConstraints(
+                      minHeight: 32,
+                      minWidth: 64,
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          sunny
+                              ? Icons.wb_sunny_rounded
+                              : fresh
+                              ? _icon(
+                                  forecast!.sky,
+                                  daylight: forecast.daylight,
+                                )
+                              : Icons.cloud_outlined,
+                          size: 20,
+                          color: sunny
+                              ? const Color(0xFFFFB54C)
+                              : colors.primary,
+                        ),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            fresh
+                                ? '${forecast!.temperature.round()}°'
+                                : forecast == null
+                                ? '天气'
+                                : '过期',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              color: colors.onSurface,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    if (widget.compact) {
+      return ListenableBuilder(listenable: _service, builder: _compact);
+    }
     return Material(
       color: colors.surfaceContainerLow,
       borderRadius: BorderRadius.circular(20),

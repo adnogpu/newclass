@@ -82,13 +82,28 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
   });
 
+  testWidgets('fresh installs use sky and explicit cream selections survive', (
+    tester,
+  ) async {
+    await loadAppearance(syncWidgets: false);
+    expect(appPalette.value, 'sky');
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.containsKey('app_palette'), isFalse);
+    await prefs.setString('app_palette', 'cream');
+    await loadAppearance(syncWidgets: false);
+    expect(appPalette.value, 'cream');
+  });
+
   testWidgets(
     'application palette persists without replacing a pinned widget color',
     (tester) async {
       saved['widget_palette'] = 'mint';
       SharedPreferences.setMockInitialValues({'app_palette': 'unknown'});
       await loadAppearance();
-      expect(appPalette.value, 'cream');
+      expect(appPalette.value, 'sky');
+      expect(saved['app_palette'], 'sky');
+      expect(refreshed, hasLength(3));
+      refreshed.clear();
       await tester.pumpWidget(
         MaterialApp(home: Scaffold(body: AppearancePreferences())),
       );

@@ -91,6 +91,7 @@ String cache(DateTime time) => jsonEncode({
 Widget home(
   DateTime now, {
   bool active = true,
+  bool compact = false,
   http.Client Function()? client,
   double scale = 1,
 }) => MaterialApp(
@@ -103,6 +104,7 @@ Widget home(
           now: now,
           agenda: schedule(now),
           active: active,
+          compact: compact,
           createClient: client,
         ),
       ),
@@ -122,6 +124,47 @@ class TrackedClient extends MockClient {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets(
+    'compact weather opens the same forecast and marks stale readings',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({
+        WeatherService.cacheKey: cache(monday),
+      });
+      http.Client create() => MockClient((_) async => http.Response('', 500));
+      await tester.pumpWidget(home(monday, compact: true, client: create));
+      await tester.pumpAndSettle();
+      expect(find.text('19°'), findsOneWidget);
+      expect(find.byIcon(Icons.wb_sunny_rounded), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp('校园天气，泰州 · 晴 19°.*降水 90%')),
+        findsOneWidget,
+      );
+      expect(
+        tester.getSize(find.byType(CampusWeather)).height,
+        greaterThanOrEqualTo(48),
+      );
+      await tester.tap(find.text('19°'));
+      await tester.pumpAndSettle();
+      expect(find.text('课程与出行建议'), findsOneWidget);
+      expect(find.text('Open-Meteo.com'), findsOneWidget);
+      expect(find.text('CC BY 4.0'), findsOneWidget);
+      await tester.tap(find.byType(CloseButton));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        home(
+          monday.add(const Duration(hours: 1)),
+          compact: true,
+          client: create,
+          scale: 2,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('过期'), findsOneWidget);
+      expect(find.text('19°'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('timeout closes the transport and offers manual retry', (
     tester,
   ) async {

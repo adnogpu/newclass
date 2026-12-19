@@ -43,6 +43,8 @@ enum AppPalette {
     PaletteColors(0xFF191919, 0xFF343434, 0xFFFFFFFF, 0xFFCCCCCC, 0xFFF5F5F5, 0xFFFFB4AB));
   // dart format on
 
+  static const standard = AppPalette.sky;
+
   const AppPalette(this.label, this.shortLabel, this.light, this.dark);
   final String label;
   final String shortLabel;

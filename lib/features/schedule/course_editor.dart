@@ -389,25 +389,31 @@ class _CourseEditorState extends State<_CourseEditor> {
                       selected: _color == null,
                       onSelected: (_) => setState(() => _color = null),
                     ),
-                    for (final (index, s) in courseSwatches.indexed)
+                    for (final s in courseSwatches)
                       IconButton(
-                        tooltip: const [
-                          '蓝色',
-                          '绿色',
-                          '橙色',
-                          '紫色',
-                          '粉色',
-                          '黄色',
-                        ][index],
+                        tooltip: s.$6,
+                        isSelected: _color == s.$2,
                         onPressed: () => setState(() => _color = s.$2),
                         icon: CircleAvatar(
                           radius: 15,
-                          backgroundColor: Color(s.$1),
-                          child: Icon(
-                            _color == s.$2 ? Icons.check_rounded : Icons.circle,
-                            size: _color == s.$2 ? 22 : 12,
-                            color: Color(s.$2),
+                          backgroundColor: Color(
+                            theme.brightness == Brightness.dark ? s.$3 : s.$1,
                           ),
+                          child: _color == s.$2
+                              ? Icon(
+                                  Icons.check_rounded,
+                                  size: 22,
+                                  color: Color(
+                                    theme.brightness == Brightness.dark
+                                        ? s.$4
+                                        : s.$2,
+                                  ),
+                                )
+                              : Icon(
+                                  Icons.circle,
+                                  size: 12,
+                                  color: Color(s.$5),
+                                ),
                         ),
                       ),
                   ],

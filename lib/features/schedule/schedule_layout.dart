@@ -5,33 +5,122 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/course.dart';
 import '../../core/models/schedule_data.dart';
 
+import '../../core/schedule/schedule_lessons.dart' show lessonTime;
+
+// Light paper/ink, dark paper/ink, accent and picker label. The original
+// light inks double as persisted IDs, including the yellow preset.
 const courseSwatches = [
-  (0xFFDFE9FF, 0xFF2548A0, 0xFF233762, 0xFFCEE0FF),
-  (0xFFDAF0E7, 0xFF125E4D, 0xFF173E37, 0xFFB0EDDA),
-  (0xFFFFE5D4, 0xFF933E18, 0xFF513123, 0xFFFFD1AE),
-  (0xFFEAE3FC, 0xFF594499, 0xFF3A2F58, 0xFFE0D1FF),
-  (0xFFFFE1E9, 0xFF8F3553, 0xFF502C3E, 0xFFFFCADB),
-  (0xFFFAEDBC, 0xFF765414, 0xFF483E22, 0xFFFFE59F),
+  (0xFFDCE9FF, 0xFF2548A0, 0xFF233762, 0xFFCEE0FF, 0xFF5B8DF3, '蓝色'),
+  (0xFFD9F5EC, 0xFF125E4D, 0xFF173E37, 0xFFB0EDDA, 0xFF40B49A, '绿色'),
+  (0xFFFFEAD1, 0xFF933E18, 0xFF513123, 0xFFFFD1AE, 0xFFEEA555, '橙色'),
+  (0xFFEAE3FD, 0xFF594499, 0xFF3A2F58, 0xFFE0D1FF, 0xFF9D7AE5, '紫色'),
+  (0xFFFFDDE3, 0xFF8F3553, 0xFF502C3E, 0xFFFFCADB, 0xFFED808F, '粉色'),
+  (0xFFFAEDBC, 0xFF765414, 0xFF483E22, 0xFFFFE59F, 0xFFE6B53E, '黄色'),
+  (0xFFD6F2FA, 0xFF135872, 0xFF143C4C, 0xFFBDEEFF, 0xFF4AAEC8, '青色'),
+  (0xFFF8E2F6, 0xFF7F407B, 0xFF482942, 0xFFFBCFF7, 0xFFD37EC7, '紫红色'),
 ];
+
+({Color paper, Color ink, Color accent}) _coursePalette(
+  Course course,
+  bool dark,
+) {
+  final custom = course.colorValue;
+  final s = custom == null
+      ? courseSwatches[course.name.hashCode % courseSwatches.length]
+      : courseSwatches.where((s) => s.$2 == custom).firstOrNull;
+  if (s != null) {
+    return (
+      paper: Color(dark ? s.$3 : s.$1),
+      ink: Color(dark ? s.$4 : s.$2),
+      accent: Color(s.$5),
+    );
+  }
+  final tone = HSLColor.fromColor(Color(custom!))
+      .withAlpha(1)
+      .withSaturation(.62);
+  return (
+    paper: tone.withLightness(dark ? .21 : .92).toColor(),
+    ink: tone.withLightness(dark ? .85 : .25).toColor(),
+    accent: tone.withLightness(dark ? .68 : .55).toColor(),
+  );
+}
+
+Color scheduleCourseAccent(Course course, {required bool dark}) =>
+    _coursePalette(course, dark).accent;
 
 ({Color paper, Color ink}) scheduleCourseColors(
   Course course, {
   required bool dark,
 }) {
-  final custom = course.colorValue;
-  if (custom != null && !courseSwatches.any((s) => s.$2 == custom)) {
-    final tone = HSLColor.fromColor(Color(custom))
-        .withAlpha(1)
-        .withSaturation(.62);
-    return (
-      paper: tone.withLightness(dark ? .21 : .92).toColor(),
-      ink: tone.withLightness(dark ? .85 : .25).toColor(),
-    );
+  final palette = _coursePalette(course, dark);
+  return (paper: palette.paper, ink: palette.ink);
+}
+
+String? _breakBetween(ScheduleSlot before, ScheduleSlot after) {
+  final a = lessonTime(before.timeRange), b = lessonTime(after.timeRange);
+  if (a != null && b != null) {
+    if (b.start - a.end < 30) return null;
+    final middle = (a.end + b.start) ~/ 2;
+    if (middle >= 11 * 60 + 30 && middle < 14 * 60) return '午休';
+    if (middle >= 17 * 60 && middle < 19 * 60) return '晚休';
+    return null;
   }
-  final s =
-      courseSwatches.where((s) => s.$2 == course.colorValue).firstOrNull ??
-      courseSwatches[course.name.hashCode % courseSwatches.length];
-  return (paper: Color(dark ? s.$3 : s.$1), ink: Color(dark ? s.$4 : s.$2));
+  return switch ((before.sections.lastOrNull, after.sections.firstOrNull)) {
+    (4, 5) => '午休',
+    (8, 9) => '晚休',
+    _ => null,
+  };
+}
+
+/// All coordinates are relative to the scrolling body, excluding its header.
+/// Keep the school's rows intact so drag offsets within grouped slots survive.
+class ScheduleRows {
+  ScheduleRows(
+    List<ScheduleSlot> slots, {
+    required double viewport,
+    required double scale,
+    required Iterable<PlacedCourse> courses,
+    required int Function(Course) detailCount,
+  }) : breakHeight = 28 * scale {
+    final heights = [
+      for (final slot in slots)
+        (slot.sections.length > 1 ? 86.0 : 54.0) * scale,
+    ];
+    for (var i = 1; i < slots.length; i++) {
+      final label = _breakBetween(slots[i - 1], slots[i]);
+      if (label != null && !breaks.containsValue(label)) breaks[i] = label;
+    }
+    for (final item in courses) {
+      // A meeting spanning a boundary occupies that time. Never cover a
+      // course with a rest label or make part of its card undroppable.
+      breaks.removeWhere((i, _) => item.start < i && i <= item.end);
+      final minimum = (62 + 16 * detailCount(item.course)) * scale;
+      final count = item.end - item.start + 1;
+      for (var i = item.start; i <= item.end; i++) {
+        heights[i] = math.max(heights[i], minimum / count);
+      }
+    }
+    final available = viewport - breaks.length * breakHeight;
+    final natural = heights.fold(0.0, (a, b) => a + b);
+    final stretch = natural == 0 ? 1.0 : (available / natural).clamp(1.0, 2.0);
+    for (var i = 0; i < slots.length; i++) {
+      if (breaks.containsKey(i)) height += breakHeight;
+      tops.add(height);
+      height += heights[i] * stretch;
+      bottoms.add(height);
+    }
+  }
+
+  final double breakHeight;
+  final breaks = <int, String>{};
+  final tops = <double>[];
+  final bottoms = <double>[];
+  double height = 0;
+
+  int? rowAt(double y) {
+    final i = bottoms.indexWhere((bottom) => y < bottom);
+    return i >= 0 && y >= tops[i] ? i : null;
+  }
 }
 
 /// Keep the length and gaps of the original meeting. Never silently shorten

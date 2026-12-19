@@ -73,6 +73,11 @@ void main() {
     await tap('恢复默认');
     await tap('保存');
     expect(HomeLayout.load(prefs).visible, const HomeLayout().visible);
+    expect(homeLayout.value.visible.first, HomeModule.weather);
+    expect(
+      homeLayout.value.visible.where((module) => module == HomeModule.weather),
+      hasLength(1),
+    );
   });
 
   test('campus scenes respect classes, late evenings and vacations', () {

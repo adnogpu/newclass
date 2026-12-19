@@ -31,11 +31,15 @@ class AppBackground extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             RepaintBoundary(
-              child: CustomPaint(
-                painter: photo == null
-                    ? null
-                    : PhotoPainter(photo, settings.style, contrast!.veil),
-              ),
+              child: photo == null
+                  ? _PageSky(colors: base.colorScheme)
+                  : CustomPaint(
+                      painter: PhotoPainter(
+                        photo,
+                        settings.style,
+                        contrast!.veil,
+                      ),
+                    ),
             ),
             Theme(data: theme, child: child!),
           ],
@@ -43,6 +47,34 @@ class AppBackground extends StatelessWidget {
       },
     ),
   );
+}
+
+class _PageSky extends StatelessWidget {
+  const _PageSky({required this.colors});
+  final ColorScheme colors;
+
+  @override
+  Widget build(BuildContext context) {
+    final top = colors.primary == const Color(0xFF3463DB)
+        ? const Color(0xFFDFEBFF)
+        : Color.lerp(colors.surface, colors.primaryContainer, .63)!;
+    return ColoredBox(
+      color: colors.surface,
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: Container(
+          height: 297,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [top, colors.surface],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 ThemeData backgroundTheme(ThemeData base, Brightness mode, double opacity) {

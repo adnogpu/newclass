@@ -200,7 +200,8 @@ class _ElectricityScreenState extends State<ElectricityScreen>
             .format(at);
 
     return Material(
-      color: scheme.surface,
+      type: widget.embedded ? MaterialType.transparency : MaterialType.canvas,
+      color: widget.embedded ? null : scheme.surface,
       child: SafeArea(
         top: !widget.embedded,
         left: !widget.embedded,

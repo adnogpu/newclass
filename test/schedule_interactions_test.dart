@@ -12,6 +12,7 @@ import 'package:newclass/data/schedule_service.dart';
 import 'package:newclass/features/schedule/home_layout.dart';
 import 'package:newclass/features/schedule/schedule_screen.dart';
 import 'package:newclass/features/schedule/schedule_tools.dart';
+import 'package:newclass/features/weather/campus_weather.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -31,6 +32,7 @@ final _data = ScheduleData(
       weeks: [1],
       timeRange: '08:00-11:40',
       room: '教室 201',
+      teacher: '陈老师',
       note: '携带草图',
     ),
   ],
@@ -150,15 +152,65 @@ void main() {
 
   testWidgets('减少动态效果时课程卡片立即收起和展开', (tester) async {
     await pumpSchedule(tester, reduce: true);
-    final toggle = find.byTooltip('收起课程信息');
+    final toggle = find.byTooltip('展开课程信息');
+    final room = find.descendant(
+      of: find.byKey(const ValueKey('home-agenda')),
+      matching: find.text('教室 201'),
+    );
     await tester.ensureVisible(toggle);
+    expect(room, findsOneWidget);
+    expect(find.text('携带草图'), findsNothing);
     await tester.tap(toggle);
     await tester.pump();
+    expect(find.text('陈老师'), findsOneWidget);
+    expect(find.text('携带草图'), findsOneWidget);
+    expect(room, findsOneWidget);
+    await tester.tap(find.byTooltip('收起课程信息'));
+    await tester.pump();
     expect(find.text('携带草图'), findsNothing);
+    expect(find.text('陈老师'), findsNothing);
     expect(find.text('交互设计'), findsOneWidget);
-    await tester.tap(find.byTooltip('展开课程信息'));
+    expect(room, findsOneWidget);
+    await tester.tap(toggle);
     await tester.pump();
     expect(find.text('携带草图'), findsOneWidget);
+  });
+
+  testWidgets('天气只在首个可见位置进入页头，排序、隐藏及恢复时保留一个入口', (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.binding.setSurfaceSize(const Size(414, 896));
+    const layout = HomeLayout(
+      order: [HomeModule.timer, HomeModule.weather, HomeModule.agenda],
+    );
+    homeLayout.value = layout;
+    await pumpSchedule(tester);
+    final weather = find.byType(CampusWeather);
+    final timer = find.byKey(const ValueKey('home-timer'));
+    expect(tester.widget<CampusWeather>(weather).compact, isFalse);
+    expect(
+      tester.getTopLeft(weather).dy,
+      greaterThan(tester.getTopLeft(timer).dy),
+    );
+    homeLayout.value = layout.move(1, 0);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CampusWeather>(weather).compact, isTrue);
+    expect(
+      tester.getTopLeft(weather).dy,
+      lessThan(tester.getTopLeft(timer).dy),
+    );
+    homeLayout.value = layout.toggle(HomeModule.weather, false);
+    await tester.pumpAndSettle();
+    expect(weather, findsNothing);
+    homeLayout.value = layout.toggle(HomeModule.timer, false);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    await tester.binding.setSurfaceSize(const Size(320, 568));
+    await tester.pumpAndSettle();
+    expect(tester.widget<CampusWeather>(weather).compact, isTrue);
+    expect(find.byTooltip('同步课表'), findsOneWidget);
+    expect(find.byTooltip('全局搜索'), findsOneWidget);
+    expect(find.byTooltip('课表工具'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('平板按顺序分栏，窄屏大字回到单栏，横屏不溢出', (tester) async {

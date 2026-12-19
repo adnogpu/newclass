@@ -47,7 +47,12 @@ void main() {
     await store.saveSchedule(_term(1));
     await store.setSemesterStart(DateTime(2025, 9, 1));
   });
-  Future<void> pump(WidgetTester tester, {bool preferences = false}) async {
+  Future<void> pump(
+    WidgetTester tester, {
+    bool preferences = false,
+    bool dark = false,
+    int day = 1,
+  }) async {
     await tester.pumpWidget(
       MultiProvider(
         providers: [
@@ -60,9 +65,12 @@ void main() {
           ),
         ],
         child: MaterialApp(
+          theme: dark ? ThemeData.dark() : null,
           home: preferences
               ? const SchedulePreferencesPage()
-              : Scaffold(body: ScheduleScreen(now: () => DateTime(2025, 9, 1))),
+              : Scaffold(
+                  body: ScheduleScreen(now: () => DateTime(2025, 9, day)),
+                ),
         ),
       ),
     );
@@ -105,6 +113,111 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.schedulePreferences.mode, BellMode.summer);
     expect(store.schedule!.courses.first.timeRange, '08:15-09:55');
+  });
+
+  testWidgets('周五打开仍展示五个工作日，横滑周末时日期和课表同步', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 740));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await pump(tester, day: 5);
+    final pane = find.byKey(const ValueKey('week-days'));
+    final dates = find.byKey(const ValueKey('week-dates'));
+    final bounds = tester.getRect(dates);
+    for (final weekday in ['周一', '周二', '周三', '周四', '周五']) {
+      expect(bounds.contains(tester.getCenter(find.text(weekday))), isTrue);
+    }
+    expect(bounds.contains(tester.getCenter(find.text('周六'))), isFalse);
+    final friday = find.descendant(of: dates, matching: find.text('5'));
+    final circle = find
+        .ancestor(of: friday, matching: find.byType(Container))
+        .first;
+    expect(
+      (tester.widget<Container>(circle).decoration! as BoxDecoration).color,
+      Theme.of(tester.element(friday)).colorScheme.primary,
+    );
+    await tester.drag(pane, const Offset(-185, 0));
+    await tester.pumpAndSettle();
+    expect(bounds.contains(tester.getCenter(find.text('周日'))), isTrue);
+    expect(
+      tester.widget<SingleChildScrollView>(dates).controller!.offset,
+      tester.widget<SingleChildScrollView>(pane).controller!.offset,
+    );
+  });
+
+  testWidgets('深色窄卡平衡四字课名、保留房号和完整地点语义', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final data = _term(1);
+    await store.saveSchedule(
+      ScheduleData.fromJson({
+        ...data.toJson(),
+        'courses': [
+          data.courses[0]
+              .copyWith(name: '线性代数', room: '教学楼 A302', colorValue: 0xFF135872)
+              .toJson(),
+          data.courses[1].copyWith(name: '计算机网络实验课程', room: '实验楼 403').toJson(),
+        ],
+      }),
+    );
+    await store.saveSchedulePreferences(
+      const SchedulePreferences(opacity: .65),
+    );
+    await pump(tester, dark: true);
+    final name = find.text('线性代数');
+    final title = tester.widget<Text>(name);
+    expect(tester.getSize(name).width, lessThan(title.style!.fontSize! * 3));
+    expect(title.style!.color, const Color(0xFFBDEEFF));
+    expect(tester.widget<Text>(find.text('A302')).semanticsLabel, '教学楼 A302');
+    expect(find.textContaining('403'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.text('计算机网络实验课程')).maxLines,
+      greaterThanOrEqualTo(3),
+    );
+    final material = tester.widget<Material>(
+      find.ancestor(of: name, matching: find.byType(Material)).first,
+    );
+    expect(material.color, const Color(0xFF143C4C).withValues(alpha: .65));
+    expect(store.schedule!.courses.first.room, '教学楼 A302');
+  });
+
+  testWidgets('休息区不新增、不调课，晚休后的落点命中最后一个时段', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 840));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await store.saveSchedulePreferences(
+      const SchedulePreferences(teacher: true),
+    );
+    await pump(tester);
+    final x = tester.getCenter(find.text('周三')).dx;
+    final lunch = Offset(x, tester.getCenter(find.text('午休')).dy);
+    final dinner = Offset(x, tester.getCenter(find.text('晚休')).dy);
+    await tester.longPressAt(lunch);
+    await tester.pumpAndSettle();
+    expect(find.text('添加课程或活动'), findsNothing);
+    Future<void> moveTo(Offset target) async {
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('课程甲')),
+      );
+      await tester.pump(const Duration(milliseconds: 650));
+      await gesture.moveTo(target);
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+    }
+
+    await moveTo(dinner);
+    expect(find.text('确认单次调课？'), findsNothing);
+    expect(store.edits.isEmpty, isTrue);
+    await moveTo(dinner + const Offset(0, 17));
+    await tester.tap(find.text('确认调课'));
+    await tester.pumpAndSettle();
+    expect(store.schedule!.coursesFor(week: 1, day: 3).single.sections, [
+      9,
+      10,
+    ]);
+    await tester.longPressAt(lunch + const Offset(0, 17));
+    await tester.pumpAndSettle();
+    expect(find.text('添加课程或活动'), findsOneWidget);
+    expect(find.text('第 5 节'), findsOneWidget);
+    expect(find.text('第 6 节'), findsOneWidget);
   });
 
   testWidgets('长按调课至已有课程，取消不写，确认后可撤销', (tester) async {

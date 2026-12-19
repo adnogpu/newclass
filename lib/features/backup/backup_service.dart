@@ -171,7 +171,7 @@ _Json _appearance(SharedPreferences prefs) {
   final layout = HomeLayout.load(prefs);
   final background = _read(prefs, appBackgroundKey);
   return {
-    'palette': prefs.getString(_palette) ?? AppPalette.cream.name,
+    'palette': prefs.getString(_palette) ?? AppPalette.standard.name,
     'layout': [
       for (final m in layout.order)
         '${layout.hidden.contains(m) ? '-' : ''}${m.name}',

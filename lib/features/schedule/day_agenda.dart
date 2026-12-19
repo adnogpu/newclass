@@ -1,16 +1,21 @@
 part of 'schedule_screen.dart';
 
+bool _weatherInHeader(HomeLayout layout) =>
+    layout.visible.firstOrNull == HomeModule.weather;
+
 class _TodayHeader extends StatelessWidget {
   const _TodayHeader({
     required this.now,
     required this.agenda,
     required this.sync,
+    required this.tools,
     required this.active,
   });
 
   final DateTime now;
   final TodayAgenda? agenda;
   final Widget sync;
+  final Widget tools;
   final bool active;
 
   @override
@@ -23,107 +28,141 @@ class _TodayHeader extends StatelessWidget {
     for (final lesson in courses) {
       counts.update(lesson.status, (count) => count + 1, ifAbsent: () => 1);
     }
-    return Container(
-      margin: const EdgeInsets.fromLTRB(20, 12, 20, 6),
-      decoration: BoxDecoration(
-        color: colors.primaryContainer.withValues(alpha: .55),
-        borderRadius: BorderRadius.circular(28),
+    final remaining = courses.length - (counts[LessonStatus.ended] ?? 0);
+    final greeting = switch (now.hour) {
+      < 6 => '凌晨好！',
+      < 12 => '上午好！',
+      < 14 => '中午好！',
+      < 18 => '下午好！',
+      _ => '晚上好！',
+    };
+    final date = Text(
+      "${DateFormat('M月d日').format(now)} 周${_days[now.weekday - 1]}${week != null ? ' · 第 $week 周' : ''}",
+      style: theme.textTheme.titleSmall?.copyWith(
+        color: colors.onSurfaceVariant,
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(28),
-        child: Stack(
-          children: [
-            const PositionedDirectional(
-              end: -9,
-              bottom: -5,
-              width: 148,
-              child: ExcludeSemantics(
-                child: Opacity(opacity: .23, child: CampusDrawing()),
-              ),
+    );
+    final welcome = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          greeting,
+          style: theme.textTheme.headlineMedium?.copyWith(
+            color: colors.onSurface,
+            fontSize: 30,
+            height: 1.2,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        if (courses.isNotEmpty) ...[
+          const SizedBox(height: 5),
+          Text(
+            counts.containsKey(LessonStatus.unknown)
+                ? '今天共 ${courses.length} 节课'
+                : remaining == 0
+                ? '今天的课都上完了'
+                : '今天还有 $remaining 节课',
+            semanticsLabel: [
+              '今日共 ${courses.length} 节课',
+              for (final (status, label) in [
+                (LessonStatus.active, '进行中'),
+                (LessonStatus.upcoming, '未开始'),
+                (LessonStatus.ended, '已结束'),
+                (LessonStatus.unknown, '时间待确认'),
+              ])
+                if (counts[status] case final int count) '$label $count 节',
+            ].join('，'),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+              fontSize: 15,
+              height: 1.4,
+              fontWeight: FontWeight.w500,
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  LayoutBuilder(
-                    builder: (context, constraints) => Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+          ),
+        ],
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.only(left: 24, right: 12),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final scale = MediaQuery.textScalerOf(context);
+          final narrow = constraints.maxWidth < 196 + scale.scale(30) * 4;
+          final cat = CatEntry(
+            CatScene.forDay(now, agenda, vacation: isVacation(now)),
+            active: active,
+            now: now,
+            size: 84,
+          );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ValueListenableBuilder<HomeLayout>(
+                valueListenable: homeLayout,
+                builder: (context, layout, _) {
+                  final weather = _weatherInHeader(layout);
+                  final actions = [
+                    if (narrow) tools,
+                    if (weather)
+                      CampusWeather(
+                        key: const ValueKey('home-weather'),
+                        now: now,
+                        agenda: agenda,
+                        active: active,
+                        compact: true,
+                      ),
+                    Stack(
+                      alignment: Alignment.center,
                       children: [
-                        Text('今日课表', style: theme.textTheme.headlineSmall),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (constraints.maxWidth >=
-                                196 +
-                                    MediaQuery.textScalerOf(context).scale(24) *
-                                        4)
-                              CatEntry(
-                                CatScene.forDay(
-                                  now,
-                                  agenda,
-                                  vacation: isVacation(now),
-                                ),
-                                active: active,
-                                now: now,
-                                size: 52,
-                              ),
-                            sync,
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  Text(
-                    "${DateFormat('M月d日').format(now)} 周${_days[now.weekday - 1]}${week != null ? ' · 第 $week 周' : ''}",
-                    style: theme.textTheme.titleSmall,
-                  ),
-                  if (courses.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        StatusBadge(
-                          label: '${courses.length} 节课',
-                          background: colors.surfaceContainerLowest,
-                          foreground: colors.onSurface,
-                        ),
-                        for (final (status, label, surface, ink) in [
-                          (
-                            LessonStatus.active,
-                            '进行中',
-                            colors.tertiaryContainer,
-                            colors.onTertiaryContainer,
-                          ),
-                          (
-                            LessonStatus.upcoming,
-                            '未开始',
-                            colors.secondaryContainer,
-                            colors.onSecondaryContainer,
-                          ),
-                          (
-                            LessonStatus.ended,
-                            '已结束',
-                            colors.surfaceContainerHighest,
-                            colors.onSurfaceVariant,
-                          ),
-                        ])
-                          if (counts[status] case final int count)
-                            StatusBadge(
-                              label: '$label $count',
-                              background: surface,
-                              foreground: ink,
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: colors.surfaceContainerLowest.withValues(
+                              alpha: .85,
                             ),
+                          ),
+                          child: const SizedBox.square(dimension: 32),
+                        ),
+                        SizedBox.square(dimension: 48, child: sync),
                       ],
                     ),
-                  ],
+                  ];
+                  if (narrow ||
+                      constraints.maxWidth <
+                          scale.scale(14) * 13 + (weather ? 132 : 48)) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const SizedBox(height: 8),
+                        date,
+                        Wrap(
+                          alignment: WrapAlignment.end,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: actions,
+                        ),
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: date),
+                      ...actions,
+                    ],
+                  );
+                },
+              ),
+              Row(
+                children: [
+                  Expanded(child: welcome),
+                  if (!narrow) tools,
+                  cat,
+                  if (constraints.maxWidth >= 232 + scale.scale(30) * 4)
+                    const SizedBox(width: 36),
                 ],
               ),
-            ),
-          ],
-        ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -155,12 +194,14 @@ class _DayAgenda extends StatelessWidget {
       valueListenable: homeLayout,
       builder: (context, layout, _) {
         final hidden = layout.hidden;
-        final items = layout.visible.where(
-          (m) =>
-              !(a == null &&
-                  m == HomeModule.timer &&
-                  !hidden.contains(HomeModule.agenda)),
-        );
+        final items = layout.visible
+            .skip(_weatherInHeader(layout) ? 1 : 0)
+            .where(
+              (m) =>
+                  !(a == null &&
+                      m == HomeModule.timer &&
+                      !hidden.contains(HomeModule.agenda)),
+            );
         return SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
@@ -196,7 +237,7 @@ class _DayAgenda extends StatelessWidget {
                     ),
                   },
                 ),
-              if (items.isEmpty)
+              if (layout.visible.isEmpty)
                 FilledButton.tonalIcon(
                   onPressed: () => Navigator.push(
                     context,
@@ -245,47 +286,81 @@ class _DayAgenda extends StatelessWidget {
     final afterTerm = agenda.week == null && !agenda.beforeTerm;
     final today = agenda.today;
     final tomorrow = agenda.tomorrow;
-    // Unknown times must not push today's classes below tomorrow's preview.
-    final timeline = [
-      if (today.isNotEmpty) SectionLabel(text: finished ? '今日回顾' : '今日日程'),
-      for (final (i, lesson) in today.indexed)
-        _AgendaEntry(
-          key: ValueKey((agenda.week, lesson.course)),
-          lesson: lesson,
-          week: agenda.week!,
-          first: i == 0,
-          last: i == today.length - 1,
-          onTap: () => onOpen(lesson.course, agenda.week!),
-        ),
-    ];
+    Widget timeline({required bool preview}) {
+      final lessons = preview ? tomorrow : today;
+      final week = (preview ? agenda.tomorrowWeek : agenda.week)!;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(3, 10, 5, 12),
+            child: SectionLabel(
+              text: preview
+                  ? '明日课表'
+                  : finished
+                  ? '今日回顾'
+                  : '今日日程',
+              trailing: preview
+                  ? StatusBadge(
+                      label: switch (agenda.earlyTomorrow) {
+                        true => '明天有早八',
+                        false => '明天没有早八',
+                        null => '早八时间待确认',
+                      },
+                      background: theme.colorScheme.secondaryContainer,
+                      foreground: theme.colorScheme.onSecondaryContainer,
+                    )
+                  : Text(
+                      '共 ${lessons.length} 节课',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontSize: 13,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+            ),
+          ),
+          Card(
+            clipBehavior: Clip.antiAlias,
+            color: theme.colorScheme.surfaceContainerLowest,
+            child: Column(
+              children: [
+                for (final (i, lesson) in lessons.indexed) ...[
+                  if (i > 0)
+                    Divider(
+                      height: 1,
+                      thickness: 1,
+                      indent: 19,
+                      endIndent: 19,
+                      color: theme.brightness == Brightness.dark
+                          ? theme.colorScheme.outlineVariant
+                          : const Color(0xFFE9EEF5),
+                    ),
+                  _AgendaEntry(
+                    key: ValueKey((week, lesson.course)),
+                    lesson: lesson,
+                    week: week,
+                    preview: preview,
+                    next:
+                        lesson == focus &&
+                        lesson.status == LessonStatus.upcoming,
+                    onTap: () => onOpen(lesson.course, week),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (!finished) ...timeline,
+        // Unknown times must not push today's classes below tomorrow's preview.
+        if (!finished && today.isNotEmpty) timeline(preview: false),
         if (focus == null && !afterTerm) ...[
           if (tomorrow.isNotEmpty) ...[
-            SectionLabel(
-              text: '明日课表',
-              trailing: StatusBadge(
-                label: switch (agenda.earlyTomorrow) {
-                  true => '明天有早八',
-                  false => '明天没有早八',
-                  null => '早八时间待确认',
-                },
-                background: theme.colorScheme.secondaryContainer,
-                foreground: theme.colorScheme.onSecondaryContainer,
-              ),
-            ),
-            for (final (i, lesson) in tomorrow.indexed)
-              _AgendaEntry(
-                key: ValueKey((agenda.tomorrowWeek, lesson.course)),
-                lesson: lesson,
-                week: agenda.tomorrowWeek!,
-                preview: true,
-                first: i == 0,
-                last: i == tomorrow.length - 1,
-                onTap: () => onOpen(lesson.course, agenda.tomorrowWeek!),
-              ),
+            timeline(preview: true),
           ] else ...[
             if (agenda.tomorrowWeek != null) const SectionLabel(text: '明天没有课程'),
             if (next != null)
@@ -297,7 +372,7 @@ class _DayAgenda extends StatelessWidget {
           ],
           const SizedBox(height: 16),
         ],
-        if (finished) ...timeline,
+        if (finished) timeline(preview: false),
       ],
     );
   }
@@ -353,51 +428,221 @@ class _LessonCountdown extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final tone = _courseColors(context, lesson.course);
+    final dark = theme.brightness == Brightness.dark;
+    final primary = theme.colorScheme.primary;
+    final sky =
+        primary == (dark ? const Color(0xFFAFC7FF) : const Color(0xFF3463DB));
+    final gradient = sky
+        ? dark
+              ? const [Color(0xFF203F83), Color(0xFF456BB8)]
+              : const [Color(0xFF3365D9), Color(0xFF7299F5)]
+        : [
+            Color.lerp(primary, Colors.black, dark ? .65 : .1)!,
+            dark
+                ? Color.lerp(primary, Colors.black, .5)!
+                : Color.lerp(primary, Colors.white, .24)!,
+          ];
+    final course = lesson.course;
     final active = lesson.status == LessonStatus.active;
     final minutes = lesson.minutesLeft!;
     final remaining = [
       if (minutes >= 60) '${minutes ~/ 60} 小时',
       if (minutes % 60 != 0) '${minutes % 60} 分钟',
     ].join(' ');
-    final progress = lesson.progress;
-    return Material(
-      color: tone.paper,
-      borderRadius: BorderRadius.circular(22),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        enableFeedback: false,
-        onLongPress: () => _holdCourse(context, lesson.course, week),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '距${active ? '下课' : '上课'}还有 $remaining',
-                style: theme.textTheme.titleLarge?.copyWith(color: tone.ink),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                [
-                  active ? '进行中' : '下一节',
-                  lesson.course.name,
-                  if (lesson.course.room.isNotEmpty) lesson.course.room,
-                ].join(' · '),
-                style: theme.textTheme.bodyMedium?.copyWith(color: tone.ink),
-              ),
-              if (progress != null) ...[
-                const SizedBox(height: 12),
-                LinearProgressIndicator(
-                  value: progress,
-                  color: tone.ink,
-                  backgroundColor: tone.ink.withValues(alpha: .14),
-                  semanticsLabel: '课程进度',
+    final scaler = MediaQuery.textScalerOf(context);
+    final time = course.timeRange
+        .split('-')
+        .map((part) => part.trim())
+        .join(' – ');
+    final radius = BorderRadius.circular(25);
+    Widget detail(IconData icon, String label, {bool room = false}) => Row(
+      children: [
+        Icon(icon, size: 18, color: const Color(0xFFEBF4FF)),
+        const SizedBox(width: 9),
+        Flexible(
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: room ? 15 : 16,
+              height: room ? 1.4 : 1.375,
+              fontWeight: FontWeight.w500,
+              color: Colors.white,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+        if (room)
+          const Icon(
+            Icons.chevron_right_rounded,
+            size: 16,
+            color: Colors.white,
+          ),
+      ],
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(
+            color: dark ? const Color(0x42000000) : const Color(0x2E234880),
+            blurRadius: 20,
+            offset: const Offset(0, 7),
+          ),
+        ],
+        gradient: LinearGradient(colors: gradient, stops: const [.55, 1]),
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final wideText = bounds.maxWidth < scaler.scale(16) * 17;
+            return Stack(
+              children: [
+                Positioned(
+                  right: 0,
+                  bottom: 0,
+                  child: Opacity(
+                    opacity: wideText
+                        ? .16
+                        : dark
+                        ? .62
+                        : 1,
+                    child: SizedBox(
+                      width: bounds.maxWidth * .5,
+                      height: 144,
+                      child: const ClocktowerArt(),
+                    ),
+                  ),
+                ),
+                if (wideText)
+                  const Positioned.fill(
+                    child: ColoredBox(color: Color(0x52000000)),
+                  ),
+                Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    onTap: onTap,
+                    enableFeedback: false,
+                    onLongPress: () => _holdCourse(context, course, week),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 17, 20, 22),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                decoration: const ShapeDecoration(
+                                  color: Color(0x422047A9),
+                                  shape: StadiumBorder(),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.circle,
+                                      size: 6,
+                                      color: Color(0xFFFFDA88),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        active ? '进行中' : '下一节',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 12,
+                                          height: 4 / 3,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: ShapeDecoration(
+                                  color: sky
+                                      ? const Color(0x8018357B)
+                                      : const Color(0x66000000),
+                                  shape: const StadiumBorder(),
+                                ),
+                                child: Text(
+                                  '$remaining后${active ? '下课' : '上课'}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 14,
+                                    height: 9 / 7,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          Padding(
+                            padding: EdgeInsets.only(
+                              top: 11,
+                              right: wideText ? 0 : bounds.maxWidth * .32,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                RichText(
+                                  textScaler: scaler,
+                                  text: TextSpan(
+                                    text: course.name,
+                                    style: theme.textTheme.headlineSmall
+                                        ?.copyWith(
+                                          color: Colors.white,
+                                          fontSize: 24,
+                                          height: 4 / 3,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                                detail(Icons.schedule_rounded, time),
+                                const SizedBox(height: 8),
+                                detail(
+                                  course.room.isEmpty
+                                      ? Icons.class_outlined
+                                      : Icons.location_on_outlined,
+                                  course.room.isEmpty
+                                      ? course.periodLabel
+                                      : course.room,
+                                  room: true,
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (lesson.progress case final double progress) ...[
+                            const SizedBox(height: 12),
+                            LinearProgressIndicator(
+                              value: progress,
+                              color: Colors.white,
+                              backgroundColor: const Color(0x55203F83),
+                              semanticsLabel: '课程进度',
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ],
-            ],
-          ),
+            );
+          },
         ),
       ),
     );
@@ -409,16 +654,14 @@ class _AgendaEntry extends StatefulWidget {
     super.key,
     required this.week,
     required this.lesson,
-    this.preview = false,
-    required this.first,
-    required this.last,
+    required this.preview,
+    required this.next,
     required this.onTap,
   });
   final AgendaLesson lesson;
   final int week;
   final bool preview;
-  final bool first;
-  final bool last;
+  final bool next;
   final VoidCallback onTap;
 
   @override
@@ -426,11 +669,121 @@ class _AgendaEntry extends StatefulWidget {
 }
 
 class _AgendaEntryState extends State<_AgendaEntry> {
-  bool _expanded = true;
+  bool _expanded = false;
 
-  Widget _details(BuildContext context, Course course, Duration duration) {
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = theme.colorScheme.onSurfaceVariant;
+    final c = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final lesson = widget.lesson;
+    final course = lesson.course;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    final times = course.timeRange.split('-');
+    final hasTime = lesson.time != null;
+    final ended = lesson.status == LessonStatus.ended;
+    final status = widget.next
+        ? '下一节'
+        : switch (lesson.status) {
+            LessonStatus.active => '进行中',
+            LessonStatus.ended => '已结束',
+            _ => null,
+          };
+    final muted = theme.textTheme.bodySmall?.copyWith(
+      color: c.onSurfaceVariant,
+      fontSize: 13,
+      height: 1.4,
+    );
+    final title = theme.textTheme.titleMedium?.copyWith(
+      color: ended ? c.onSurfaceVariant : c.onSurface,
+      fontSize: 16,
+      fontWeight: FontWeight.bold,
+      height: 1.35,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final details = [
+      if (hasTime && course.periodLabel.isNotEmpty)
+        (Icons.schedule_rounded, course.periodLabel),
+      if (course.teacher.isNotEmpty)
+        (Icons.person_outline_rounded, course.teacher),
+      if (course.note.trim().isNotEmpty)
+        (Icons.notes_rounded, course.note.trim()),
+    ];
+    final arrow = AnimatedRotation(
+      turns: _expanded ? .25 : 0,
+      duration: duration,
+      child: Icon(
+        Icons.chevron_right_rounded,
+        size: 20,
+        color: c.onSurfaceVariant,
+      ),
+    );
+    final badge = status == null
+        ? arrow
+        : Container(
+            decoration: ShapeDecoration(
+              color: ended
+                  ? c.surfaceContainerHigh
+                  : dark
+                  ? c.primaryContainer
+                  : const Color(0xFFEAF1FF),
+              shape: const StadiumBorder(),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+            child: Text(
+              status,
+              style: TextStyle(
+                fontSize: 12,
+                height: 4 / 3,
+                fontWeight: FontWeight.w500,
+                color: ended
+                    ? c.onSurfaceVariant
+                    : dark
+                    ? c.onPrimaryContainer
+                    : const Color(0xFF3463DB),
+              ),
+            ),
+          );
+    final trailing = details.isEmpty
+        ? badge
+        : Semantics(
+            expanded: _expanded,
+            child: IconButton(
+              tooltip: _expanded ? '收起课程信息' : '展开课程信息',
+              onPressed: () {
+                unawaited(AppHaptics.tap());
+                setState(() => _expanded = !_expanded);
+              },
+              padding: EdgeInsets.zero,
+              icon: badge,
+            ),
+          );
+    final heading = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          widget.preview ? '明日 · ${course.name}' : course.name,
+          style: title,
+        ),
+        if (course.room.isNotEmpty) ...[
+          const SizedBox(height: 3),
+          Text(course.room, style: muted),
+        ],
+        if (!hasTime) Text('时间待确认', style: muted),
+        if (course.flag == 'P')
+          Text('调课', style: muted?.copyWith(color: c.tertiary)),
+      ],
+    );
+    final accent = Container(
+      width: 4,
+      height: 38,
+      decoration: BoxDecoration(
+        color: scheduleCourseAccent(course, dark: dark),
+        borderRadius: BorderRadius.circular(2),
+      ),
+    );
     final content = !_expanded
         ? const SizedBox.shrink()
         : Padding(
@@ -439,217 +792,93 @@ class _AgendaEntryState extends State<_AgendaEntry> {
               spacing: 12,
               runSpacing: 6,
               children: [
-                for (final (icon, label) in [
-                  (Icons.place_outlined, course.room),
-                  (Icons.person_outline_rounded, course.teacher),
-                  (Icons.notes_rounded, course.note.trim()),
-                ])
-                  if (label.isNotEmpty)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(icon, color: color, size: 16),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            label,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: color,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                for (final (icon, label) in details)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, color: c.onSurfaceVariant, size: 16),
+                      const SizedBox(width: 4),
+                      Flexible(child: Text(label, style: muted)),
+                    ],
+                  ),
               ],
             ),
           );
-    if (duration == Duration.zero) return content;
-    return AnimatedSize(
-      alignment: Alignment.topLeft,
-      duration: duration,
-      curve: Curves.easeOutCubic,
-      child: SizedBox(width: double.infinity, child: content),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final c = theme.colorScheme;
-    final lesson = widget.lesson;
-    final first = widget.first;
-    final last = widget.last;
-    final course = lesson.course;
-    final hasDetails =
-        course.room.isNotEmpty ||
-        course.teacher.isNotEmpty ||
-        course.note.trim().isNotEmpty;
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 180);
-    final tone = _courseColors(context, course);
-    final times = course.timeRange.split('-');
-    final timeWidth = math.max(
-      62.0,
-      math.min(108.0, MediaQuery.textScalerOf(context).scale(12) * 4.5),
-    );
-    final state = lesson.status;
-    final hasTime = lesson.time != null;
-    final ended = state == LessonStatus.ended;
-    final active = state == LessonStatus.active;
-    final muted = theme.textTheme.bodySmall?.copyWith(
-      color: c.onSurfaceVariant,
-    );
     return InkWell(
       enableFeedback: false,
       onTap: widget.onTap,
       onLongPress: () => _holdCourse(context, course, widget.week),
-      child: Stack(
-        children: [
-          Positioned(
-            left: timeWidth + 12,
-            top: first ? 28 : 0,
-            bottom: last ? null : 0,
-            height: last ? (first ? 0 : 28) : null,
-            child: VerticalDivider(width: 1, color: c.outlineVariant),
-          ),
-          Positioned(
-            left: timeWidth + 6,
-            top: 22,
-            child: Container(
-              width: 13,
-              height: 13,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: ended ? c.outline : tone.ink,
-                border: Border.all(color: c.surface, width: 2),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: timeWidth,
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 5),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            hasTime ? times.first.trim() : course.periodLabel,
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              color: active
-                                  ? c.primary
-                                  : ended
-                                  ? c.onSurfaceVariant
-                                  : c.onSurface,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ),
-                        if (hasTime) Text(times.last.trim(), style: muted),
-                      ],
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(19, 14, 12, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            LayoutBuilder(
+              builder: (context, bounds) {
+                final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+                final compact = bounds.maxWidth < 240 * scale;
+                final clock = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      hasTime ? times.first.trim() : course.periodLabel,
+                      style: title,
                     ),
-                  ),
-                ),
-                const SizedBox(width: 30),
-                Expanded(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: active
-                          ? tone.paper
-                          : Color.alphaBlend(
-                              tone.paper.withValues(alpha: ended ? .19 : .48),
-                              c.surfaceContainerLowest,
-                            ),
-                      border: Border.all(
-                        color: active
-                            ? tone.ink.withValues(alpha: .14)
-                            : c.outlineVariant,
-                      ),
-                      borderRadius: BorderRadius.circular(24),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    if (hasTime) ...[
+                      const SizedBox(height: 3),
+                      Text(times.last.trim(), style: muted),
+                    ],
+                  ],
+                );
+                if (compact) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
                         children: [
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              if (hasTime)
-                                Text(course.periodLabel, style: muted)
-                              else
-                                Text('时间待确认', style: muted),
-                              if (active)
-                                StatusBadge(
-                                  label: '进行中',
-                                  background: tone.ink,
-                                  foreground: tone.paper,
-                                ),
-                              if (ended) Text('已结束', style: muted),
-                              if (course.flag == 'P')
-                                Text(
-                                  '调课',
-                                  style: muted?.copyWith(color: c.tertiary),
-                                ),
-                              if (hasDetails)
-                                Semantics(
-                                  expanded: _expanded,
-                                  child: IconButton(
-                                    tooltip: _expanded ? '收起课程信息' : '展开课程信息',
-                                    onPressed: () {
-                                      unawaited(AppHaptics.tap());
-                                      setState(() => _expanded = !_expanded);
-                                    },
-                                    icon: AnimatedRotation(
-                                      turns: _expanded ? .5 : 0,
-                                      duration: duration,
-                                      child: const Icon(
-                                        Icons.expand_more_rounded,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            widget.preview
-                                ? '明日 · ${course.name}'
-                                : course.name,
-                            style: theme.textTheme.titleLarge?.copyWith(
-                              height: 1.35,
-                              fontSize: 19,
-                              color: ended ? c.onSurfaceVariant : c.onSurface,
+                          Expanded(child: clock),
+                          Flexible(
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: trailing,
                             ),
                           ),
-                          if (hasDetails) _details(context, course, duration),
                         ],
                       ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          accent,
+                          const SizedBox(width: 12),
+                          Expanded(child: heading),
+                        ],
+                      ),
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    SizedBox(width: 63 * scale, child: clock),
+                    accent,
+                    const SizedBox(width: 16),
+                    Expanded(child: heading),
+                    const SizedBox(width: 6),
+                    trailing,
+                  ],
+                );
+              },
+            ),
+            if (details.isNotEmpty)
+              duration == Duration.zero
+                  ? content
+                  : AnimatedSize(
+                      alignment: Alignment.topLeft,
+                      duration: duration,
+                      curve: Curves.easeOutCubic,
+                      child: content,
                     ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (!last)
-            Positioned(
-              left: timeWidth + 30,
-              right: 0,
-              bottom: 0,
-              child: const Divider(),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

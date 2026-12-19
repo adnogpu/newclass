@@ -51,12 +51,19 @@ void main() {
       expect(find.text('请填写名称'), findsOneWidget);
       await text('自习');
       await tester.enterText(find.byType(TextFormField).last, '复习');
-      await tap(find.byTooltip('绿色'));
+      for (final color in ['绿色', '青色']) {
+        await tap(find.byTooltip(color));
+        final button = find.ancestor(
+          of: find.byTooltip(color),
+          matching: find.byType(IconButton),
+        );
+        expect(tester.widget<IconButton>(button).isSelected, isTrue);
+      }
       await text('保存');
       final c = store.schedule!.courses.single;
       expect(c.weeks, [store.currentWeek(DateTime.now())]);
       expect(c.note, '复习');
-      expect(c.colorValue, isNotNull);
+      expect(c.colorValue, 0xFF135872);
       await text('自习');
       await text('单次调课');
       await tester.enterText(find.byType(TextFormField).at(2), '图书馆');

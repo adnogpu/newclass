@@ -39,6 +39,7 @@ class NewClassApp extends StatefulWidget {
     required this.scheduleService,
     required this.widgets,
     this.enablePlatformServices = true,
+    this.now = DateTime.now,
     this.usage,
   });
 
@@ -48,6 +49,7 @@ class NewClassApp extends StatefulWidget {
   final WidgetPublisher widgets;
   final bool enablePlatformServices;
   final UsageTracker? usage;
+  final DateTime Function() now;
 
   @override
   State<NewClassApp> createState() => _NewClassAppState();
@@ -268,7 +270,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
           locale: const Locale('zh', 'CN'),
           supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          home: _RootGate(destination: _destination),
+          home: _RootGate(destination: _destination, now: widget.now),
         ),
       ),
     );
@@ -276,7 +278,9 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
 }
 
 class _RootGate extends StatelessWidget {
-  const _RootGate({required this.destination});
+  const _RootGate({required this.destination, required this.now});
+
+  final DateTime Function() now;
 
   final ValueNotifier<_Destination> destination;
 
@@ -295,6 +299,7 @@ class _RootGate extends StatelessWidget {
               ? _MainShell(
                   key: const ValueKey('main'),
                   destination: destination,
+                  now: now,
                 )
               : const SetupScreen(key: ValueKey('setup')),
         );

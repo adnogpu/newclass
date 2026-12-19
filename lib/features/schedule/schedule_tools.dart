@@ -1,3 +1,4 @@
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -108,8 +109,16 @@ class _ScheduleToolsState extends State<ScheduleTools> {
                 .keys
                 .any(store.edits.hidden.contains))
           const PopupMenuItem(value: _Tool.restore, child: Text('恢复隐藏')),
-        if (store.schedule != null) ...[
+        if (store.schedule case final schedule?) ...[
           const PopupMenuDivider(),
+          if (schedule.fetchedAt.millisecondsSinceEpoch != 0)
+            PopupMenuItem(
+              enabled: false,
+              child: Text(
+                '上次同步 ${DateFormat('M.d HH:mm').format(schedule.fetchedAt)}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
           PopupMenuItem(
             value: _Tool.picture,
             child: Text('导出第 ${widget.week} 周图片'),

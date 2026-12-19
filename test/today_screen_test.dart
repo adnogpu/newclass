@@ -5,8 +5,11 @@ import 'package:newclass/core/models/schedule_data.dart';
 import 'package:newclass/core/storage/settings_store.dart';
 import 'package:newclass/core/widgets/widget_data.dart';
 import 'package:newclass/data/schedule_service.dart';
+import 'package:newclass/features/schedule/schedule_layout.dart';
 import 'package:newclass/features/schedule/schedule_screen.dart';
-import 'package:newclass/features/schedule/schedule_tools.dart';
+import 'package:newclass/features/schedule/schedule_tools.dart'
+    show CourseActions;
+import 'package:newclass/theme/app_theme.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -34,6 +37,7 @@ void main() {
     WidgetTester tester,
     List<Course>? courses, {
     bool today = true,
+    ThemeData? theme,
   }) async {
     SharedPreferences.setMockInitialValues({});
     final store = SettingsStore(
@@ -66,6 +70,7 @@ void main() {
           ),
         ],
         child: MaterialApp(
+          theme: theme ?? AppTheme.light(),
           home: Scaffold(
             body: ScheduleScreen(showToday: today, now: () => now),
           ),
@@ -74,35 +79,92 @@ void main() {
     );
   }
 
+  testWidgets('主卡跟随配色，浅端倒计时和深端正文对白字有足够对比度', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(414, 896));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    now = DateTime(2026, 12, 13, 7, 42);
+    final starts = <Color>{};
+    for (final theme in [
+      AppTheme.light(),
+      AppTheme.dark(),
+      AppTheme.light('mint'),
+      AppTheme.dark('mint'),
+    ]) {
+      await pumpSchedule(tester, [sunday], theme: theme);
+      await tester.pumpAndSettle();
+      final timer = find.text('18 分钟后上课');
+      final decorations = tester
+          .widgetList<DecoratedBox>(
+            find.ancestor(of: timer, matching: find.byType(DecoratedBox)),
+          )
+          .map((box) => box.decoration);
+      final colors = decorations
+          .whereType<BoxDecoration>()
+          .map((d) => d.gradient)
+          .whereType<LinearGradient>()
+          .first
+          .colors;
+      final overlay = decorations.whereType<ShapeDecoration>().first.color!;
+      double contrast(Color background) =>
+          1.05 / (background.computeLuminance() + .05);
+      expect(contrast(colors.first), greaterThanOrEqualTo(4.5));
+      expect(
+        contrast(Color.alphaBlend(overlay, colors.last)),
+        greaterThanOrEqualTo(4.5),
+      );
+      if (starts.isEmpty) {
+        expect(colors, const [Color(0xFF3365D9), Color(0xFF7299F5)]);
+      }
+      starts.add(colors.first);
+    }
+    expect(starts, hasLength(4));
+  });
+
   testWidgets(
     'minute boundary, resume and realigned timer update the same lesson',
     (tester) async {
       now = DateTime(2026, 12, 13, 7, 59, 59, 500);
       await pumpSchedule(tester, [sunday, monday]);
-      expect(find.text('距上课还有 1 分钟'), findsOneWidget);
+      expect(find.text('1 分钟后上课'), findsOneWidget);
       expect(find.text('数学'), findsOneWidget);
+      expect(find.text('今天还有 1 节课'), findsOneWidget);
+      expect(find.text('共 1 节课'), findsOneWidget);
+      expect(find.text('带计算器'), findsNothing);
+      await tester.tap(find.byTooltip('展开课程信息'));
+      await tester.pump();
       expect(find.text('带计算器'), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsNothing);
       await tester.pump(const Duration(milliseconds: 499));
-      expect(find.text('距上课还有 1 分钟'), findsOneWidget);
+      expect(find.text('1 分钟后上课'), findsOneWidget);
       now = DateTime(2026, 12, 13, 8);
       await tester.pump(const Duration(milliseconds: 1));
-      expect(find.text('距下课还有 1 小时 40 分钟'), findsOneWidget);
+      expect(find.text('1 小时 40 分钟后下课'), findsOneWidget);
       final indicator = find.byType(LinearProgressIndicator);
       expect(tester.widget<LinearProgressIndicator>(indicator).value, 0);
       expect(
         tester.widget<LinearProgressIndicator>(indicator).color,
-        scheduleCourseColors(sunday, dark: false).ink,
+        Colors.white,
+      );
+      expect(find.text('带计算器'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Container &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration! as BoxDecoration).color ==
+                  scheduleCourseAccent(sunday, dark: false),
+        ),
+        findsOneWidget,
       );
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       now = DateTime(2026, 12, 13, 8, 50, 58);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       expect(tester.widget<LinearProgressIndicator>(indicator).value, .5);
-      expect(find.text('距下课还有 50 分钟'), findsOneWidget);
+      expect(find.text('50 分钟后下课'), findsOneWidget);
       now = DateTime(2026, 12, 13, 8, 51);
       await tester.pump(const Duration(seconds: 2));
-      expect(find.text('距下课还有 49 分钟'), findsOneWidget);
+      expect(find.text('49 分钟后下课'), findsOneWidget);
       now = DateTime(2026, 12, 13, 9, 40);
       await tester.pump(const Duration(minutes: 1));
       expect(find.byType(LinearProgressIndicator), findsNothing);
@@ -172,7 +234,7 @@ void main() {
       expect(find.text('早八时间待确认'), findsOneWidget);
       expect(find.text('今日回顾'), findsNothing);
       expect(find.text('今日课程已全部结束'), findsNothing);
-      expect(find.textContaining('距上课'), findsNothing);
+      expect(find.textContaining('后上课'), findsNothing);
       expect(find.byType(LinearProgressIndicator), findsNothing);
       expect(
         tester.getTopLeft(find.text('数学')).dy,

@@ -3,13 +3,36 @@ import 'package:material_ui/material_ui.dart';
 import 'palette.dart';
 
 abstract final class AppTheme {
-  static ThemeData light([String palette = 'cream']) =>
+  static ThemeData light([String? palette]) =>
       _build(Brightness.light, palette);
-  static ThemeData dark([String palette = 'cream']) =>
-      _build(Brightness.dark, palette);
+  static ThemeData dark([String? palette]) => _build(Brightness.dark, palette);
 
   static ColorScheme _scheme(Brightness brightness, AppPalette palette) {
     final dark = brightness == Brightness.dark;
+    if (palette == AppPalette.sky) {
+      Color tone(int day, int night) => Color(dark ? night : day);
+      return ColorScheme.fromSeed(
+        seedColor: const Color(0xFF3463DB),
+        brightness: brightness,
+      ).copyWith(
+        primary: tone(0xFF3463DB, 0xFFAFC7FF),
+        onPrimary: tone(0xFFFFFFFF, 0xFF0F3063),
+        primaryContainer: tone(0xFFE6EFFF, 0xFF263F6A),
+        onPrimaryContainer: tone(0xFF2657C5, 0xFFDBE6FF),
+        surface: tone(0xFFF5F7FC, 0xFF101620),
+        onSurface: tone(0xFF172541, 0xFFE4EDFF),
+        onSurfaceVariant: tone(0xFF596B86, 0xFFB2C2DD),
+        surfaceContainerLowest: tone(0xFFFFFFFF, 0xFF1B2535),
+        surfaceContainerLow: tone(0xFFF0F5FF, 0xFF1F2B3E),
+        surfaceContainer: tone(0xFFEBF1FB, 0xFF233249),
+        surfaceContainerHigh: tone(0xFFE4EDFC, 0xFF2B3A54),
+        surfaceContainerHighest: tone(0xFFDCE8F9, 0xFF374865),
+        surfaceTint: tone(0xFF3463DB, 0xFFAFC7FF),
+        outline: tone(0xFF798AA5, 0xFF8C9DB8),
+        outlineVariant: tone(0xFFDFE7F3, 0xFF344258),
+        shadow: tone(0xFF234880, 0xFF000000),
+      );
+    }
     if (palette != AppPalette.cream) {
       final tone = palette.colors(brightness);
       Color surface(double amount) =>
@@ -68,10 +91,10 @@ abstract final class AppTheme {
     );
   }
 
-  static ThemeData _build(Brightness brightness, String palette) {
+  static ThemeData _build(Brightness brightness, String? palette) {
     final colors = _scheme(
       brightness,
-      AppPalette.lookup(palette) ?? AppPalette.cream,
+      AppPalette.lookup(palette) ?? AppPalette.standard,
     );
     final base = ThemeData(useMaterial3: true, colorScheme: colors);
     final text = base.textTheme.apply(
@@ -80,12 +103,12 @@ abstract final class AppTheme {
     );
     final type = text.copyWith(
       headlineSmall: text.headlineSmall?.copyWith(
-        fontSize: 28,
+        fontSize: 29,
         fontWeight: FontWeight.w800,
         letterSpacing: -0.8,
       ),
       titleLarge: text.titleLarge?.copyWith(
-        fontSize: 21,
+        fontSize: 20,
         fontWeight: FontWeight.w700,
       ),
       titleMedium: text.titleMedium?.copyWith(fontWeight: FontWeight.w700),
@@ -106,7 +129,22 @@ abstract final class AppTheme {
     return base.copyWith(
       textTheme: type,
       scaffoldBackgroundColor: colors.surface,
+      cardTheme: CardThemeData(
+        margin: EdgeInsets.zero,
+        color: colors.surfaceContainerLowest,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        shadowColor: colors.shadow.withValues(alpha: .18),
+        elevation: 2,
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: colors.surfaceContainerLowest,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      ),
       appBarTheme: AppBarTheme(
+        titleTextStyle: type.titleLarge,
+        surfaceTintColor: Colors.transparent,
         backgroundColor: colors.surface,
         foregroundColor: colors.onSurface,
         elevation: 0,
@@ -155,7 +193,7 @@ abstract final class AppTheme {
         space: 1,
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        modalBackgroundColor: colors.surface,
+        modalBackgroundColor: colors.surfaceContainerLowest,
         backgroundColor: colors.surface,
         constraints: const BoxConstraints(maxWidth: 560),
         showDragHandle: true,
@@ -167,7 +205,7 @@ abstract final class AppTheme {
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: colors.surface,
+        backgroundColor: colors.surfaceContainerLowest,
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
       ),

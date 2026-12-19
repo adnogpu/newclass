@@ -7,13 +7,9 @@ class _PickupEmptyCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(22),
-      ),
+    return Card(
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
         child: Row(
           children: [
             Expanded(
@@ -65,31 +61,44 @@ class _HistoryTile extends StatelessWidget {
       '订单尾号 ${entry.orderTail}',
       if (!entry.isElsewhere && entry.box.isNotEmpty) '柜门 ${entry.box}',
     ].join(' · ');
+    final note = theme.textTheme.bodySmall?.copyWith(
+      color: scheme.onSurfaceVariant,
+    );
     return InkWell(
       onTap: onTap,
       onLongPress: onDelete,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
         child: Row(
           children: [
-            const IconBadge(
-              icon: Icons.receipt_long_rounded,
-              size: 34,
-              iconSize: 17,
-              radius: 11,
-            ),
-            const SizedBox(width: 10),
             Expanded(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 6,
                 children: [
-                  Text(entry.title, style: theme.textTheme.titleMedium),
-                  const SizedBox(height: 4),
-                  Text(
-                    subtitle,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      Text(entry.title, style: theme.textTheme.titleMedium),
+                      _statusBadge(
+                        scheme,
+                        entry.statusLabel,
+                        entry.saved,
+                        entry.isElsewhere,
+                      ),
+                    ],
+                  ),
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      Text(subtitle, style: note),
+                      Text(_historyTimeLabel(entry.queriedAt), style: note),
+                    ],
                   ),
                 ],
               ),
@@ -97,25 +106,7 @@ class _HistoryTile extends StatelessWidget {
             IconButton(
               tooltip: '复制订单号',
               onPressed: () => _copy(context, entry.orderSn, '订单号'),
-              icon: const Icon(Icons.copy_rounded, size: 18),
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                _statusBadge(
-                  scheme,
-                  entry.statusLabel,
-                  entry.saved,
-                  entry.isElsewhere,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  _historyTimeLabel(entry.queriedAt),
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
+              icon: Icon(Icons.copy_rounded, size: 18, color: scheme.primary),
             ),
           ],
         ),
@@ -187,35 +178,41 @@ class _PickupTicket extends StatelessWidget {
     final muted = theme.textTheme.bodyMedium?.copyWith(
       color: scheme.onSurfaceVariant,
     );
-    return Material(
-      color: Color.lerp(scheme.surface, scheme.tertiaryContainer, .7),
-      borderRadius: BorderRadius.circular(22),
-      clipBehavior: Clip.antiAlias,
+    return Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 18, 18, 10),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
             child: Row(
               children: [
                 Icon(
                   Icons.inventory_2_outlined,
-                  size: 20,
-                  color: scheme.tertiary,
+                  size: 21,
+                  color: scheme.primary,
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 10),
                 Expanded(
-                  child: Text(title, style: theme.textTheme.titleMedium),
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      Text(title, style: theme.textTheme.titleMedium),
+                      _statusBadge(
+                        scheme,
+                        status,
+                        result.saved,
+                        result.isElsewhere,
+                      ),
+                    ],
+                  ),
                 ),
-                const SizedBox(width: 8),
-                _statusBadge(scheme, status, result.saved, result.isElsewhere),
               ],
             ),
           ),
-          CustomPaint(
-            size: const Size.fromHeight(16),
-            painter: _PerforationPainter(scheme),
-          ),
+          const Divider(height: 1, indent: 18, endIndent: 18),
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 10, 18, 20),
             child: Column(
@@ -237,14 +234,14 @@ class _PickupTicket extends StatelessWidget {
                           child: Text(
                             result.pickupCode.isEmpty ? '—' : result.pickupCode,
                             style: TextStyle(
-                              fontSize: 52,
-                              letterSpacing: 3,
+                              fontSize: 46,
+                              letterSpacing: 2,
                               height: 1.1,
                               fontWeight: FontWeight.w700,
                               fontFeatures: const [
                                 FontFeature.tabularFigures(),
                               ],
-                              color: scheme.onSurface,
+                              color: scheme.primary,
                             ),
                           ),
                         ),
@@ -254,7 +251,7 @@ class _PickupTicket extends StatelessWidget {
                           tooltip: '复制取件码',
                           onPressed: () =>
                               _copy(context, result.pickupCode, '取件码'),
-                          color: scheme.tertiary,
+                          color: scheme.primary,
                           icon: const Icon(Icons.copy_rounded, size: 21),
                         ),
                     ],
@@ -268,7 +265,7 @@ class _PickupTicket extends StatelessWidget {
                       Icon(
                         Icons.sensor_door_outlined,
                         size: 18,
-                        color: scheme.tertiary,
+                        color: scheme.primary,
                       ),
                       const SizedBox(width: 6),
                       Text('柜门', style: muted),
@@ -289,7 +286,7 @@ class _PickupTicket extends StatelessWidget {
                         Icon(
                           Icons.place_outlined,
                           size: 18,
-                          color: scheme.tertiary,
+                          color: scheme.primary,
                         ),
                         const SizedBox(width: 6),
                         Expanded(child: Text(cabinet.scene, style: muted)),
@@ -304,30 +301,6 @@ class _PickupTicket extends StatelessWidget {
       ),
     );
   }
-}
-
-class _PerforationPainter extends CustomPainter {
-  const _PerforationPainter(this.scheme);
-  final ColorScheme scheme;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final y = size.height / 2;
-    final paper = Paint()..color = scheme.surface;
-    canvas.clipRect(Offset.zero & size);
-    canvas.drawCircle(Offset(0, y), y, paper);
-    canvas.drawCircle(Offset(size.width, y), y, paper);
-    final dash = Paint()
-      ..color = scheme.tertiary.withValues(alpha: .45)
-      ..strokeWidth = 1;
-    for (double x = 16; x + 5 <= size.width - 16; x += 9) {
-      canvas.drawLine(Offset(x, y), Offset(x + 5, y), dash);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_PerforationPainter oldDelegate) =>
-      scheme != oldDelegate.scheme;
 }
 
 class _LockerPainter extends CustomPainter {

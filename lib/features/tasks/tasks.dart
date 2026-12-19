@@ -216,53 +216,41 @@ class TasksCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsStore>();
     final store = TaskStore.of(settings);
-    return Card(
-      margin: EdgeInsets.zero,
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 4, 8, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    void openList() => Navigator.push(
+      context,
+      MaterialPageRoute<void>(builder: (_) => const TasksPage()),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: InkWell(
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => const TasksPage(),
-                      ),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 12,
-                        horizontal: 8,
-                      ),
-                      child: Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              '作业与待办',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                          ),
-                          const Icon(Icons.chevron_right_rounded),
-                        ],
-                      ),
-                    ),
-                  ),
+            Expanded(
+              child: InkWell(
+                onTap: openList,
+                borderRadius: BorderRadius.circular(12),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 3, vertical: 10),
+                  child: SectionLabel(text: '作业与待办'),
                 ),
-                IconButton(
-                  tooltip: '新建待办',
-                  onPressed: settings.isConfigured
-                      ? () => _edit(context, store)
-                      : null,
-                  icon: const Icon(Icons.add_rounded),
-                ),
-              ],
+              ),
             ),
-            _TaskContent(
+            IconButton(
+              tooltip: '新建待办',
+              color: Theme.of(context).colorScheme.primary,
+              onPressed: settings.isConfigured
+                  ? () => _edit(context, store)
+                  : null,
+              icon: const Icon(Icons.add_rounded),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Card(
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: _TaskContent(
               store: store,
               builder: (items) {
                 final tomorrow = DateUtils.addDaysToDate(now, 1);
@@ -271,37 +259,34 @@ class TasksCard extends StatelessWidget {
                     .toList();
                 if (due.isEmpty) {
                   return const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 8),
+                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 16),
                     child: Text('今天没有待完成事项'),
                   );
                 }
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (final task in due.take(3))
+                    for (final (i, task) in due.take(3).indexed) ...[
+                      if (i > 0) const Divider(indent: 12, endIndent: 12),
                       _TaskRow(
                         store: store,
                         item: task,
                         now: now,
                         compact: true,
                       ),
+                    ],
                     if (due.length > 3)
                       TextButton(
-                        onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute<void>(
-                            builder: (_) => const TasksPage(),
-                          ),
-                        ),
+                        onPressed: openList,
                         child: Text('另有 ${due.length - 3} 项，查看清单'),
                       ),
                   ],
                 );
               },
             ),
-          ],
+          ),
         ),
-      ),
+      ],
     );
   }
 }
@@ -365,24 +350,108 @@ class _TaskRow extends StatelessWidget {
       if (item.weekly) '每周',
       if (item.subtasks.isNotEmpty)
         '子任务 ${item.completedSteps}/${item.subtasks.length}',
-      if (!compact && item.images.isNotEmpty) '${item.images.length} 张图片',
-      if (!compact && item.documents.isNotEmpty) '${item.documents.length} 份文档',
+      if (item.images.isNotEmpty) '${item.images.length} 张图片',
+      if (item.documents.isNotEmpty) '${item.documents.length} 份文档',
     ];
+    final check = Tooltip(
+      message: item.done ? '重新打开' : '标记完成',
+      child: Checkbox(
+        shape: const CircleBorder(),
+        value: item.done,
+        onChanged: (_) => _change(context, owner),
+      ),
+    );
+    if (compact) {
+      final theme = Theme.of(context);
+      final colors = theme.colorScheme;
+      final dark = theme.brightness == Brightness.dark;
+      final due = item.due;
+      final dueLabel = late
+          ? '逾期 · ${_deadline(due, now)}'
+          : due.hour >= 18 && DateUtils.isSameDay(due, now)
+          ? '今晚 ${_time(due)}'
+          : _deadline(due, now);
+      final pill = DecoratedBox(
+        decoration: BoxDecoration(
+          color: late
+              ? colors.errorContainer
+              : dark
+              ? const Color(0xFF4B3023)
+              : const Color(0xFFFFF0E5),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          child: Text(
+            dueLabel,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: late
+                  ? colors.onErrorContainer
+                  : dark
+                  ? const Color(0xFFFFCCA0)
+                  : const Color(0xFFA94B19),
+            ),
+          ),
+        ),
+      );
+      final meta = [
+        if (item.priority != TaskPriority.normal) '${item.priority.label}优先级',
+        if (item.weekly) '每周',
+        if (item.subtasks.isNotEmpty)
+          '子任务 ${item.completedSteps}/${item.subtasks.length}',
+      ];
+      return InkWell(
+        onTap: () => _edit(context, store, original: item),
+        child: LayoutBuilder(
+          builder: (context, space) {
+            final stack =
+                late ||
+                space.maxWidth < MediaQuery.textScalerOf(context).scale(290);
+            return ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 62),
+              child: Row(
+                children: [
+                  check,
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 9),
+                      child: Column(
+                        spacing: 4,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.title,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (meta.isNotEmpty)
+                            Text(
+                              meta.join(' · '),
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          if (stack) pill,
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (!stack) ...[const SizedBox(width: 8), pill],
+                  const SizedBox(width: 8),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+    }
     return ListTile(
       contentPadding: EdgeInsets.zero,
       horizontalTitleGap: 4,
-      leading: Tooltip(
-        message: item.done ? '重新打开' : '标记完成',
-        child: Checkbox(
-          value: item.done,
-          onChanged: (_) => _change(context, owner),
-        ),
-      ),
-      title: Text(
-        item.title,
-        maxLines: compact ? 1 : 3,
-        overflow: TextOverflow.ellipsis,
-      ),
+      leading: check,
+      title: Text(item.title, maxLines: 3, overflow: TextOverflow.ellipsis),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -392,49 +461,47 @@ class _TaskRow extends StatelessWidget {
                 ? TextStyle(color: Theme.of(context).colorScheme.error)
                 : null,
           ),
-          if (item.course case final TaskCourse course when !compact)
+          if (item.course case final TaskCourse course)
             Text(_courseLabel(course, store.settings.schedule)),
         ],
       ),
       onTap: () => _edit(context, store, original: item),
-      trailing: compact
-          ? null
-          : PopupMenuButton<int>(
-              tooltip: '更多操作',
-              itemBuilder: (_) => [
-                if (!item.done) ...[
-                  if (item.weekly)
-                    const PopupMenuItem<int>(
-                      enabled: false,
-                      child: Text('延期将同步调整后续每周截止时间'),
-                    ),
-                  const PopupMenuItem(value: 1, child: Text('延期 1 小时')),
-                  const PopupMenuItem(value: 24, child: Text('延期 1 天')),
-                  const PopupMenuItem(value: 168, child: Text('延期 1 周')),
-                ],
-                const PopupMenuItem(value: 0, child: Text('删除待办')),
-              ],
-              onSelected: (hours) async {
-                if (hours == 0) {
-                  await _change(context, owner, delete: true);
-                  return;
-                }
-                final now = store.clock();
-                final base = item.due.isAfter(now) ? item.due : now;
-                final due = DateTime(
-                  base.year,
-                  base.month,
-                  base.day,
-                  base.hour + hours,
-                  base.minute,
-                );
-                try {
-                  await store.postpone(owner, item, due);
-                } catch (_) {
-                  if (context.mounted) _message(context, '延期失败，请重新打开待办');
-                }
-              },
-            ),
+      trailing: PopupMenuButton<int>(
+        tooltip: '更多操作',
+        itemBuilder: (_) => [
+          if (!item.done) ...[
+            if (item.weekly)
+              const PopupMenuItem<int>(
+                enabled: false,
+                child: Text('延期将同步调整后续每周截止时间'),
+              ),
+            const PopupMenuItem(value: 1, child: Text('延期 1 小时')),
+            const PopupMenuItem(value: 24, child: Text('延期 1 天')),
+            const PopupMenuItem(value: 168, child: Text('延期 1 周')),
+          ],
+          const PopupMenuItem(value: 0, child: Text('删除待办')),
+        ],
+        onSelected: (hours) async {
+          if (hours == 0) {
+            await _change(context, owner, delete: true);
+            return;
+          }
+          final now = store.clock();
+          final base = item.due.isAfter(now) ? item.due : now;
+          final due = DateTime(
+            base.year,
+            base.month,
+            base.day,
+            base.hour + hours,
+            base.minute,
+          );
+          try {
+            await store.postpone(owner, item, due);
+          } catch (_) {
+            if (context.mounted) _message(context, '延期失败，请重新打开待办');
+          }
+        },
+      ),
     );
   }
 }

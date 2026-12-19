@@ -8,7 +8,9 @@ import 'background_settings.dart';
 import 'palette.dart';
 
 const _appPaletteKey = 'app_palette';
-final ValueNotifier<String> appPalette = ValueNotifier(AppPalette.cream.name);
+final ValueNotifier<String> appPalette = ValueNotifier(
+  AppPalette.standard.name,
+);
 
 Future<void> loadAppearance({bool syncWidgets = true}) async {
   String? key;
@@ -17,7 +19,7 @@ Future<void> loadAppearance({bool syncWidgets = true}) async {
   } catch (_) {
     // Invalid preferences must not prevent startup.
   }
-  appPalette.value = (AppPalette.lookup(key) ?? AppPalette.cream).name;
+  appPalette.value = (AppPalette.lookup(key) ?? AppPalette.standard).name;
   await Future.wait([
     if (syncWidgets) syncWidgetPalette(),
     loadAppBackground(),

@@ -132,7 +132,7 @@ class IconBadge extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: background ?? scheme.primaryContainer.withValues(alpha: 0.7),
+        color: background ?? scheme.primaryContainer,
         borderRadius: BorderRadius.circular(radius),
       ),
       child: Icon(
@@ -155,7 +155,13 @@ class PageHeader extends StatelessWidget {
     return Row(
       children: [
         Expanded(
-          child: Text(title, style: Theme.of(context).textTheme.headlineSmall),
+          child: Semantics(
+            header: true,
+            child: Text(
+              title,
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+          ),
         ),
         ...actions,
       ],
@@ -173,8 +179,9 @@ class SectionLabel extends StatelessWidget {
     final theme = Theme.of(context);
     final title = Text(
       text,
-      style: theme.textTheme.titleSmall?.copyWith(
-        color: theme.colorScheme.onSurfaceVariant,
+      style: theme.textTheme.titleLarge?.copyWith(
+        color: theme.colorScheme.onSurface,
+        fontWeight: FontWeight.w700,
       ),
     );
     if (trailing == null) return title;

@@ -10,7 +10,7 @@ import '../../core/models/schedule_data.dart';
 import '../../core/schedule/today_agenda.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
-import '../../core/ui/campus_drawing.dart';
+import '../../core/ui/clocktower_art.dart';
 import '../../data/captcha_ocr.dart';
 import '../../data/schedule_api.dart';
 import '../../data/schedule_service.dart';
@@ -27,7 +27,8 @@ import 'home_layout.dart';
 import 'schedule_preferences.dart' show pickScheduleDate;
 import 'captcha_sheet.dart';
 import 'schedule_sync_review.dart';
-import 'schedule_layout.dart' show dragScheduleCourse;
+import 'schedule_layout.dart'
+    show dragScheduleCourse, ScheduleRows, scheduleCourseAccent;
 import 'schedule_tools.dart';
 
 part 'week_grid.dart';
@@ -420,15 +421,10 @@ class _ScheduleScreenState extends State<ScheduleScreen>
             onPressed: _sync,
             icon: const Icon(Icons.sync_rounded, size: 22),
           );
-    final separateActions =
-        MediaQuery.sizeOf(context).width <
-        288 + MediaQuery.textScalerOf(context).scale(16) * 5;
-    final weekTools = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ScheduleTools(week: _week, day: _selectedDate?.weekday ?? now.weekday),
-        sync,
-      ],
+    final day = _selectedDate?.weekday ?? now.weekday;
+    final tools = ScheduleTools(
+      week: _showToday ? current : _week,
+      day: _showToday ? now.weekday : day,
     );
     return SafeArea(
       bottom: false,
@@ -438,7 +434,8 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                 now: now,
                 agenda: agenda,
                 active: widget.active,
-                sync: Row(
+                sync: sync,
+                tools: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     IconButton(
@@ -446,116 +443,108 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                       icon: const Icon(Icons.search_rounded),
                       onPressed: () => showGlobalSearch(context),
                     ),
-                    ScheduleTools(week: current, day: now.weekday),
-                    sync,
+                    tools,
                   ],
                 ),
               )
-            : Container(
-                margin: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-                padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-                decoration: BoxDecoration(
-                  color: colors.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(24),
-                ),
+            : Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 14, 8),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        if (hasData) ...[
-                          IconButton(
-                            tooltip: '上一周',
-                            onPressed: _week > 1 ? () => _shiftWeek(-1) : null,
-                            icon: const Icon(Icons.chevron_left_rounded),
-                          ),
-                          Expanded(
-                            child: TextButton.icon(
-                              onPressed: _pickWeek,
-                              iconAlignment: IconAlignment.end,
-                              icon: const Icon(
-                                Icons.expand_more_rounded,
-                                size: 18,
-                              ),
-                              label: Text('第 $_week 周'),
-                              style: TextButton.styleFrom(
-                                minimumSize: const Size(0, 48),
-                                textStyle: Theme.of(context)
-                                    .textTheme
-                                    .titleMedium,
-                                foregroundColor: colors.onPrimaryContainer,
-                                backgroundColor: colors.primaryContainer,
-                              ),
+                        if (hasData)
+                          TextButton.icon(
+                            onPressed: _pickWeek,
+                            iconAlignment: IconAlignment.end,
+                            icon: const Icon(
+                              Icons.expand_more_rounded,
+                              size: 24,
                             ),
-                          ),
-                          IconButton(
-                            tooltip: '下一周',
-                            onPressed: _week < _store.maxWeek
-                                ? () => _shiftWeek(1)
-                                : null,
-                            icon: const Icon(Icons.chevron_right_rounded),
-                          ),
-                        ] else
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.only(left: 8),
-                              child: Text(
-                                '我的课表',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .headlineSmall,
-                              ),
+                            label: Text('第 $_week 周'),
+                            style: TextButton.styleFrom(
+                              padding: EdgeInsets.zero,
+                              textStyle: Theme.of(context)
+                                  .textTheme
+                                  .headlineSmall,
+                              foregroundColor: colors.onSurface,
                             ),
+                          )
+                        else
+                          Text(
+                            '我的课表',
+                            style: Theme.of(context).textTheme.headlineSmall,
                           ),
-                        if (!separateActions) weekTools,
-                      ],
-                    ),
-                    if (separateActions)
-                      Align(alignment: Alignment.centerRight, child: weekTools),
-                    if (schedule != null || _store.canUndoScheduleEdit)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 5, 8, 2),
-                        child: Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          spacing: 12,
-                          runSpacing: 4,
+                        Wrap(
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            if (schedule != null)
-                              Tooltip(
-                                message: '按日期浏览',
-                                child: TextButton.icon(
-                                  onPressed: _pickDate,
-                                  icon: const Icon(
-                                    Icons.calendar_month_outlined,
-                                    size: 18,
-                                  ),
-                                  style: TextButton.styleFrom(
-                                    padding: EdgeInsets.zero,
-                                    minimumSize: const Size(0, 32),
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                  label: Text(
-                                    '${date.format(first)} – ${date.format(first.add(const Duration(days: 6)))}',
-                                  ),
-                                ),
-                              ),
                             if (_store.canUndoScheduleEdit)
                               IconButton(
                                 tooltip: '撤销上次修改',
                                 onPressed: _undo,
                                 icon: const Icon(Icons.undo_rounded),
                               ),
-                            if (schedule != null &&
-                                schedule.fetchedAt.millisecondsSinceEpoch != 0)
-                              Text(
-                                '上次同步 ${DateFormat('M.d HH:mm').format(schedule.fetchedAt)}',
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(color: colors.onSurfaceVariant),
+                            sync,
+                            _HeaderAction(
+                              child: IconButton(
+                                tooltip: '添加课程',
+                                icon: const Icon(Icons.add_rounded),
+                                onPressed: () => openScheduleEditor(
+                                  context,
+                                  week: _week,
+                                  day: day,
+                                ),
                               ),
+                            ),
+                            _HeaderAction(child: tools),
                           ],
                         ),
+                      ],
+                    ),
+                    if (hasData)
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Tooltip(
+                            message: '按日期浏览',
+                            child: TextButton(
+                              onPressed: _pickDate,
+                              style: TextButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                                foregroundColor: colors.onSurfaceVariant,
+                                textStyle: Theme.of(context)
+                                    .textTheme
+                                    .bodyMedium,
+                              ),
+                              child: Text(
+                                '${date.format(first)} – ${date.format(first.add(const Duration(days: 6)))}',
+                              ),
+                            ),
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: '上一周',
+                                onPressed: _week > 1
+                                    ? () => _shiftWeek(-1)
+                                    : null,
+                                icon: const Icon(Icons.chevron_left_rounded),
+                              ),
+                              IconButton(
+                                tooltip: '下一周',
+                                onPressed: _week < _store.maxWeek
+                                    ? () => _shiftWeek(1)
+                                    : null,
+                                icon: const Icon(Icons.chevron_right_rounded),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                   ],
                 ),
@@ -582,17 +571,14 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                   child: _emptySchedule(context),
                 )
               else
-                ColoredBox(
-                  color: colors.surfaceContainerLowest,
-                  child: _WeekGrid(
-                    start: first,
-                    week: _week,
-                    selectedDate: _selectedDate,
-                    slots: _slots,
-                    courses: _weekCourses,
-                    onOpen: (course) => _showCourse(course, _week),
-                    now: now,
-                  ),
+                _WeekGrid(
+                  start: first,
+                  week: _week,
+                  selectedDate: _selectedDate,
+                  slots: _slots,
+                  courses: _weekCourses,
+                  onOpen: (course) => _showCourse(course, _week),
+                  now: now,
                 ),
             ],
           ),
@@ -600,6 +586,23 @@ class _ScheduleScreenState extends State<ScheduleScreen>
       ),
     );
   }
+}
+
+class _HeaderAction extends StatelessWidget {
+  const _HeaderAction({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    alignment: Alignment.center,
+    children: [
+      CircleAvatar(
+        radius: 19,
+        backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
+      ),
+      child,
+    ],
+  );
 }
 
 class _ScheduleFrame extends StatelessWidget {

@@ -393,7 +393,19 @@ void main() {
     final items = find.bySubtype<PopupMenuItem<Object?>>();
     Future<void> expectTools(List<String> labels) async {
       await _tap(tester, find.byTooltip('课表工具'));
-      expect(items, findsNWidgets(labels.length));
+      final entries = tester.widgetList<PopupMenuItem<Object?>>(items);
+      expect(entries.where((item) => item.enabled), hasLength(labels.length));
+      final showSyncTime = store.schedule != null;
+      expect(
+        entries.where((item) => !item.enabled),
+        hasLength(showSyncTime ? 1 : 0),
+      );
+      if (showSyncTime) {
+        expect(
+          find.descendant(of: items, matching: find.textContaining('上次同步')),
+          findsOneWidget,
+        );
+      }
       for (final label in labels) {
         expect(
           find.descendant(of: items, matching: find.text(label)),
@@ -717,7 +729,7 @@ void main() {
     expect(sync, findsOneWidget);
 
     await _tap(tester, _mainTab('today'));
-    expect(find.text('1 节课'), findsOneWidget);
+    expect(find.text('共 1 节课'), findsOneWidget);
     expect(find.text(courseName), findsOneWidget);
     expect(sync, findsOneWidget);
     expect(schedule.beginCount, 1);
