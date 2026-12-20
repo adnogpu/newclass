@@ -23,6 +23,7 @@ import 'cache_management.dart';
 import 'diagnostic_report.dart';
 import 'usage_preferences.dart';
 import 'widget_preferences.dart';
+import 'about_page.dart';
 
 const _nativeChannel = MethodChannel('newclass/native');
 
@@ -95,40 +96,102 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 22),
           const AppearancePreferences(),
-          for (final group in const [
-            [
-              ('自定义今日主页', Icons.dashboard_customize_outlined, HomeLayoutPage()),
-              ('课表偏好与学期存档', Icons.tune_rounded, SchedulePreferencesPage()),
-              ('背景与课表壁纸', Icons.wallpaper_outlined, WallpaperPage()),
-              ('猫咪小屋', Icons.pets_outlined, CatProfilePage()),
-            ],
-            [
-              ('备份与恢复', Icons.qr_code_rounded, BackupPage()),
-              ('缓存管理', Icons.cleaning_services_outlined, CacheManagementPage()),
-              ('导出诊断报告', Icons.article_outlined, DiagnosticReportPage()),
-              ('后台运行与刷新诊断', Icons.monitor_heart_outlined, DiagnosticsPage()),
-            ],
-          ]) ...[
-            const SizedBox(height: 14),
-            Card(
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                children: [
-                  for (final (i, (label, icon, page)) in group.indexed) ...[
-                    if (i > 0) separator,
-                    _SettingsRow(
-                      icon: icon,
-                      label: label,
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(builder: (_) => page),
-                      ),
-                    ),
-                  ],
-                ],
+          const SizedBox(height: 22),
+          _SettingsPanel(
+            title: '个性化与课表',
+            children: [
+              _SettingsRow(
+                icon: Icons.dashboard_customize_outlined,
+                label: '自定义今日主页',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const HomeLayoutPage(),
+                  ),
+                ),
               ),
-            ),
-          ],
+              separator,
+              _SettingsRow(
+                icon: Icons.tune_rounded,
+                label: '课表偏好与学期存档',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const SchedulePreferencesPage(),
+                  ),
+                ),
+              ),
+              separator,
+              _SettingsRow(
+                icon: Icons.wallpaper_outlined,
+                label: '背景与课表壁纸',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const WallpaperPage(),
+                  ),
+                ),
+              ),
+              separator,
+              _SettingsRow(
+                icon: Icons.pets_outlined,
+                label: '猫咪小屋',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const CatProfilePage(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          _SettingsPanel(
+            title: '数据与诊断',
+            children: [
+              _SettingsRow(
+                icon: Icons.qr_code_rounded,
+                label: '备份与恢复',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(builder: (_) => const BackupPage()),
+                ),
+              ),
+              separator,
+              _SettingsRow(
+                icon: Icons.cleaning_services_outlined,
+                label: '缓存管理',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const CacheManagementPage(),
+                  ),
+                ),
+              ),
+              separator,
+              _SettingsRow(
+                icon: Icons.article_outlined,
+                label: '导出诊断报告',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const DiagnosticReportPage(),
+                  ),
+                ),
+              ),
+              separator,
+              _SettingsRow(
+                icon: Icons.monitor_heart_outlined,
+                label: '后台运行与刷新诊断',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const DiagnosticsPage(),
+                  ),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 14),
           const Card(
             clipBehavior: Clip.antiAlias,
@@ -178,6 +241,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   label: '检查更新',
                   value: snapshot.data ?? 'newclass',
                   onTap: () => openUpdateCenter(context),
+                ),
+              ),
+              separator,
+              _SettingsRow(
+                icon: Icons.info_outline_rounded,
+                label: '关于 NewClass',
+                value: '作者 · adnogpu',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(builder: (_) => const AboutPage()),
                 ),
               ),
               const UpdatePreferences(),
