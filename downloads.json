@@ -26,6 +26,24 @@
       "tag": "latest",
       "versionCode": 38,
       "versionName": "1.8.0"
+    },
+    "915696621": {
+      "assetId": 915696621,
+      "createdAt": "2026-12-21T12:13:01Z",
+      "downloadCount": 0,
+      "name": "newclass-unsigned.ipa",
+      "tag": "ios-unsigned",
+      "versionCode": 12,
+      "versionName": "1.9.0"
+    },
+    "915696637": {
+      "assetId": 915696637,
+      "createdAt": "2026-12-21T12:13:01Z",
+      "downloadCount": 0,
+      "name": "newclass-extended-unsigned.ipa",
+      "tag": "ios-unsigned",
+      "versionCode": 12,
+      "versionName": "1.9.0"
     }
   },
   "schema": 1
