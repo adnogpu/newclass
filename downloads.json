@@ -30,7 +30,7 @@
     "915696621": {
       "assetId": 915696621,
       "createdAt": "2026-12-21T12:13:01Z",
-      "downloadCount": 0,
+      "downloadCount": 1,
       "name": "newclass-unsigned.ipa",
       "tag": "ios-unsigned",
       "versionCode": 12,
@@ -39,7 +39,7 @@
     "915696637": {
       "assetId": 915696637,
       "createdAt": "2026-12-21T12:13:01Z",
-      "downloadCount": 0,
+      "downloadCount": 4,
       "name": "newclass-extended-unsigned.ipa",
       "tag": "ios-unsigned",
       "versionCode": 12,
@@ -48,7 +48,7 @@
     "915701890": {
       "assetId": 915701890,
       "createdAt": "2026-12-21T12:14:20Z",
-      "downloadCount": 0,
+      "downloadCount": 109,
       "name": "newclass.apk",
       "tag": "latest",
       "versionCode": 39,
