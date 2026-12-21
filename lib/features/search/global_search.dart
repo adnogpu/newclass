@@ -135,9 +135,9 @@ final _shortcuts = <SearchEntry<Widget>>[
   SearchEntry(
     SearchGroup.settings,
     '应用主题',
-    '选择配色',
+    '配色与导航效果',
     _panel('应用主题', const AppearancePreferences()),
-    '外观 颜色',
+    '外观 颜色 液态玻璃 交互高刷 刷新率',
   ),
   SearchEntry(
     SearchGroup.settings,

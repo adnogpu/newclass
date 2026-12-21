@@ -8,7 +8,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const _offset = Duration(hours: 8);
 const _dayMs = Duration.millisecondsPerDay;
-const _consent = 'usage.optIn.v1';
+const _legacyOptIn = 'usage.optIn.v1';
+const _choice = 'usage.enabled.v2';
+const _notice = 'usage.notice.v2';
 const _history = 'usage.days.v1';
 
 String _date(int day) => DateTime.fromMillisecondsSinceEpoch(
@@ -44,14 +46,20 @@ class UsageTracker extends ChangeNotifier {
   }) : _clock = clock ?? DateTime.now,
        _elapsedMs = elapsedMs ?? _monotonicClock(),
        _clientFactory = clientFactory ?? http.Client.new {
-    if (!available || _prefs.get(_consent) != true) {
-      // A build without reporting must not leave hidden consent or a retry queue.
-      if (_prefs.containsKey(_consent) || _prefs.containsKey(_history)) {
-        _writes = _clearPreferences().catchError((_) {});
-      }
-      return;
-    }
-    _enabled = true;
+    // v1 removed the key on opt-out. Only v2 records a durable refusal.
+    final choice = _prefs.get(_choice);
+    _enabled = available && (choice == null || choice == true);
+    final keepDays =
+        enabled && (choice == true || _prefs.get(_legacyOptIn) == true);
+    _writes = Future.wait([
+      if (enabled && choice == null)
+        Future.sync(() => _prefs.setBool(_choice, true)),
+      if (_prefs.containsKey(_legacyOptIn))
+        Future.sync(() => _prefs.remove(_legacyOptIn)),
+      if (!keepDays && _prefs.containsKey(_history))
+        Future.sync(() => _prefs.remove(_history)),
+    ]).then<void>((_) {}).catchError((_) {});
+    if (!keepDays) return;
     final value = _prefs.get(_history);
     if (value is! String) return;
     try {
@@ -103,33 +111,57 @@ class UsageTracker extends ChangeNotifier {
   Timer? _timer;
   http.Client? _client;
   Future<void>? _sending;
-  Future<void>? _writes;
+  late Future<void> _writes;
   bool _flushAgain = false;
+  int _change = 0;
 
-  Future<void> _clearPreferences() async {
-    final removed = await Future.wait([
-      for (final key in [_consent, _history])
-        if (_prefs.containsKey(key)) _prefs.remove(key),
-    ]);
-    if (removed.contains(false)) throw StateError('无法清除统计偏好');
+  bool get needsNotice => enabled && _prefs.get(_notice) != true;
+
+  Future<void> markNoticeShown() async {
+    if (!needsNotice) return;
+    try {
+      await _prefs.setBool(_notice, true);
+    } catch (_) {
+      // Showing the notice again is preferable to interrupting startup.
+    }
+  }
+
+  Future<void> _persistChoice(bool value) async {
+    if (!value) {
+      // Attempt both writes even if one fails. A stored false also blocks
+      // restoration of any leftover queue on the next launch.
+      final saved = await Future.wait([
+        Future.sync(() => _prefs.setBool(_choice, false)),
+        Future.sync(() => _prefs.remove(_history)),
+      ]);
+      if (saved.contains(false)) throw StateError('无法保存统计偏好');
+      return;
+    }
+    try {
+      if (!await _prefs.setBool(_choice, true)) throw StateError('无法保存统计偏好');
+    } catch (_) {
+      // SharedPreferences updates its cache before the platform write completes.
+      await _prefs.setBool(_choice, false);
+      rethrow;
+    }
   }
 
   Future<void> setEnabled(bool value) async {
-    if (value == enabled || !available) return;
+    if (!available || (value && enabled)) return;
+    final change = ++_change;
+    final save = _writes.then((_) => _persistChoice(value));
+    _writes = save.catchError((_) {});
     if (!value) {
       _stop();
       _enabled = false;
       _days.clear();
       _attempt = null;
+      _flushAgain = false;
       _client?.close();
       notifyListeners();
-      _flushAgain = false;
-      await _writes;
-      await _clearPreferences();
-      return;
     }
-    await _writes;
-    if (!await _prefs.setBool(_consent, true)) throw StateError('无法保存统计偏好');
+    await save;
+    if (!value || change != _change) return;
     _enabled = true;
     notifyListeners();
     if (_foreground) _start();
@@ -198,7 +230,7 @@ class UsageTracker extends ChangeNotifier {
   }
 
   void _save() {
-    _writes = (_writes ?? Future<void>.value())
+    _writes = _writes
         .then((_) async {
           if (!enabled) return;
           await _prefs.setString(
@@ -241,8 +273,8 @@ class UsageTracker extends ChangeNotifier {
         .toList();
     if (pending.isEmpty) return;
     _attempt = _elapsedMs();
-    final client = _client = _clientFactory();
     try {
+      final client = _client = _clientFactory();
       for (final entry in pending) {
         final item = entry.value;
         if (!enabled || !identical(_days[entry.key], item)) break;
@@ -269,7 +301,7 @@ class UsageTracker extends ChangeNotifier {
     } catch (_) {
       // Re-send the cumulative total on a later visit, never a delta.
     } finally {
-      client.close();
+      _client?.close();
       _client = null;
     }
     await _writes;
@@ -277,6 +309,7 @@ class UsageTracker extends ChangeNotifier {
 
   @override
   void dispose() {
+    _change++;
     _stop();
     _client?.close();
     _enabled = false;

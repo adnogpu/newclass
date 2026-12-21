@@ -226,7 +226,12 @@ class _WeekGridState extends State<_WeekGrid> {
         ? colors.outlineVariant.withValues(alpha: .55)
         : const Color(0xFFE8EEF6);
     return Container(
-      margin: const EdgeInsets.fromLTRB(11, 4, 11, 10),
+      margin: EdgeInsets.fromLTRB(
+        11,
+        4,
+        11,
+        10 + MediaQuery.paddingOf(context).bottom,
+      ),
       padding: const EdgeInsets.only(top: 5, right: 3, bottom: 7),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(

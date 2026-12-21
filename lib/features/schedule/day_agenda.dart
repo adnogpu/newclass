@@ -204,7 +204,12 @@ class _DayAgenda extends StatelessWidget {
             );
         return SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
+          padding: EdgeInsets.fromLTRB(
+            20,
+            6,
+            20,
+            24 + MediaQuery.paddingOf(context).bottom,
+          ),
           child: _HomeColumns(
             children: [
               for (final module in items)

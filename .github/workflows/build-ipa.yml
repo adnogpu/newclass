@@ -105,6 +105,7 @@ jobs:
           cd build/ios-release
           sha256sum -c SHA256SUMS
           title="newclass iOS $(jq -r .versionName ios.json) ($IOS_BUILD_NUMBER) · 未签名自签包"
+          python3 -I -X utf8 "$GITHUB_WORKSPACE/tool/site_sync.py" --archive-only ios-unsigned
           if gh release view ios-unsigned --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload ios-unsigned --repo "$GITHUB_REPOSITORY" --clobber *.ipa SHA256SUMS
             gh release upload ios-unsigned --repo "$GITHUB_REPOSITORY" --clobber ios.json

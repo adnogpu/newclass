@@ -52,7 +52,25 @@ function releaseItem(platform, release) {
   return item;
 }
 
-function applySite({ schema, content, android, ios }) {
+function renderDownloads(downloads) {
+  const stats = document.querySelector('#download-stats');
+  if (!stats) return;
+  const platforms = ['android', 'ios'];
+  const fields = ['total', 'current'];
+  stats.hidden = !platforms.every(platform => fields.every(field => {
+    const count = downloads?.[platform]?.[field];
+    return Number.isSafeInteger(count) && count >= 0;
+  }));
+  if (stats.hidden) return;
+  const format = new Intl.NumberFormat('zh-CN');
+  for (const platform of platforms) {
+    for (const field of fields) {
+      document.querySelector(`#${platform}-${field}`).textContent = `${format.format(downloads[platform][field])} 次`;
+    }
+  }
+}
+
+function applySite({ schema, content, android, ios, downloads }) {
   if (schema !== 1 || !android.assets.some(asset => asset.name === 'newclass.apk')) return;
   const versions = [releaseItem('Android', android)];
   const links = [];
@@ -81,6 +99,7 @@ function applySite({ schema, content, android, ios }) {
   document.querySelector('#extended-note').hidden = links.length < 2;
   document.querySelector('#ipa-version').textContent = links.length ? `v${ios.versionName}` : '';
   document.querySelector('.ios').hidden = !links.length;
+  renderDownloads(downloads);
 }
 
 fetch('/api/site', { redirect: 'error' })

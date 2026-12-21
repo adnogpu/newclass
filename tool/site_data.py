@@ -61,7 +61,7 @@ def github(path, *, binary=False, optional=False):
     return payload
 
 
-def release(tag, *, optional=False):
+def release(tag, *, optional=False, ledger=None):
     ios = tag == 'ios-unsigned'
     source = github(f'tags/{tag}', optional=optional)
     if source is None:
@@ -88,6 +88,11 @@ def release(tag, *, optional=False):
         sha = item['sha256'].lower()
         require(re.fullmatch('[a-f0-9]{64}', sha), 'Invalid SHA-256')
         actual = uploaded[name]
+        if ledger is not None:
+            # An upload can finish between collecting counts and verifying packages.
+            record = ledger['assets'].get(str(number(actual['id'])))
+            require(record and record['name'] == name and record['tag'] == tag,
+                    f'Package changed during snapshot: {name}')
         require(number(actual['size']) == size, f'Size mismatch for {name}')
         if actual.get('digest') is not None:
             require(actual['digest'] == f'sha256:{sha}', f'Digest mismatch for {name}')
@@ -102,7 +107,7 @@ def release(tag, *, optional=False):
     }
 
 
-def publish(output, require_ios=False):
+def publish(output, require_ios=False, *, ledger=None):
     # Only bootstrap without iOS. A transient 404 during a rolling upload must
     # not remove previously published packages from the website.
     if output.exists() and json.loads(output.read_text(encoding='utf-8'))['ios'] is not None:
@@ -110,9 +115,12 @@ def publish(output, require_ios=False):
     snapshot = {
         'schema': 1,
         'content': content(json.loads(CONTENT.read_text(encoding='utf-8'))),
-        'android': release('latest'),
-        'ios': release('ios-unsigned', optional=not require_ios),
+        'android': release('latest', ledger=ledger),
+        'ios': release('ios-unsigned', optional=not require_ios, ledger=ledger),
     }
+    if ledger is not None:
+        from site_downloads import summary
+        snapshot['downloads'] = summary(ledger)
     encoded = json.dumps(snapshot, ensure_ascii=False, indent=2) + '\n'
     require(len(encoded.encode('utf-8')) <= 256 * 1024, 'Oversized snapshot')
     output.write_text(encoded, encoding='utf-8')

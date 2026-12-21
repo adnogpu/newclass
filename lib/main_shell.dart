@@ -13,17 +13,20 @@ class _MainShell extends StatefulWidget {
 
 class _MainShellState extends State<_MainShell>
     with SingleTickerProviderStateMixin {
+  static const _pageSpring = SpringDescription(
+    mass: 1.0,
+    stiffness: 680.0,
+    damping: 50.0,
+  );
   final Set<_MainTab> _visited = {_MainTab.today};
-  late final _pageMotion = AnimationController(
+  late final _pageMotion = AnimationController.unbounded(
     vsync: this,
-    duration: const Duration(milliseconds: 205),
-    value: 1,
+    value: 1.0,
   );
   late _MainTab _currentTab;
   _MainTab _scheduleTab = _MainTab.today;
   double _motionDirection = 0;
   bool _reduceMotion = false;
-
   static const _items = {
     _MainTab.today: (
       label: '今日课表',
@@ -64,7 +67,7 @@ class _MainShellState extends State<_MainShell>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduceMotion = MediaQuery.disableAnimationsOf(context);
-    if (_reduceMotion) _pageMotion.value = 1;
+    if (_reduceMotion) _pageMotion.value = 1.0;
   }
 
   @override
@@ -81,7 +84,9 @@ class _MainShellState extends State<_MainShell>
     if (main == _currentTab) return;
     _motionDirection = main.index > _currentTab.index ? 1 : -1;
     _currentTab = main;
-    if (!_reduceMotion) _pageMotion.forward(from: 0);
+    if (!_reduceMotion) {
+      _pageMotion.animateWith(SpringSimulation(_pageSpring, 0.0, 1.0, 0.5));
+    }
   }
 
   void _select(_MainTab tab) {
@@ -111,36 +116,45 @@ class _MainShellState extends State<_MainShell>
         return AppBackground(
           child: Scaffold(
             backgroundColor: Colors.transparent,
+            extendBody: !wide,
             body: Row(
               children: [
                 if (wide)
                   SafeArea(
                     right: false,
-                    child: NavigationRail(
-                      extended: extended,
-                      labelType: extended
-                          ? NavigationRailLabelType.none
-                          : NavigationRailLabelType.all,
-                      minExtendedWidth: (railLabelWidth + 92).clamp(
-                        184.0,
-                        width / 3,
-                      ),
-                      scrollable: true,
-                      selectedIndex: tab.index,
-                      onDestinationSelected: (index) =>
-                          _select(_MainTab.values[index]),
-                      destinations: [
-                        for (final MapEntry(key: item, value: destination)
-                            in _items.entries)
-                          NavigationRailDestination(
-                            icon: Icon(destination.icon),
-                            selectedIcon: Icon(destination.active),
-                            label: Text(
-                              destination.label,
-                              key: ValueKey('main-${item.name}'),
-                            ),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
+                      child: LiquidGlass(
+                        borderRadius: BorderRadius.circular(28),
+                        blur: 20,
+                        child: NavigationRail(
+                          backgroundColor: Colors.transparent,
+                          extended: extended,
+                          labelType: extended
+                              ? NavigationRailLabelType.none
+                              : NavigationRailLabelType.all,
+                          minExtendedWidth: (railLabelWidth + 92).clamp(
+                            184.0,
+                            width / 3,
                           ),
-                      ],
+                          scrollable: true,
+                          selectedIndex: tab.index,
+                          onDestinationSelected: (index) =>
+                              _select(_MainTab.values[index]),
+                          destinations: [
+                            for (final MapEntry(key: item, value: destination)
+                                in _items.entries)
+                              NavigationRailDestination(
+                                icon: Icon(destination.icon),
+                                selectedIcon: Icon(destination.active),
+                                label: Text(
+                                  destination.label,
+                                  key: ValueKey('main-${item.name}'),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 Expanded(
@@ -148,17 +162,15 @@ class _MainShellState extends State<_MainShell>
                   child: AnimatedBuilder(
                     animation: _pageMotion,
                     builder: (context, child) {
-                      final progress = Curves.easeOutCubic.transform(
-                        _pageMotion.value,
-                      );
+                      final progress = _pageMotion.value.clamp(0.0, 1.0);
                       return ClipRect(
-                        child: Opacity(
-                          opacity: .72 + .28 * progress,
-                          child: FractionalTranslation(
-                            translation: Offset(
-                              _motionDirection * .022 * (1 - progress),
-                              0,
-                            ),
+                        child: FractionalTranslation(
+                          translation: Offset(
+                            _motionDirection * .026 * (1 - progress),
+                            0,
+                          ),
+                          child: Transform.scale(
+                            scale: 0.988 + 0.012 * progress,
                             child: child,
                           ),
                         ),
@@ -244,17 +256,12 @@ class _MainShellState extends State<_MainShell>
               SizedBox(
                 height: 34,
                 child: Center(
-                  child: AnimatedScale(
-                    scale: selected ? 1.08 : 1,
-                    duration: _reduceMotion
-                        ? Duration.zero
-                        : const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    child: Icon(
-                      selected ? destination.active : destination.icon,
-                      size: 23,
-                      color: foreground,
-                    ),
+                  child: LiquidSparkIcon(
+                    icon: selected ? destination.active : destination.icon,
+                    selected: selected,
+                    color: foreground,
+                    size: 23,
+                    reduceMotion: _reduceMotion,
                   ),
                 ),
               ),
@@ -277,67 +284,24 @@ class _MainShellState extends State<_MainShell>
 
   Widget _bottomBar(BuildContext context, _MainTab tab) {
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
     return SafeArea(
       top: false,
       minimum: const EdgeInsets.fromLTRB(15, 0, 15, 10),
       child: Padding(
         padding: const EdgeInsets.only(top: 6, bottom: 4),
-        child: Material(
-          color: colors.surfaceContainerLowest,
-          elevation: 6,
-          surfaceTintColor: Colors.transparent,
-          shadowColor: colors.shadow.withValues(alpha: .23),
+        child: LiquidGlass(
           borderRadius: BorderRadius.circular(35),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-            child: LayoutBuilder(
-              builder: (context, bounds) {
-                final slot = bounds.maxWidth / _items.length;
-                final width = (slot * .86).clamp(0.0, 62.0).toDouble();
-                final start = slot * tab.index + (slot - width) / 2;
-                final indicator = IgnorePointer(
-                  key: const ValueKey('main-indicator'),
-                  child: DecoratedBox(
-                    decoration: ShapeDecoration(
-                      shape: const StadiumBorder(),
-                      color: colors.primaryContainer,
-                    ),
-                  ),
-                );
-                return Stack(
-                  children: [
-                    if (_reduceMotion)
-                      PositionedDirectional(
-                        start: start,
-                        top: 7,
-                        width: width,
-                        height: 34,
-                        child: indicator,
-                      )
-                    else
-                      AnimatedPositionedDirectional(
-                        start: start,
-                        top: 7,
-                        width: width,
-                        height: 34,
-                        duration: const Duration(milliseconds: 260),
-                        curve: Curves.easeOutCubic,
-                        child: indicator,
-                      ),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (final item in _items.keys)
-                          Expanded(
-                            child: _navigationButton(theme, item, item == tab),
-                          ),
-                      ],
-                    ),
-                  ],
-                );
-              },
-            ),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+          blur: 16,
+          refraction: 1.12,
+          child: LiquidNavigation(
+            mainBar: true,
+            index: tab.index,
+            onSelected: (index) => _select(_MainTab.values[index]),
+            children: [
+              for (final item in _items.keys)
+                _navigationButton(theme, item, item == tab),
+            ],
           ),
         ),
       ),

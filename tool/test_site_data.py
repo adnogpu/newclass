@@ -73,6 +73,24 @@ class WebsiteTests(unittest.TestCase):
         self.assertTrue(data['content']['faq'])
         self.assertTrue(data['content']['features'])
 
+    def test_downloads_match_the_published_asset_ids(self):
+        ledger = {'schema': 1, 'assets': {}}
+        for number, (tag, asset) in enumerate([
+                ('latest', self.responses['tags/latest']['assets'][1]),
+                ('ios-unsigned', self.responses['tags/ios-unsigned']['assets'][1]),
+                ('ios-unsigned', self.responses['tags/ios-unsigned']['assets'][2])], 10):
+            asset['id'] = number
+            ledger['assets'][str(number)] = dict(assetId=number, tag=tag, name=asset['name'],
+                createdAt='2026-12-20T10:00:00Z', versionName=None, versionCode=None, downloadCount=number)
+        site.publish(self.output, ledger=ledger)
+        original = self.output.read_bytes()
+        self.assertEqual(json.loads(original)['downloads'], {
+            'android': {'total': 10, 'current': 10}, 'ios': {'total': 23, 'current': 23}})
+        self.responses['tags/latest']['assets'][1]['id'] = 999
+        with self.assertRaisesRegex(ValueError, 'changed during snapshot'):
+            site.publish(self.output, ledger=ledger)
+        self.assertEqual(self.output.read_bytes(), original)
+
     def test_initial_android_only(self):
         self.responses['tags/ios-unsigned'] = None
         self.assertIsNone(self.snapshot()['ios'])
@@ -167,8 +185,34 @@ function node() {
 }
 function find(key) { if (!nodes.has(key)) nodes.set(key, node()); return nodes.get(key); }
 const document = {querySelectorAll: () => [], querySelector: find, createElement: node, createElementNS: node};
+const page = readFileSync('site.js', 'utf8');
 const context = {document, fetch: async () => ({ok: false})};
-runInNewContext(readFileSync('site.js', 'utf8'), context);
+const html = readFileSync('index.html', 'utf8');
+assert.match(html, /id="download-stats" hidden/);
+const stats = find('#download-stats');
+stats.hidden = true;
+await runInNewContext(page, {...context, fetch: async () => { throw new Error('offline'); }});
+assert.equal(stats.hidden, true);
+await runInNewContext(page, context);
+const downloads = {android: {total: 12345, current: 678}, ios: {total: 9012, current: 0}};
+await runInNewContext(page, {...context, fetch: async () => Response.json({...data, downloads})});
+assert.equal(stats.hidden, false);
+for (const [id, text] of [['android-total', '12,345 次'], ['android-current', '678 次'],
+                         ['ios-total', '9,012 次'], ['ios-current', '0 次']]) {
+  assert.ok(html.includes(`id="${id}"`));
+  assert.equal(find(`#${id}`).textContent, text);
+}
+for (const invalid of [undefined, null, {}, {android: downloads.android},
+                       {...downloads, android: {current: 2}},
+                       {...downloads, android: {total: 5, current: -1}},
+                       {...downloads, ios: {total: 1.5, current: 1}},
+                       {...downloads, ios: {total: 5, current: '0'}},
+                       {...downloads, ios: {total: 5, current: false}}]) {
+  context.applySite({...data, downloads: invalid});
+  assert.equal(stats.hidden, true);
+  assert.equal(find('#apk-version').textContent, `v${data.android.versionName}`);
+  assert.equal(find('.ios-links').children.length, 2);
+}
 data.content.intro = '<script>example</script>';
 data.ios.assets.push({name: 'https://example.org/other.ipa'});
 context.applySite(data);

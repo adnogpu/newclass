@@ -135,6 +135,7 @@ class _PendingScheduleService extends ScheduleService {
 Future<SettingsStore> _pumpApp(
   WidgetTester tester, {
   bool configured = false,
+  VoidCallback? onElectricityRequest,
   ScheduleService Function(SettingsStore, WidgetPublisher)?
   createScheduleService,
 }) async {
@@ -151,7 +152,10 @@ Future<SettingsStore> _pumpApp(
   }
   final widgets = WidgetPublisher(enabled: false);
   final electricityApi = ElectricityApi(
-    client: MockClient((_) async => http.Response('unavailable', 500)),
+    client: MockClient((_) async {
+      onElectricityRequest?.call();
+      return http.Response('unavailable', 500);
+    }),
     baseUrl: 'https://example.test/epay/wxpage/wanxiao',
   );
   addTearDown(electricityApi.close);
@@ -568,16 +572,21 @@ void main() {
       _expectMainSelected(tester, name);
       expect(_indicatorX(tester), closeTo(startX, 0.5));
       final startPosition = tester.getTopLeft(page);
-      final startOpacity = _pageOpacity(tester, page);
+      double pageWidth() =>
+          (tester.getTopRight(page) - tester.getTopLeft(page)).dx;
+      final startWidth = pageWidth();
+      expect(_pageOpacity(tester, page), 1.0);
 
       await tester.pump(const Duration(milliseconds: 80));
       final progress = (_indicatorX(tester) - startX) / (destinationX - startX);
       expect(progress, inExclusiveRange(0.0, 1.0));
       final middlePosition = tester.getTopLeft(page);
-      final middleOpacity = _pageOpacity(tester, page);
-      expect(middleOpacity, allOf(greaterThan(startOpacity), lessThan(1.0)));
+      final middleWidth = pageWidth();
+      expect(_pageOpacity(tester, page), 1.0);
 
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      expect(middleWidth, inExclusiveRange(startWidth, pageWidth()));
+      expect(pageWidth(), closeTo(tester.getSize(page).width, 0.1));
       _expectIndicatorAt(tester, name);
       expect(tester.element(_mainIndicator), same(indicatorElement));
       final endPosition = tester.getTopLeft(page);
@@ -601,6 +610,65 @@ void main() {
     await animateTo('today', ScheduleScreen);
     await _tap(tester, _mainTab('campus'));
     expect(tester.state(campus), same(campusState));
+  });
+
+  testWidgets(
+    'dragging only previews tabs and cancellation restores the selection',
+    (tester) async {
+      await _pumpApp(tester, configured: true);
+      final drag = await tester.startGesture(
+        tester.getCenter(_mainTab('today')),
+      );
+      await drag.moveTo(tester.getCenter(_mainTab('campus')));
+      await tester.pump();
+      _expectIndicatorAt(tester, 'campus');
+      _expectMainSelected(tester, 'today');
+      expect(find.byType(CampusScreen, skipOffstage: false), findsNothing);
+      await drag.cancel();
+      await tester.pumpAndSettle();
+      _expectIndicatorAt(tester, 'today');
+      _expectMainSelected(tester, 'today');
+      final next = await tester.startGesture(
+        tester.getCenter(_mainTab('today')),
+      );
+      await next.moveTo(tester.getCenter(_mainTab('settings')));
+      await next.up();
+      await tester.pumpAndSettle();
+      _expectMainSelected(tester, 'settings');
+      _expectIndicatorAt(tester, 'settings');
+    },
+  );
+
+  testWidgets('dragging across electricity does not issue a room request', (
+    tester,
+  ) async {
+    var requests = 0;
+    await _pumpApp(
+      tester,
+      configured: true,
+      onElectricityRequest: () => requests++,
+    );
+    await _tap(tester, _mainTab('campus'));
+    final before = requests;
+    final drag = await tester.startGesture(
+      tester.getCenter(_campusTab('overview')),
+    );
+    await drag.moveTo(tester.getCenter(_campusTab('electricity')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<CampusScreen>(find.byType(CampusScreen)).tab,
+      CampusTab.overview,
+    );
+    await drag.moveTo(tester.getCenter(_campusTab('pickup')));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<CampusScreen>(find.byType(CampusScreen)).tab,
+      CampusTab.pickup,
+    );
+    expect(requests, before);
+    await _tap(tester, _campusTab('electricity'));
+    expect(requests, greaterThan(before));
   });
 
   testWidgets('rapid bottom tab taps settle on the last destination', (

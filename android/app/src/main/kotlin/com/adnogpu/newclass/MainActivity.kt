@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.InputDevice
+import android.view.MotionEvent
 import com.adnogpu.newclass.update.UpdateJobs
 import com.adnogpu.newclass.widget.TodayScheduleWidgetProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -18,6 +20,51 @@ class MainActivity : FlutterActivity() {
     private val permissionRequestCode = 2001
     private val taskImages = TaskImages()
     private val widgetImages = com.adnogpu.newclass.widget.WidgetImages()
+
+    private val interactionRefresh = InteractionRefresh(
+        targetRate = {
+            val display = window.decorView.display
+            if (display == null || getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) {
+                0f
+            } else {
+                val mode = display.mode
+                InteractionRefresh.chooseRate(display.supportedModes.asSequence()
+                    .filter { it.physicalWidth == mode.physicalWidth && it.physicalHeight == mode.physicalHeight }
+                    .map { it.refreshRate })
+            }
+        },
+        setRate = { rate ->
+            val attributes = window.attributes
+            if (attributes.preferredRefreshRate != rate) {
+                attributes.preferredRefreshRate = rate
+                window.attributes = attributes
+            }
+        },
+        postDelayed = { task, delay -> window.decorView.postDelayed(task, delay) },
+        removeCallbacks = { task -> window.decorView.removeCallbacks(task) },
+    )
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (interactionRefresh.enabled && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
+            interactionRefresh.onTouch(event.actionMasked)
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) interactionRefresh.reset()
+    }
+
+    override fun onPause() {
+        interactionRefresh.reset()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        interactionRefresh.enabled = false
+        super.onDestroy()
+    }
 
     override fun onResume() {
         super.onResume()
@@ -42,6 +89,10 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "newclass/native")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "setInteractionHighRefresh" -> {
+                        interactionRefresh.enabled = call.argument<Boolean>("enabled") == true
+                        result.success(null)
+                    }
                     "ocrCaptcha" -> {
                         val bytes = call.argument<ByteArray>("bytes")
                         if (bytes == null) {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -7,6 +9,8 @@ import 'package:provider/provider.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
 import '../../data/pickup_history.dart';
+import '../../theme/liquid_glass.dart';
+import '../../theme/liquid_navigation.dart';
 import '../classrooms/classrooms.dart';
 import '../electricity/electricity_screen.dart';
 import '../pickup/pickup_screen.dart';
@@ -60,6 +64,11 @@ class _CampusScreenState extends State<CampusScreen> {
     }
   }
 
+  void _selectTab(CampusTab tab) {
+    if (tab != widget.tab) unawaited(AppHaptics.tap());
+    widget.onSelected(tab);
+  }
+
   void _visitTab() {
     if (!widget.active) return;
     final tab = widget.tab;
@@ -107,26 +116,71 @@ class _CampusScreenState extends State<CampusScreen> {
       key: _tabPositions[tab],
       button: true,
       selected: selected,
-      child: Material(
-        color: selected ? colors.primaryContainer : Colors.transparent,
-        shape: const StadiumBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: ValueKey('campus-${tab.name}'),
-          onTap: () => widget.onSelected(tab),
-          child: Container(
-            constraints: const BoxConstraints(minWidth: 56, minHeight: 42),
-            alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
-            child: Text(
-              tab.label,
-              maxLines: 1,
-              style: theme.textTheme.labelLarge?.copyWith(
-                color: selected ? colors.primary : colors.onSurfaceVariant,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              ),
+      child: InkWell(
+        key: ValueKey('campus-${tab.name}'),
+        customBorder: const StadiumBorder(),
+        onTap: () => _selectTab(tab),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          child: Text(
+            tab.label,
+            maxLines: 1,
+            style: theme.textTheme.labelLarge?.copyWith(
+              fontSize: 13.5,
+              color: selected ? colors.primary : colors.onSurfaceVariant,
+              fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLiquidTabBar(BuildContext context, ThemeData theme) {
+    final minSlot = MediaQuery.textScalerOf(context).scale(13.5) * 5 + 10;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
+      child: LiquidGlass(
+        borderRadius: BorderRadius.circular(28),
+        padding: const EdgeInsets.all(4),
+        refraction: 1.08,
+        shadow: false,
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final items = [
+              for (final tab in CampusTab.values) _buildTab(tab, theme),
+            ];
+            // Let large labels scroll at their requested font size. Do not
+            // compete with the scroll view for horizontal drags in this mode.
+            if (minSlot * items.length > bounds.maxWidth) {
+              return SingleChildScrollView(
+                primary: false,
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final (index, item) in items.indexed)
+                      Material(
+                        color: index == widget.tab.index
+                            ? theme.colorScheme.primaryContainer
+                            : Colors.transparent,
+                        shape: const StadiumBorder(),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: item,
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            }
+            return LiquidNavigation(
+              index: widget.tab.index,
+              onSelected: (index) => _selectTab(CampusTab.values[index]),
+              children: items,
+            );
+          },
         ),
       ),
     );
@@ -160,34 +214,7 @@ class _CampusScreenState extends State<CampusScreen> {
                   padding: EdgeInsets.fromLTRB(20, 16, 20, 4),
                   child: PageHeader(title: '校园'),
                 ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
-                child: Card(
-                  shape: const StadiumBorder(),
-                  clipBehavior: Clip.antiAlias,
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) => SingleChildScrollView(
-                        primary: false,
-                        scrollDirection: Axis.horizontal,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            minWidth: constraints.maxWidth,
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                            children: [
-                              for (final tab in CampusTab.values)
-                                _buildTab(tab, theme),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              _buildLiquidTabBar(context, theme),
               Expanded(
                 child: IndexedStack(
                   index: widget.tab.index,
@@ -232,7 +259,12 @@ class _CampusOverview extends StatelessWidget {
     final format = DateFormat('yyyy-MM-dd HH:mm');
     return ListView(
       primary: false,
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        12,
+        20,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         Card(
           clipBehavior: Clip.antiAlias,
@@ -376,7 +408,12 @@ class _CampusIdentity extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListView(
       primary: false,
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        12,
+        20,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         Card(
           child: _CampusSummary(

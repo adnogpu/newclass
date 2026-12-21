@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -24,10 +25,13 @@ import 'theme/appearance.dart';
 import 'features/campus/campus_screen.dart';
 import 'features/schedule/schedule_screen.dart';
 import 'features/settings/settings_screen.dart';
+import 'features/settings/usage_preferences.dart';
 import 'features/setup/setup_screen.dart';
 import 'features/study/study_screen.dart';
 import 'features/update/update_preferences.dart';
 import 'theme/app_theme.dart';
+import 'theme/liquid_glass.dart';
+import 'theme/liquid_navigation.dart';
 
 part 'main_shell.dart';
 
@@ -95,7 +99,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (_mobile) {
-          widget.usage?.foreground(
+          _updateUsage(
             WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
           );
           unawaited(syncWidgetPalette());
@@ -173,10 +177,23 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     );
   }
 
+  bool _usageNoticeQueued = false;
+
+  void _updateUsage(bool visible) {
+    final tracker = widget.usage;
+    if (tracker == null) return;
+    tracker.foreground(visible);
+    if (!visible || _usageNoticeQueued || !tracker.needsNotice) return;
+    final context = _navigatorKey.currentState?.overlay?.context;
+    if (context == null || !context.mounted) return;
+    _usageNoticeQueued = true;
+    showUsageNotice(ScaffoldMessenger.of(context), tracker);
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_mobile && widget.enablePlatformServices) {
-      widget.usage?.foreground(state == AppLifecycleState.resumed);
+      _updateUsage(state == AppLifecycleState.resumed);
     }
     if (state == AppLifecycleState.resumed) {
       _refreshPlanner();

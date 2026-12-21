@@ -82,6 +82,47 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
   });
 
+  testWidgets('glass and Android interaction refresh persist on this device', (
+    tester,
+  ) async {
+    const native = MethodChannel('newclass/native');
+    final calls = <bool>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(native, (call) async {
+      if (call.method == 'setInteractionHighRefresh') {
+        calls.add((call.arguments as Map)['enabled'] as bool);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+    addTearDown(() => liquidGlassEnabled.value = true);
+    await loadAppearance(syncWidgets: false);
+    expect(liquidGlassEnabled.value, isTrue);
+    expect(calls, isEmpty);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: AppearancePreferences()),
+        ),
+      ),
+    );
+    for (final text in ['液态玻璃', '交互高刷']) {
+      await tester.ensureVisible(find.text(text));
+      await tester.tap(find.text(text));
+      await tester.pumpAndSettle();
+    }
+    expect(calls, [true]);
+    expect(liquidGlassEnabled.value, isFalse);
+    liquidGlassEnabled.value = true;
+    await loadAppearance(syncWidgets: false);
+    expect(liquidGlassEnabled.value, isFalse);
+    expect(calls, [true, true]);
+    await tester.tap(find.text('交互高刷'));
+    await tester.pumpAndSettle();
+    expect(calls, [true, true, false]);
+    expect(refreshed, isEmpty);
+  });
+
   testWidgets('fresh installs use sky and explicit cream selections survive', (
     tester,
   ) async {

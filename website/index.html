@@ -8,8 +8,8 @@
   <meta name="description" content="为南京理工大学泰州科技学院同学开发的校园助手。同步教务课表，查空教室、记作业、看宿舍电量。免费下载 newclass。">
   <link rel="canonical" href="https://newclass.afsmc.cn/">
   <link rel="icon" href="icon.png">
-  <link rel="stylesheet" href="site.css?v=4">
-  <script src="site.js?v=3" defer></script>
+  <link rel="stylesheet" href="site.css?v=6">
+  <script src="site.js?v=6" defer></script>
 </head>
 <body id="top">
 <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
@@ -43,6 +43,16 @@
         <p id="extended-note" hidden>标准版只含主应用。增强版含桌面组件和分享扩展，需分别签名并配置相同的 App Group。</p>
         <div class="ios-links"></div>
       </section>
+      <div id="download-stats" hidden>
+        <table aria-label="各平台下载次数" aria-describedby="download-note">
+          <thead><tr><th scope="col">平台</th><th scope="col">累计下载</th><th scope="col">当前版本</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Android</th><td id="android-total"></td><td id="android-current"></td></tr>
+            <tr><th scope="row">iOS</th><td id="ios-total"></td><td id="ios-current"></td></tr>
+          </tbody>
+        </table>
+        <p id="download-note">仅统计自 1.8.0 起仍可查的 GitHub Release 文件下载次数，不代表用户数。iOS 含标准版和增强版。</p>
+      </div>
     </div>
     <div class="scene" aria-label="newclass 交互示例">
       <div class="sun"></div>
@@ -86,7 +96,7 @@
       <details><summary>支持哪些学校和设备？</summary><p>目前适用于南京理工大学泰州科技学院，支持 Android 8.0 及以上。普通 iOS 用户暂时无法直接安装。</p></details>
       <details><summary>第一次使用怎么同步课表？</summary><p>安装后在应用内填写本人教务账号、密码和宿舍房间号，点击「开始使用」，课表为空时点击「同步课表」。本网站不会要求你输入教务信息。</p></details>
       <details><summary>晚上还能查看课表吗？</summary><p>可以。每天北京时间 21:00 至次日 06:00 暂停教务同步，本地课表、应用内倒计时和桌面组件仍可使用。</p></details>
-      <details><summary>使用统计会收集什么？</summary><p>默认关闭。支持统计的版本仅在你同意后向官网发送日期、每日随机标识和当天的前台使用秒数，用于汇总活跃安装数和平均时长。统计不包含学号、课表、宿舍或订单，处理网络请求时服务提供商可见 IP 地址。可在设置中退出并清空本机待上传记录。</p></details>
+      <details><summary>使用统计会收集什么？</summary><p>支持统计的版本从 1.9.0 起默认开启，包括从旧版升级且未开启或曾关闭的用户。仅向官网发送日期、每日随机标识和当天的前台使用秒数，用于汇总活跃安装数和平均时长。统计不含学号、课表、宿舍或订单，网络服务商处理请求时可见 IP 地址。在首次提示或「设置 → 参与使用统计」中关闭后，应用会记住选择并清空待传记录，已汇总的数据会保留。</p></details>
       <details><summary>个人设置码会备份哪些数据？</summary><p>可迁移主题、主页布局和作息等偏好。默认不含账号密码，主动勾选后需另设口令加密。课表不会备份，换机后请重新登录同步。</p></details>
     </section>
   </div>
