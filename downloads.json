@@ -1,0 +1,32 @@
+{
+  "assets": {
+    "909666509": {
+      "assetId": 909666509,
+      "createdAt": "2026-12-20T08:10:15Z",
+      "downloadCount": 59,
+      "name": "newclass-unsigned.ipa",
+      "tag": "ios-unsigned",
+      "versionCode": 11,
+      "versionName": "1.8.0"
+    },
+    "909666521": {
+      "assetId": 909666521,
+      "createdAt": "2026-12-20T08:10:15Z",
+      "downloadCount": 76,
+      "name": "newclass-extended-unsigned.ipa",
+      "tag": "ios-unsigned",
+      "versionCode": 11,
+      "versionName": "1.8.0"
+    },
+    "909672905": {
+      "assetId": 909672905,
+      "createdAt": "2026-12-20T08:12:08Z",
+      "downloadCount": 1350,
+      "name": "newclass.apk",
+      "tag": "latest",
+      "versionCode": 38,
+      "versionName": "1.8.0"
+    }
+  },
+  "schema": 1
+}
