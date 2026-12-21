@@ -568,28 +568,23 @@ void main() {
       _expectMainSelected(tester, name);
       expect(_indicatorX(tester), closeTo(startX, 0.5));
       final startPosition = tester.getTopLeft(page);
-      final startOpacity = _pageOpacity(tester, page);
 
       await tester.pump(const Duration(milliseconds: 80));
       final progress = (_indicatorX(tester) - startX) / (destinationX - startX);
       expect(progress, inExclusiveRange(0.0, 1.0));
       final middlePosition = tester.getTopLeft(page);
-      final middleOpacity = _pageOpacity(tester, page);
-      expect(middleOpacity, allOf(greaterThan(startOpacity), lessThan(1.0)));
 
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 360));
       _expectIndicatorAt(tester, name);
       expect(tester.element(_mainIndicator), same(indicatorElement));
       final endPosition = tester.getTopLeft(page);
       final startDistance = (startPosition - endPosition).distance;
       expect(startDistance, greaterThan(0.5));
       expect((middlePosition - endPosition).distance, lessThan(startDistance));
-      expect(_pageOpacity(tester, page), 1.0);
 
       await tester.tap(_mainTab(name));
       await tester.pump();
       expect(tester.getTopLeft(page), endPosition);
-      expect(_pageOpacity(tester, page), 1.0);
     }
 
     await animateTo('campus', CampusScreen);

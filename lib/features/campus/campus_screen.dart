@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +10,7 @@ import 'package:provider/provider.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
 import '../../data/pickup_history.dart';
+import '../../theme/liquid_glass.dart';
 import '../classrooms/classrooms.dart';
 import '../electricity/electricity_screen.dart';
 import '../pickup/pickup_screen.dart';
@@ -39,25 +43,81 @@ class CampusScreen extends StatefulWidget {
   State<CampusScreen> createState() => _CampusScreenState();
 }
 
-class _CampusScreenState extends State<CampusScreen> {
+class _CampusScreenState extends State<CampusScreen>
+    with TickerProviderStateMixin {
+  static const _posSpring = SpringDescription(mass: 1.0, stiffness: 520.0, damping: 34.0);
+  static const _liftSpring = SpringDescription(mass: 1.0, stiffness: 500.0, damping: 30.0);
+
   final _visited = <CampusTab>{};
   final _tabPositions = {for (final tab in CampusTab.values) tab: GlobalKey()};
   final _historyStore = PickupHistoryStore();
   Future<List<PickupHistoryEntry>>? _pickupHistory;
   int? _pickupRevision;
 
+  late final AnimationController _tabPos;
+  late final AnimationController _tabLift;
+  bool _dragging = false;
+  int _lastDragIdx = 0;
+
   @override
   void initState() {
     super.initState();
+    _lastDragIdx = widget.tab.index;
+    _tabPos = AnimationController.unbounded(
+      vsync: this,
+      value: widget.tab.index.toDouble(),
+    );
+    _tabLift = AnimationController.unbounded(vsync: this, value: 0.0);
     _visitTab();
   }
 
   @override
   void didUpdateWidget(covariant CampusScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.tab != oldWidget.tab && !_dragging) {
+      _lastDragIdx = widget.tab.index;
+      _animateTabTo(widget.tab.index.toDouble(), velocity: _tabPos.velocity);
+    }
     if (widget.tab != oldWidget.tab || (widget.active && !oldWidget.active)) {
       _visitTab();
     }
+  }
+
+  @override
+  void dispose() {
+    _tabPos.dispose();
+    _tabLift.dispose();
+    super.dispose();
+  }
+
+  void _animateTabTo(double target, {double velocity = 0.0}) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _tabPos.value = target;
+      return;
+    }
+    _tabPos.animateWith(
+      SpringSimulation(
+        _posSpring,
+        _tabPos.value,
+        target,
+        velocity.clamp(-14.0, 14.0),
+      ),
+    );
+  }
+
+  void _setTabLift(double target) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _tabLift.value = target;
+      return;
+    }
+    _tabLift.animateWith(
+      SpringSimulation(_liftSpring, _tabLift.value, target, 0.0),
+    );
+  }
+
+  void _selectTab(CampusTab tab) {
+    if (tab != widget.tab) unawaited(AppHaptics.tap());
+    widget.onSelected(tab);
   }
 
   void _visitTab() {
@@ -103,29 +163,187 @@ class _CampusScreenState extends State<CampusScreen> {
   Widget _buildTab(CampusTab tab, ThemeData theme) {
     final selected = widget.tab == tab;
     final colors = theme.colorScheme;
-    return Semantics(
-      key: _tabPositions[tab],
-      button: true,
-      selected: selected,
-      child: Material(
-        color: selected ? colors.primaryContainer : Colors.transparent,
-        shape: const StadiumBorder(),
-        clipBehavior: Clip.antiAlias,
+    return Expanded(
+      child: Semantics(
+        key: _tabPositions[tab],
+        button: true,
+        selected: selected,
         child: InkWell(
           key: ValueKey('campus-${tab.name}'),
-          onTap: () => widget.onSelected(tab),
-          child: Container(
-            constraints: const BoxConstraints(minWidth: 56, minHeight: 42),
-            alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
-            child: Text(
-              tab.label,
-              maxLines: 1,
-              style: theme.textTheme.labelLarge?.copyWith(
-                color: selected ? colors.primary : colors.onSurfaceVariant,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          customBorder: const StadiumBorder(),
+          onTap: () => _selectTab(tab),
+          child: SizedBox(
+            height: 40,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: AnimatedDefaultTextStyle(
+                    duration: const Duration(milliseconds: 150),
+                    style: (theme.textTheme.labelLarge ?? const TextStyle()).copyWith(
+                      fontSize: 13.5,
+                      color: selected ? colors.primary : colors.onSurfaceVariant,
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+                    ),
+                    child: Text(tab.label, maxLines: 1),
+                  ),
+                ),
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLiquidTabBar(BuildContext context, ThemeData theme) {
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final count = CampusTab.values.length;
+    final maxIdx = (count - 1).toDouble();
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
+      child: LiquidGlass(
+        borderRadius: BorderRadius.circular(999),
+        padding: const EdgeInsets.all(4),
+        blur: 20,
+        refraction: 1.08,
+        shadow: false,
+        ownBackdrop: true,
+        child: SizedBox(
+          height: 40,
+          child: LayoutBuilder(
+            builder: (context, cons) {
+              final slot = cons.maxWidth / count;
+              return GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onHorizontalDragStart: (_) {
+                  _dragging = true;
+                  _tabPos.stop();
+                  _setTabLift(1.0);
+                },
+                onHorizontalDragUpdate: (d) {
+                  if (!_dragging || slot <= 0) return;
+                  final next = (_tabPos.value + d.delta.dx / slot)
+                      .clamp(-0.14, maxIdx + 0.14);
+                  _tabPos.value = next;
+                  final nearest = next.round().clamp(0, count - 1);
+                  if (nearest != _lastDragIdx) {
+                    _lastDragIdx = nearest;
+                    _selectTab(CampusTab.values[nearest]);
+                  }
+                },
+                onHorizontalDragEnd: (d) {
+                  _dragging = false;
+                  _setTabLift(0.0);
+                  final velSlots =
+                      slot > 0 ? d.velocity.pixelsPerSecond.dx / slot : 0.0;
+                  final projected = _tabPos.value + velSlots * 0.08;
+                  final targetIdx = projected.round().clamp(0, count - 1);
+                  final targetTab = CampusTab.values[targetIdx];
+                  if (targetTab != widget.tab) {
+                    _lastDragIdx = targetIdx;
+                    _selectTab(targetTab);
+                  }
+                  _animateTabTo(targetIdx.toDouble(), velocity: velSlots);
+                },
+                onHorizontalDragCancel: () {
+                  _dragging = false;
+                  _setTabLift(0.0);
+                  _animateTabTo(widget.tab.index.toDouble());
+                },
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    AnimatedBuilder(
+                      animation: Listenable.merge([_tabPos, _tabLift]),
+                      builder: (context, _) {
+                        final pos = reduceMotion
+                            ? widget.tab.index.toDouble()
+                            : _tabPos.value.clamp(-0.16, maxIdx + 0.16);
+                        final lift = _tabLift.value.clamp(0.0, 1.2);
+                        final speed = _tabPos.isAnimating ? _tabPos.velocity.abs() : 0.0;
+                        final stretch = (speed * 2.2 + lift * 6.0).clamp(0.0, 14.0);
+                        final scaleY = 1.0 + lift * 0.06 + (speed * 0.008).clamp(0.0, 0.035);
+                        final pillW = slot + stretch;
+                        final left = pos * slot - stretch * 0.5;
+                        return PositionedDirectional(
+                          start: left,
+                          top: 0,
+                          bottom: 0,
+                          width: pillW,
+                          child: IgnorePointer(
+                            child: Transform.scale(
+                              scaleY: scaleY,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(999),
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: dark
+                                        ? [
+                                            colors.primary.withValues(alpha: 0.34 + lift * 0.12),
+                                            colors.primaryContainer.withValues(alpha: 0.74),
+                                          ]
+                                        : [
+                                            Colors.white.withValues(alpha: 0.94),
+                                            colors.primaryContainer.withValues(alpha: 0.88),
+                                          ],
+                                  ),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(
+                                      alpha: dark ? (0.36 + lift * 0.16) : 0.96,
+                                    ),
+                                    width: 1.1,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: colors.primary.withValues(
+                                        alpha: dark ? (0.24 + lift * 0.12) : (0.14 + lift * 0.08),
+                                      ),
+                                      blurRadius: 10 + lift * 5,
+                                      offset: Offset(0, 3 + lift * 2),
+                                    ),
+                                  ],
+                                ),
+                                child: Align(
+                                  alignment: Alignment.topCenter,
+                                  child: Container(
+                                    height: 12,
+                                    margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(999),
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [
+                                          Colors.white.withValues(alpha: dark ? 0.24 : 0.84),
+                                          Colors.white.withValues(alpha: 0.0),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    Row(
+                      children: [
+                        for (final tab in CampusTab.values)
+                          _buildTab(tab, theme),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
         ),
       ),
@@ -160,34 +378,7 @@ class _CampusScreenState extends State<CampusScreen> {
                   padding: EdgeInsets.fromLTRB(20, 16, 20, 4),
                   child: PageHeader(title: '校园'),
                 ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
-                child: Card(
-                  shape: const StadiumBorder(),
-                  clipBehavior: Clip.antiAlias,
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) => SingleChildScrollView(
-                        primary: false,
-                        scrollDirection: Axis.horizontal,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            minWidth: constraints.maxWidth,
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                            children: [
-                              for (final tab in CampusTab.values)
-                                _buildTab(tab, theme),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              _buildLiquidTabBar(context, theme),
               Expanded(
                 child: IndexedStack(
                   index: widget.tab.index,
@@ -232,7 +423,12 @@ class _CampusOverview extends StatelessWidget {
     final format = DateFormat('yyyy-MM-dd HH:mm');
     return ListView(
       primary: false,
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        12,
+        20,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         Card(
           clipBehavior: Clip.antiAlias,
@@ -376,7 +572,12 @@ class _CampusIdentity extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListView(
       primary: false,
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        12,
+        20,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         Card(
           child: _CampusSummary(

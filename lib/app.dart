@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -28,6 +30,7 @@ import 'features/setup/setup_screen.dart';
 import 'features/study/study_screen.dart';
 import 'features/update/update_preferences.dart';
 import 'theme/app_theme.dart';
+import 'theme/liquid_glass.dart';
 
 part 'main_shell.dart';
 
@@ -263,6 +266,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
         builder: (_, palette, _) => MaterialApp(
           title: 'newclass',
           debugShowCheckedModeBanner: false,
+          scrollBehavior: const _LiquidScrollBehavior(),
           navigatorKey: _navigatorKey,
           theme: AppTheme.light(palette),
           darkTheme: AppTheme.dark(palette),
@@ -275,6 +279,23 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
       ),
     );
   }
+}
+
+class _LiquidScrollBehavior extends MaterialScrollBehavior {
+  const _LiquidScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => {
+    ...super.dragDevices,
+    PointerDeviceKind.touch,
+    PointerDeviceKind.mouse,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.stylus,
+  };
 }
 
 class _RootGate extends StatelessWidget {

@@ -1,11 +1,21 @@
 package com.adnogpu.newclass
 
 import android.app.AlarmManager
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
 import com.adnogpu.newclass.update.UpdateJobs
 import com.adnogpu.newclass.widget.TodayScheduleWidgetProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -18,11 +28,145 @@ class MainActivity : FlutterActivity() {
     private val permissionRequestCode = 2001
     private val taskImages = TaskImages()
     private val widgetImages = com.adnogpu.newclass.widget.WidgetImages()
+    private var hookedSurface: SurfaceView? = null
+    private var displayManager: DisplayManager? = null
+    private var touchBoostApplied: Boolean = false
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) {
+            val curId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.displayId else null
+            if (curId == null || curId == displayId) applyRateSoon()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        runCatching { window.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED) }
+        runCatching {
+            displayManager = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+            displayManager?.registerDisplayListener(displayListener, null)
+        }
+        applyRateSoon()
+    }
+
+    override fun onDestroy() {
+        runCatching { displayManager?.unregisterDisplayListener(displayListener) }
+        super.onDestroy()
+    }
 
     override fun onResume() {
         super.onResume()
         // Reconcile missed midnight/end-of-lesson alarms without a network sync.
         sendBroadcast(TodayScheduleWidgetProvider.refreshIntent(this))
+        applyRateSoon()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyRateSoon()
+    }
+
+    override fun onFlutterUiDisplayed() {
+        super.onFlutterUiDisplayed()
+        hookSurfaceCallback()
+        applyRateSoon()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyRateSoon()
+    }
+
+    private fun applyRateSoon() {
+        try {
+            window?.decorView?.post {
+                hookSurfaceCallback()
+                requestMaxRefreshRate()
+            }
+        } catch (_: Throwable) {
+            requestMaxRefreshRate()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestMaxRefreshRate() {
+        try {
+            val d = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
+            val modes = d?.supportedModes ?: return
+            if (modes.isEmpty()) return
+            val cur = d.mode
+            val sameRes = modes.filter {
+                it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight
+            }
+            val best = (if (sameRes.isNotEmpty()) sameRes else modes.toList()).maxByOrNull { it.refreshRate } ?: return
+            val w = window ?: return
+            val lp = w.attributes
+            var changed = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && lp.preferredDisplayModeId != best.modeId) {
+                lp.preferredDisplayModeId = best.modeId
+                changed = true
+            }
+            if (lp.preferredRefreshRate != best.refreshRate) {
+                lp.preferredRefreshRate = best.refreshRate
+                changed = true
+            }
+            if (changed) w.attributes = lp
+
+            val sv = findSurfaceView(w.decorView)
+            val surface: Surface? = runCatching { sv?.holder?.surface }.getOrNull()
+            if (surface != null && surface.isValid) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    surface.setFrameRate(
+                        best.refreshRate,
+                        Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                        Surface.CHANGE_FRAME_RATE_ALWAYS,
+                    )
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    surface.setFrameRate(best.refreshRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 35) {
+                runCatching {
+                    val m = View::class.java.getMethod("setRequestedFrameRate", java.lang.Float.TYPE)
+                    m.invoke(w.decorView, best.refreshRate)
+                    if (sv != null) m.invoke(sv, best.refreshRate)
+                }
+                if (!touchBoostApplied) {
+                    runCatching {
+                        w.javaClass.getMethod("setFrameRateBoostOnTouchEnabled", java.lang.Boolean.TYPE).invoke(w, true)
+                        touchBoostApplied = true
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun hookSurfaceCallback() {
+        val sv = findSurfaceView(window?.decorView) ?: return
+        if (hookedSurface === sv) return
+        hookedSurface = sv
+        runCatching {
+            sv.holder.addCallback(object : SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: SurfaceHolder) = applyRateSoon()
+                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = applyRateSoon()
+                override fun surfaceDestroyed(holder: SurfaceHolder) {}
+            })
+        }
+    }
+
+    private fun findSurfaceView(view: View?): SurfaceView? {
+        if (view == null) return null
+        if (view is SurfaceView) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                val s = findSurfaceView(view.getChildAt(i))
+                if (s != null) return s
+            }
+        }
+        return null
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -100,7 +100,12 @@ class _StudyScreenState extends State<StudyScreen> {
           final wide = available >= 16 + 2 * (102 + scaler.scale(16) * 9);
           return ListView(
             key: const PageStorageKey('study'),
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              16,
+              20,
+              24 + MediaQuery.paddingOf(context).bottom,
+            ),
             children: [
               PageHeader(
                 title: '学习',

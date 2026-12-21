@@ -424,7 +424,12 @@ class _PickupScreenState extends State<PickupScreen> {
         child: ListView(
           primary: widget.embedded ? false : null,
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(20, widget.embedded ? 12 : 24, 20, 24),
+          padding: EdgeInsets.fromLTRB(
+            20,
+            widget.embedded ? 12 : 24,
+            20,
+            24 + MediaQuery.paddingOf(context).bottom,
+          ),
           children: [
             if (!widget.embedded) ...[
               const PageHeader(title: '外卖柜查询'),

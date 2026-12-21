@@ -10,6 +10,7 @@ import 'data/electricity_service.dart';
 import 'data/schedule_service.dart';
 import 'features/schedule/home_layout.dart';
 import 'theme/appearance.dart';
+import 'theme/liquid_glass.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,7 +18,11 @@ Future<void> main() async {
   homeLayout.value = HomeLayout.load(prefs);
   final widgets = WidgetPublisher();
   final store = SettingsStore(prefs, SecureCredentialStore(), widgets: widgets);
-  await Future.wait([store.load(), loadAppearance(syncWidgets: false)]);
+  await Future.wait([
+    store.load(),
+    loadAppearance(syncWidgets: false),
+    LiquidGlassShaders.init(),
+  ]);
   final electricityService = ElectricityService(
     api: ElectricityApi(),
     store: store,

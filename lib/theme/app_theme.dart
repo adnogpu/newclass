@@ -216,6 +216,46 @@ abstract final class AppTheme {
         actionTextColor: colors.surface,
         shape: rounded,
       ),
+      splashFactory: InkRipple.splashFactory,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: _LiquidPageTransitionsBuilder(),
+          TargetPlatform.iOS: _LiquidPageTransitionsBuilder(),
+        },
+      ),
+    );
+  }
+}
+
+/// MIUIX / iOS ProMotion 流体横滑转场：无黑闪、无重影、120Hz 跟手视差
+class _LiquidPageTransitionsBuilder extends PageTransitionsBuilder {
+  const _LiquidPageTransitionsBuilder();
+
+  static const _curve = Cubic(0.22, 1.0, 0.36, 1.0);
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    final slideIn = animation.drive(
+      Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
+          .chain(CurveTween(curve: _curve)),
+    );
+    final slideOut = secondaryAnimation.drive(
+      Tween<Offset>(begin: Offset.zero, end: const Offset(-0.20, 0))
+          .chain(CurveTween(curve: _curve)),
+    );
+    return SlideTransition(
+      position: slideOut,
+      child: SlideTransition(
+        position: slideIn,
+        child: child,
+      ),
     );
   }
 }

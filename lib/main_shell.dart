@@ -11,18 +11,25 @@ class _MainShell extends StatefulWidget {
   State<_MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<_MainShell>
-    with SingleTickerProviderStateMixin {
+class _MainShellState extends State<_MainShell> with TickerProviderStateMixin {
+  static const _pageSpring = SpringDescription(mass: 1.0, stiffness: 680.0, damping: 50.0);
+  static const _indicatorSpring = SpringDescription(mass: 1.0, stiffness: 820.0, damping: 57.0);
+  static const _liftSpring = SpringDescription(mass: 1.0, stiffness: 520.0, damping: 32.0);
+
   final Set<_MainTab> _visited = {_MainTab.today};
-  late final _pageMotion = AnimationController(
+  late final _pageMotion = AnimationController.unbounded(vsync: this, value: 1.0);
+  late final _barPos = AnimationController.unbounded(
     vsync: this,
-    duration: const Duration(milliseconds: 205),
-    value: 1,
+    value: widget.destination.value.main.index.toDouble(),
   );
+  late final _barLift = AnimationController.unbounded(vsync: this, value: 0.0);
+
   late _MainTab _currentTab;
   _MainTab _scheduleTab = _MainTab.today;
   double _motionDirection = 0;
   bool _reduceMotion = false;
+  bool _barDragging = false;
+  int _lastDragIdx = 0;
 
   static const _items = {
     _MainTab.today: (
@@ -56,6 +63,7 @@ class _MainShellState extends State<_MainShell>
   void initState() {
     super.initState();
     _currentTab = widget.destination.value.main;
+    _lastDragIdx = _currentTab.index;
     _rememberDestination();
     widget.destination.addListener(_rememberDestination);
   }
@@ -64,14 +72,45 @@ class _MainShellState extends State<_MainShell>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduceMotion = MediaQuery.disableAnimationsOf(context);
-    if (_reduceMotion) _pageMotion.value = 1;
+    if (_reduceMotion) {
+      _pageMotion.value = 1.0;
+      _barPos.value = _currentTab.index.toDouble();
+      _barLift.value = 0.0;
+    }
   }
 
   @override
   void dispose() {
     widget.destination.removeListener(_rememberDestination);
     _pageMotion.dispose();
+    _barPos.dispose();
+    _barLift.dispose();
     super.dispose();
+  }
+
+  void _animateIndicatorTo(double target, {double velocity = 0.0}) {
+    if (_reduceMotion) {
+      _barPos.value = target;
+      return;
+    }
+    _barPos.animateWith(
+      SpringSimulation(
+        _indicatorSpring,
+        _barPos.value,
+        target,
+        velocity.clamp(-14.0, 14.0),
+      ),
+    );
+  }
+
+  void _setLift(double target) {
+    if (_reduceMotion) {
+      _barLift.value = target;
+      return;
+    }
+    _barLift.animateWith(
+      SpringSimulation(_liftSpring, _barLift.value, target, 0.0),
+    );
   }
 
   void _rememberDestination() {
@@ -81,7 +120,13 @@ class _MainShellState extends State<_MainShell>
     if (main == _currentTab) return;
     _motionDirection = main.index > _currentTab.index ? 1 : -1;
     _currentTab = main;
-    if (!_reduceMotion) _pageMotion.forward(from: 0);
+    _lastDragIdx = main.index;
+    if (!_barDragging) {
+      _animateIndicatorTo(main.index.toDouble(), velocity: _barPos.velocity);
+    }
+    if (!_reduceMotion) {
+      _pageMotion.animateWith(SpringSimulation(_pageSpring, 0.0, 1.0, 0.5));
+    }
   }
 
   void _select(_MainTab tab) {
@@ -111,36 +156,46 @@ class _MainShellState extends State<_MainShell>
         return AppBackground(
           child: Scaffold(
             backgroundColor: Colors.transparent,
+            extendBody: !wide,
             body: Row(
               children: [
                 if (wide)
                   SafeArea(
                     right: false,
-                    child: NavigationRail(
-                      extended: extended,
-                      labelType: extended
-                          ? NavigationRailLabelType.none
-                          : NavigationRailLabelType.all,
-                      minExtendedWidth: (railLabelWidth + 92).clamp(
-                        184.0,
-                        width / 3,
-                      ),
-                      scrollable: true,
-                      selectedIndex: tab.index,
-                      onDestinationSelected: (index) =>
-                          _select(_MainTab.values[index]),
-                      destinations: [
-                        for (final MapEntry(key: item, value: destination)
-                            in _items.entries)
-                          NavigationRailDestination(
-                            icon: Icon(destination.icon),
-                            selectedIcon: Icon(destination.active),
-                            label: Text(
-                              destination.label,
-                              key: ValueKey('main-${item.name}'),
-                            ),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
+                      child: LiquidGlass(
+                        borderRadius: BorderRadius.circular(28),
+                        blur: 20,
+                        ownBackdrop: true,
+                        child: NavigationRail(
+                          backgroundColor: Colors.transparent,
+                          extended: extended,
+                          labelType: extended
+                              ? NavigationRailLabelType.none
+                              : NavigationRailLabelType.all,
+                          minExtendedWidth: (railLabelWidth + 92).clamp(
+                            184.0,
+                            width / 3,
                           ),
-                      ],
+                          scrollable: true,
+                          selectedIndex: tab.index,
+                          onDestinationSelected: (index) =>
+                              _select(_MainTab.values[index]),
+                          destinations: [
+                            for (final MapEntry(key: item, value: destination)
+                                in _items.entries)
+                              NavigationRailDestination(
+                                icon: Icon(destination.icon),
+                                selectedIcon: Icon(destination.active),
+                                label: Text(
+                                  destination.label,
+                                  key: ValueKey('main-${item.name}'),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 Expanded(
@@ -148,17 +203,15 @@ class _MainShellState extends State<_MainShell>
                   child: AnimatedBuilder(
                     animation: _pageMotion,
                     builder: (context, child) {
-                      final progress = Curves.easeOutCubic.transform(
-                        _pageMotion.value,
-                      );
+                      final progress = _pageMotion.value.clamp(0.0, 1.0);
                       return ClipRect(
-                        child: Opacity(
-                          opacity: .72 + .28 * progress,
-                          child: FractionalTranslation(
-                            translation: Offset(
-                              _motionDirection * .022 * (1 - progress),
-                              0,
-                            ),
+                        child: FractionalTranslation(
+                          translation: Offset(
+                            _motionDirection * .026 * (1 - progress),
+                            0,
+                          ),
+                          child: Transform.scale(
+                            scale: 0.988 + 0.012 * progress,
                             child: child,
                           ),
                         ),
@@ -244,17 +297,12 @@ class _MainShellState extends State<_MainShell>
               SizedBox(
                 height: 34,
                 child: Center(
-                  child: AnimatedScale(
-                    scale: selected ? 1.08 : 1,
-                    duration: _reduceMotion
-                        ? Duration.zero
-                        : const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    child: Icon(
-                      selected ? destination.active : destination.icon,
-                      size: 23,
-                      color: foreground,
-                    ),
+                  child: LiquidSparkIcon(
+                    icon: selected ? destination.active : destination.icon,
+                    selected: selected,
+                    color: foreground,
+                    size: 23,
+                    reduceMotion: _reduceMotion,
                   ),
                 ),
               ),
@@ -275,56 +323,149 @@ class _MainShellState extends State<_MainShell>
     );
   }
 
+  /// 参考 FlClash Liquid Indicator / BiliPai / MIUIX / KernelSU 悬浮液态玻璃底栏：
+  /// 实时折射底部滚动内容 + 支持按住液态胶囊左右拖拽切换 + 欠阻尼弹簧速度拉伸
   Widget _bottomBar(BuildContext context, _MainTab tab) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final count = _items.length;
+    final maxIdx = (count - 1).toDouble();
+
     return SafeArea(
       top: false,
       minimum: const EdgeInsets.fromLTRB(15, 0, 15, 10),
       child: Padding(
         padding: const EdgeInsets.only(top: 6, bottom: 4),
-        child: Material(
-          color: colors.surfaceContainerLowest,
-          elevation: 6,
-          surfaceTintColor: Colors.transparent,
-          shadowColor: colors.shadow.withValues(alpha: .23),
+        child: LiquidGlass(
           borderRadius: BorderRadius.circular(35),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-            child: LayoutBuilder(
-              builder: (context, bounds) {
-                final slot = bounds.maxWidth / _items.length;
-                final width = (slot * .86).clamp(0.0, 62.0).toDouble();
-                final start = slot * tab.index + (slot - width) / 2;
-                final indicator = IgnorePointer(
-                  key: const ValueKey('main-indicator'),
-                  child: DecoratedBox(
-                    decoration: ShapeDecoration(
-                      shape: const StadiumBorder(),
-                      color: colors.primaryContainer,
-                    ),
-                  ),
-                );
-                return Stack(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+          blur: 22,
+          refraction: 1.12,
+          ownBackdrop: true,
+          child: LayoutBuilder(
+            builder: (context, bounds) {
+              final slot = bounds.maxWidth / count;
+              final baseWidth = (slot * .88).clamp(0.0, 64.0).toDouble();
+
+              return GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onHorizontalDragStart: (_) {
+                  _barDragging = true;
+                  _barPos.stop();
+                  _setLift(1.0);
+                },
+                onHorizontalDragUpdate: (d) {
+                  if (!_barDragging || slot <= 0) return;
+                  final next = (_barPos.value + d.delta.dx / slot)
+                      .clamp(-0.15, maxIdx + 0.15);
+                  _barPos.value = next;
+                  final nearest = next.round().clamp(0, count - 1);
+                  if (nearest != _lastDragIdx) {
+                    _lastDragIdx = nearest;
+                    _select(_MainTab.values[nearest]);
+                  }
+                },
+                onHorizontalDragEnd: (d) {
+                  _barDragging = false;
+                  _setLift(0.0);
+                  final velSlots =
+                      slot > 0 ? d.velocity.pixelsPerSecond.dx / slot : 0.0;
+                  final projected = _barPos.value + velSlots * 0.08;
+                  final targetIdx = projected.round().clamp(0, count - 1);
+                  final targetTab = _MainTab.values[targetIdx];
+                  if (targetTab != _currentTab) {
+                    _lastDragIdx = targetIdx;
+                    _select(targetTab);
+                  }
+                  _animateIndicatorTo(targetIdx.toDouble(), velocity: velSlots);
+                },
+                onHorizontalDragCancel: () {
+                  _barDragging = false;
+                  _setLift(0.0);
+                  _animateIndicatorTo(_currentTab.index.toDouble());
+                },
+                child: Stack(
+                  clipBehavior: Clip.none,
                   children: [
-                    if (_reduceMotion)
-                      PositionedDirectional(
-                        start: start,
-                        top: 7,
-                        width: width,
-                        height: 34,
-                        child: indicator,
-                      )
-                    else
-                      AnimatedPositionedDirectional(
-                        start: start,
-                        top: 7,
-                        width: width,
-                        height: 34,
-                        duration: const Duration(milliseconds: 260),
-                        curve: Curves.easeOutCubic,
-                        child: indicator,
-                      ),
+                    AnimatedBuilder(
+                      animation: Listenable.merge([_barPos, _barLift]),
+                      builder: (context, _) {
+                        final pos = _reduceMotion
+                            ? tab.index.toDouble()
+                            : _barPos.value.clamp(-0.18, maxIdx + 0.18);
+                        final lift = _barLift.value.clamp(0.0, 1.2);
+                        final speed = _barPos.isAnimating ? _barPos.velocity.abs() : 0.0;
+                        final stretch = (speed * 2.4 + lift * 6.0).clamp(0.0, 16.0);
+                        final scaleY = 1.0 + lift * 0.07 + (speed * 0.01).clamp(0.0, 0.04);
+                        final pillWidth = baseWidth + stretch;
+                        final start = slot * pos + (slot - pillWidth) / 2;
+
+                        return PositionedDirectional(
+                          start: start,
+                          top: 6,
+                          width: pillWidth,
+                          height: 36,
+                          child: IgnorePointer(
+                            key: const ValueKey('main-indicator'),
+                            child: Transform.scale(
+                              scaleY: scaleY,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(999),
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: dark
+                                        ? [
+                                            colors.primary.withValues(alpha: 0.34 + lift * 0.12),
+                                            colors.primaryContainer.withValues(alpha: 0.72),
+                                          ]
+                                        : [
+                                            Colors.white.withValues(alpha: 0.92),
+                                            colors.primaryContainer.withValues(alpha: 0.88),
+                                          ],
+                                  ),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(
+                                      alpha: dark ? (0.36 + lift * 0.16) : 0.96,
+                                    ),
+                                    width: 1.1,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: colors.primary.withValues(
+                                        alpha: dark ? (0.24 + lift * 0.12) : (0.14 + lift * 0.08),
+                                      ),
+                                      blurRadius: 12 + lift * 6,
+                                      offset: Offset(0, 3 + lift * 2),
+                                    ),
+                                  ],
+                                ),
+                                child: Align(
+                                  alignment: Alignment.topCenter,
+                                  child: Container(
+                                    height: 12,
+                                    margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(999),
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [
+                                          Colors.white.withValues(alpha: dark ? 0.24 : 0.82),
+                                          Colors.white.withValues(alpha: 0.0),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -335,9 +476,9 @@ class _MainShellState extends State<_MainShell>
                       ],
                     ),
                   ],
-                );
-              },
-            ),
+                ),
+              );
+            },
           ),
         ),
       ),
