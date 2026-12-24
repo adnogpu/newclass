@@ -80,6 +80,15 @@
       "tag": "ios-unsigned",
       "versionCode": 13,
       "versionName": "1.10.0"
+    },
+    "934032069": {
+      "assetId": 934032069,
+      "createdAt": "2026-12-24T11:09:31Z",
+      "downloadCount": 0,
+      "name": "newclass.apk",
+      "tag": "latest",
+      "versionCode": 41,
+      "versionName": "1.10.1"
     }
   },
   "schema": 1
