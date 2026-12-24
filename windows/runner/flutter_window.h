@@ -6,9 +6,15 @@
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 
+#include <atomic>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
 
+#include "captcha_ocr.h"
 #include "win32_window.h"
 
 class FlutterWindow : public Win32Window {
@@ -40,6 +46,9 @@ class FlutterWindow : public Win32Window {
 
   void HandleCall(const flutter::MethodCall<Value>& call,
                   std::unique_ptr<flutter::MethodResult<Value>> result);
+  void HandleNativeCall(const flutter::MethodCall<Value>& call,
+                        std::unique_ptr<flutter::MethodResult<Value>> result);
+  void CompleteOcr(int id);
   void Notify(const char* method);
   void UpdateTray(bool add);
   void TrayMenu();
@@ -57,6 +66,22 @@ class FlutterWindow : public Win32Window {
   flutter::DartProject project_;
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<flutter::MethodChannel<Value>> channel_;
+  std::unique_ptr<flutter::MethodChannel<Value>> native_channel_;
+  std::unique_ptr<CaptchaOcr> captcha_ocr_;
+  struct OcrJob {
+    std::string text;
+    std::string error;
+    bool ok = false;
+  };
+  struct PendingOcr {
+    std::shared_ptr<OcrJob> job;
+    std::unique_ptr<flutter::MethodResult<Value>> result;
+  };
+  std::mutex ocr_mutex_;
+  std::map<int, PendingOcr> ocr_pending_;
+  std::vector<std::thread> ocr_threads_;
+  std::atomic<int> ocr_running_{0};
+  int next_ocr_id_ = 1;
   const bool launch_mini_;
   bool ready_ = false;
   bool wake_pending_ = false;

@@ -20,6 +20,7 @@ constexpr UINT kDrag = WM_APP + 3;
 constexpr UINT kRecover = WM_APP + 4;
 constexpr UINT kQuit = WM_APP + 5;
 constexpr UINT kMiniMenu = WM_APP + 6;
+constexpr UINT kOcrDone = WM_APP + 7;
 constexpr int kWakeHotkey = 0x4e43;
 constexpr UINT_PTR kFullscreenTimer = 0x4e43;
 constexpr UINT_PTR kTrayIdleTimer = 0x4e44;
@@ -154,6 +155,15 @@ bool FlutterWindow::OnCreate() {
              std::unique_ptr<flutter::MethodResult<Value>> result) {
         HandleCall(call, std::move(result));
       });
+  native_channel_ = std::make_unique<flutter::MethodChannel<Value>>(
+      engine->messenger(), "newclass/native",
+      &flutter::StandardMethodCodec::GetInstance());
+  native_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<Value>& call,
+             std::unique_ptr<flutter::MethodResult<Value>> result) {
+        HandleNativeCall(call, std::move(result));
+      });
+  captcha_ocr_ = std::make_unique<CaptchaOcr>();
   engine->SetNextFrameCallback([this]() {
     if (!IsWindowVisible(GetHandle()) && !auto_hidden_) {
       ShowWindow(GetHandle(), mini_ ? SW_SHOWNOACTIVATE
@@ -170,10 +180,85 @@ void FlutterWindow::OnDestroy() {
   if (fullscreen_timer_) KillTimer(GetHandle(), fullscreen_timer_);
   if (hotkey_registered_) UnregisterHotKey(GetHandle(), kWakeHotkey);
   UpdateTray(false);
+  if (native_channel_) native_channel_->SetMethodCallHandler(nullptr);
+  native_channel_.reset();
+  for (auto& thread : ocr_threads_) {
+    if (thread.joinable()) thread.join();
+  }
+  ocr_threads_.clear();
+  {
+    std::lock_guard<std::mutex> lock(ocr_mutex_);
+    ocr_pending_.clear();
+  }
   if (channel_) channel_->SetMethodCallHandler(nullptr);
   channel_.reset();
+  captcha_ocr_.reset();
   flutter_controller_.reset();
   Win32Window::OnDestroy();
+}
+
+void FlutterWindow::HandleNativeCall(
+    const flutter::MethodCall<Value>& call,
+    std::unique_ptr<flutter::MethodResult<Value>> result) {
+  if (call.method_name() != "ocrCaptcha") {
+    result->NotImplemented();
+    return;
+  }
+  const auto* args = call.arguments()
+                         ? std::get_if<flutter::EncodableMap>(call.arguments())
+                         : nullptr;
+  const auto* bytes = args ? Field<std::vector<uint8_t>>(*args, "bytes")
+                           : nullptr;
+  if (!bytes || bytes->empty() || bytes->size() > 4 * 1024 * 1024) {
+    result->Error("invalid_args", "Expected captcha image bytes");
+    return;
+  }
+  if (!captcha_ocr_) {
+    result->Error("ocr_failed", "Captcha reader unavailable");
+    return;
+  }
+  auto job = std::make_shared<OcrJob>();
+  const int id = next_ocr_id_++;
+  {
+    std::lock_guard<std::mutex> lock(ocr_mutex_);
+    ocr_pending_.emplace(id, PendingOcr{job, std::move(result)});
+  }
+  const HWND hwnd = GetHandle();
+  CaptchaOcr* reader = captcha_ocr_.get();
+  std::vector<uint8_t> image(*bytes);
+  ocr_running_.fetch_add(1);
+  ocr_threads_.emplace_back(
+      [this, job, id, hwnd, reader, image = std::move(image)]() {
+        job->ok = reader->Recognize(image, &job->text, &job->error);
+        ocr_running_.fetch_sub(1);
+        PostMessageW(hwnd, kOcrDone, static_cast<WPARAM>(id), 0);
+      });
+}
+
+void FlutterWindow::CompleteOcr(int id) {
+  PendingOcr pending;
+  {
+    std::lock_guard<std::mutex> lock(ocr_mutex_);
+    auto it = ocr_pending_.find(id);
+    if (it == ocr_pending_.end()) return;
+    pending = std::move(it->second);
+    ocr_pending_.erase(it);
+  }
+  if (pending.job->ok) {
+    flutter::EncodableList texts;
+    texts.emplace_back(pending.job->text);
+    pending.result->Success(Value(texts));
+  } else {
+    pending.result->Error(
+        "ocr_failed",
+        pending.job->error.empty() ? "Captcha OCR failed" : pending.job->error);
+  }
+  if (ocr_running_.load() == 0) {
+    for (auto& thread : ocr_threads_) {
+      if (thread.joinable()) thread.join();
+    }
+    ocr_threads_.clear();
+  }
 }
 
 void FlutterWindow::HandleCall(
@@ -684,6 +769,9 @@ LRESULT FlutterWindow::MessageHandler(HWND hwnd, UINT message, WPARAM wparam,
       if (mini_ && command >= 1 && command <= 5) Notify(actions[command - 1]);
       return 0;
     }
+    case kOcrDone:
+      CompleteOcr(static_cast<int>(wparam));
+      return 0;
     case kDrag:
       if ((!mini_ || !options_.locked) && (GetKeyState(VK_LBUTTON) & 0x8000)) {
         ReleaseCapture();

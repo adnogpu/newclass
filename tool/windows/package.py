@@ -64,14 +64,16 @@ def package(target, version, code, notes):
     check(build.is_dir(), 'Build the Windows application first')
     files = {f.relative_to(build).as_posix(): f for f in build.rglob('*') if f.is_file()}
     needed = {'newclass.exe', 'flutter_windows.dll', 'flutter_secure_storage_windows_plugin.dll',
+              'onnxruntime.dll', 'data/captcha/ddddocr.onnx', 'data/captcha/charset.txt',
               'data/app.so', 'data/icudtl.dat', 'data/flutter_assets/assets/desktop_icon.png',
               'data/flutter_assets/assets/campus_map.webp', 'data/flutter_assets/shaders/liquid_glass.frag'}
     check(needed <= files.keys(), 'Incomplete Flutter release')
     allowed = {'newclass.exe', 'flutter_windows.dll', 'flutter_secure_storage_windows_plugin.dll',
-               'dartjni.dll', 'native_assets.json', *RUNTIME}
+               'onnxruntime.dll', 'dartjni.dll', 'native_assets.json', *RUNTIME}
     for name, path in files.items():
         check(not path.is_symlink() and path.resolve().is_relative_to(build.resolve()), 'Unexpected link')
-        check(name in allowed or name in ('data/app.so', 'data/icudtl.dat') or
+        check(name in allowed or name in ('data/app.so', 'data/icudtl.dat',
+              'data/captcha/ddddocr.onnx', 'data/captcha/charset.txt') or
               (name.startswith('data/flutter_assets/') and path.suffix.lower() in
                ('.json', '.bin', '.frag', '.ttf', '.otf', '.webp', '.png', '.z')), f'Unexpected file {name}')
     app = files['newclass.exe'].read_bytes()

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:newclass/data/captcha_ocr.dart';
 
@@ -15,4 +16,17 @@ void main() {
     expect(CaptchaOcr.solveText('请输入验证码'), isNull);
     expect(CaptchaOcr.solveText('9+'), isNull);
   });
+
+  test(
+    'Android and Windows use the bundled reader; iOS keeps manual entry',
+    () {
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      expect(CaptchaOcr.isSupported, isTrue);
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      expect(CaptchaOcr.isSupported, isTrue);
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      expect(CaptchaOcr.isSupported, isFalse);
+    },
+  );
 }

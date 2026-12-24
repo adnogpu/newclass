@@ -87,6 +87,14 @@ if(PLUGIN_BUNDLED_LIBRARIES)
     COMPONENT Runtime)
 endif()
 
+# On-device captcha model and runtime, shared with the Android client.
+install(FILES "${CMAKE_SOURCE_DIR}/../third_party/onnxruntime/onnxruntime.dll"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
+install(FILES
+  "${CMAKE_SOURCE_DIR}/../android/app/src/main/assets/captcha/ddddocr.onnx"
+  "${CMAKE_SOURCE_DIR}/../android/app/src/main/assets/captcha/charset.txt"
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/captcha" COMPONENT Runtime)
+
 # Copy the native assets provided by the hook/build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")
 install(DIRECTORY "${NATIVE_ASSETS_DIR}"

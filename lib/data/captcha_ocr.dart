@@ -6,10 +6,12 @@ class CaptchaOcr {
 
   static const _channel = MethodChannel('newclass/native');
 
-  // This flag also enables unattended submissions. iOS uses display-only
-  // assistance inside the manual sheet and must never enter this path.
+  // Android and Windows bundle the same ddddocr model and run it locally.
+  // iOS has no inference runtime and only offers a display-only preview.
   static bool get isSupported =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.windows);
 
   static bool get supportsPreview =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;

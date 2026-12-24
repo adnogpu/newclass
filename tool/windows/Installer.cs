@@ -400,9 +400,10 @@ internal static class Installer
     // A portable checksum detects damage, not authorship. Never let a local list claim
     // arbitrary files, even under flutter_assets. Keep retired program paths for upgrades.
     static readonly HashSet<string> PortableNames = new HashSet<string>(Names) {
-        App, "native_assets.json", "dartjni.dll", "flutter_windows.dll", "msvcp140.dll",
+        App, "native_assets.json", "dartjni.dll", "flutter_windows.dll", "onnxruntime.dll", "msvcp140.dll",
         "vcruntime140.dll", "vcruntime140_1.dll", "flutter_secure_storage_windows_plugin.dll",
-        @"data\icudtl.dat", @"data\app.so", @"data\flutter_assets\AssetManifest.bin",
+        @"data\icudtl.dat", @"data\app.so", @"data\captcha\ddddocr.onnx", @"data\captcha\charset.txt",
+        @"data\flutter_assets\AssetManifest.bin",
         @"data\flutter_assets\FontManifest.json", @"data\flutter_assets\NativeAssetsManifest.json",
         @"data\flutter_assets\NOTICES.Z", @"data\flutter_assets\assets\campus_map.webp",
         @"data\flutter_assets\assets\desktop_icon.png", @"data\flutter_assets\fonts\MaterialIcons-Regular.otf",
