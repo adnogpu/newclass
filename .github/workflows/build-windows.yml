@@ -89,3 +89,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I -X utf8 tool/windows/release.py build/windows-dist
+
+      - name: Remove temporary release trigger tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.ref_name }}"
+          case "$tag" in
+            windows-release-*) ;;
+            *) echo "Unexpected release tag: $tag" >&2; exit 1 ;;
+          esac
+          gh api --method DELETE "repos/${{ github.repository }}/git/refs/tags/$tag"
