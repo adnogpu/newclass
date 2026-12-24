@@ -98,6 +98,15 @@
       "tag": "latest",
       "versionCode": 42,
       "versionName": "1.10.1"
+    },
+    "934504244": {
+      "assetId": 934504244,
+      "createdAt": "2026-12-24T12:52:05Z",
+      "downloadCount": 0,
+      "name": "newclass.apk",
+      "tag": "latest",
+      "versionCode": 43,
+      "versionName": "1.10.1"
     }
   },
   "schema": 1
