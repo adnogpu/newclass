@@ -4,12 +4,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/storage/settings_store.dart';
+import '../../desktop/desktop_controller.dart';
+import '../../desktop/desktop_preferences.dart';
 import '../../theme/appearance.dart';
 import '../backup/backup.dart';
 import '../calendar/calendar_data.dart';
 import '../calendar/campus_calendar.dart';
 import '../campus/campus_map.dart';
 import '../campus/campus_screen.dart';
+import '../academic/academic_page.dart';
 import '../classrooms/classrooms.dart';
 import '../electricity/electricity_screen.dart';
 import '../friends/friends.dart';
@@ -19,6 +22,7 @@ import '../schedule/home_layout.dart';
 import '../schedule/insights.dart';
 import '../schedule/schedule_preferences.dart';
 import '../schedule/schedule_screen.dart';
+import '../settings/about_page.dart';
 import '../settings/diagnostics.dart';
 import '../settings/settings_screen.dart';
 import '../settings/widget_settings_page.dart';
@@ -41,7 +45,10 @@ Widget _panel(String title, Widget child) => Scaffold(
   ),
 );
 
-final _shortcuts = <SearchEntry<Widget>>[
+final _mobileShortcuts = _shortcuts(desktop: false);
+final _desktopShortcuts = _shortcuts(desktop: true);
+
+List<SearchEntry<Widget>> _shortcuts({required bool desktop}) => [
   SearchEntry(
     SearchGroup.campus,
     '空教室查询',
@@ -49,12 +56,27 @@ final _shortcuts = <SearchEntry<Widget>>[
     const ClassroomsPage(),
     '自习 座位',
   ),
+  if (!desktop)
+    SearchEntry(
+      SearchGroup.campus,
+      '好友课表',
+      '扫码导入与共同空闲',
+      const FriendsPage(),
+      '二维码 分享 朋友',
+    ),
   SearchEntry(
     SearchGroup.campus,
-    '好友课表',
-    '扫码导入与共同空闲',
-    const FriendsPage(),
-    '二维码 分享 朋友',
+    '考试安排',
+    '期初、期中、期末考试时间与地点',
+    const AcademicPage(),
+    '考试查询 考场 座位号',
+  ),
+  SearchEntry(
+    SearchGroup.campus,
+    '学期课表查询',
+    '按学年、学期和周次查看课表',
+    const AcademicPage(exams: false),
+    '上学期 下学期 本学期 历史课表',
   ),
   SearchEntry(SearchGroup.campus, '作业与待办', '日历、任务与归档', const TasksPage()),
   SearchEntry(
@@ -70,7 +92,13 @@ final _shortcuts = <SearchEntry<Widget>>[
     const StatisticsPage(),
     '早八 晚课',
   ),
-  SearchEntry(SearchGroup.campus, '学期回顾', '生成学期报告', const SemesterReportPage()),
+  if (!desktop)
+    SearchEntry(
+      SearchGroup.campus,
+      '学期回顾',
+      '生成学期报告',
+      const SemesterReportPage(),
+    ),
   SearchEntry(SearchGroup.campus, '课表变动', '近期教务变更', const ChangesPage(), '调课'),
   SearchEntry(
     SearchGroup.campus,
@@ -82,8 +110,14 @@ final _shortcuts = <SearchEntry<Widget>>[
     ),
     '寝室',
   ),
-  SearchEntry(SearchGroup.campus, '快递身份码', '淘宝与拼多多', const IdentityPage()),
-  SearchEntry(SearchGroup.campus, '校园地图', '离线查看，双指缩放', const CampusMapPage()),
+  if (!desktop)
+    SearchEntry(SearchGroup.campus, '快递身份码', '淘宝与拼多多', const IdentityPage()),
+  SearchEntry(
+    SearchGroup.campus,
+    '校园地图',
+    desktop ? '离线查看，滚轮缩放' : '离线查看，双指缩放',
+    const CampusMapPage(),
+  ),
   SearchEntry(
     SearchGroup.settings,
     '自定义今日主页',
@@ -98,61 +132,81 @@ final _shortcuts = <SearchEntry<Widget>>[
     const SchedulePreferencesPage(),
     '冬季 夏季 周末',
   ),
-  SearchEntry(
-    SearchGroup.settings,
-    '背景与课表壁纸',
-    '背景图片、锁屏和桌面',
-    const WallpaperPage(),
-    '模糊',
-  ),
-  SearchEntry(
-    SearchGroup.settings,
-    '桌面组件',
-    '添加与独立配置',
-    const WidgetSettingsPage(),
-    '小部件',
-  ),
-  SearchEntry(
-    SearchGroup.settings,
-    '猫咪小屋',
-    '名字、装扮与小鱼干',
-    const CatProfilePage(),
-  ),
-  SearchEntry(
-    SearchGroup.settings,
-    '备份与恢复',
-    '个人设置码 · 扫码或从图片恢复',
-    const BackupPage(),
-    '换机 二维码 迁移',
-  ),
-  SearchEntry(
-    SearchGroup.settings,
-    '后台运行与刷新诊断',
-    '权限、电池和后台记录',
-    const DiagnosticsPage(),
-    '精确闹钟',
-  ),
+  if (!desktop) ...[
+    SearchEntry(
+      SearchGroup.settings,
+      '背景与课表壁纸',
+      '背景图片、锁屏和桌面',
+      const WallpaperPage(),
+      '模糊',
+    ),
+    SearchEntry(
+      SearchGroup.settings,
+      '桌面组件',
+      '添加与独立配置',
+      const WidgetSettingsPage(),
+      '小部件',
+    ),
+    SearchEntry(
+      SearchGroup.settings,
+      '猫咪小屋',
+      '名字、装扮与小鱼干',
+      const CatProfilePage(),
+    ),
+    SearchEntry(
+      SearchGroup.settings,
+      '备份与恢复',
+      '个人设置码 · 扫码或从图片恢复',
+      const BackupPage(),
+      '换机 二维码 迁移',
+    ),
+    SearchEntry(
+      SearchGroup.settings,
+      '后台运行与刷新诊断',
+      '权限、电池和后台记录',
+      const DiagnosticsPage(),
+      '精确闹钟',
+    ),
+  ],
   SearchEntry(
     SearchGroup.settings,
     '应用主题',
     '配色与导航效果',
     _panel('应用主题', const AppearancePreferences()),
-    '外观 颜色 液态玻璃 交互高刷 刷新率',
+    desktop ? '外观 颜色 液态玻璃' : '外观 颜色 液态玻璃 交互高刷 刷新率',
   ),
-  SearchEntry(
-    SearchGroup.settings,
-    '应用更新',
-    '下载线路与更新偏好',
-    _panel('应用更新', const UpdatePreferences()),
-    '版本',
-  ),
+  if (!desktop)
+    SearchEntry(
+      SearchGroup.settings,
+      '应用更新',
+      '下载线路与更新偏好',
+      _panel('应用更新', const UpdatePreferences()),
+      '版本',
+    ),
   SearchEntry(
     SearchGroup.settings,
     '账号与学期',
     '教务账号、宿舍房间号、开学日期',
-    const SettingsScreen(),
-    '密码 设置',
+    desktop
+        ? Scaffold(appBar: AppBar(), body: const SettingsScreen())
+        : const SettingsScreen(),
+    desktop ? '密码 设置 使用统计' : '密码 设置',
   ),
+  if (desktop) ...[
+    SearchEntry(
+      SearchGroup.settings,
+      '桌面设置',
+      'Windows 桌面偏好',
+      _panel('桌面设置', const DesktopPreferences()),
+    ),
+    SearchEntry(
+      SearchGroup.settings,
+      '关于 NewClass',
+      '作者与应用信息',
+      const AboutPage(),
+      '版本',
+    ),
+  ],
 ];
 
 class GlobalSearchPage extends StatefulWidget {
@@ -265,9 +319,12 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     final colors = theme.colorScheme;
     final query = _text.text.trim();
     final suggested = query.isEmpty && _group == null;
+    final shortcuts = DesktopController.maybeOf(context) != null
+        ? _desktopShortcuts
+        : _mobileShortcuts;
     final results = suggested
-        ? _shortcuts.take(6).toList()
-        : searchEntries([..._personal, ..._shortcuts], query, group: _group);
+        ? shortcuts.take(6).toList()
+        : searchEntries([..._personal, ...shortcuts], query, group: _group);
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,

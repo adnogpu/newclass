@@ -8,9 +8,13 @@ import 'package:provider/provider.dart';
 import '../../core/app_version.dart';
 import '../../core/models/schedule_data.dart';
 import '../../core/ui/app_ui.dart';
+import '../../core/usage_tracker.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/widgets/widget_data.dart';
 import '../../core/widgets/planner_bridge.dart';
+import '../../desktop/desktop_controller.dart';
+import '../../desktop/desktop_preferences.dart';
+import '../../desktop/windows_update.dart';
 import '../../theme/appearance.dart';
 import '../backup/backup.dart';
 import '../schedule/cat_profile.dart';
@@ -43,9 +47,130 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
 
+    final desktop = DesktopController.maybeOf(context) != null;
     final start = store.semesterStart;
     const separator = Divider(indent: 66, endIndent: 16);
-    return SafeArea(
+    final accountPanel = _SettingsPanel(
+      title: '教务登录',
+      children: [
+        _SettingsRow(
+          icon: Icons.badge_outlined,
+          label: '教务账号',
+          value: store.account,
+          onTap: () => _editAccount(context, store),
+        ),
+        separator,
+        _SettingsRow(
+          icon: Icons.lock_outline_rounded,
+          label: '密码',
+          value: store.password.isEmpty ? '' : '••••••••',
+          onTap: () => _editPassword(context, store),
+        ),
+      ],
+    );
+    final semesterPanel = _SettingsPanel(
+      title: '住宿与学期',
+      children: [
+        _SettingsRow(
+          icon: Icons.meeting_room_outlined,
+          accent: scheme.tertiary,
+          label: '宿舍房间号',
+          value: store.roomNo,
+          onTap: () => _editRoom(context, store),
+        ),
+        separator,
+        _SettingsRow(
+          icon: Icons.calendar_today_outlined,
+          accent: scheme.secondary,
+          label: '开学日期',
+          value: start == null ? '' : DateFormat('yyyy.MM.dd').format(start),
+          onTap: () => _pickSemesterStart(context, store),
+        ),
+        _SemesterInfo(schedule: store.schedule),
+      ],
+    );
+    final schedulePanel = _SettingsPanel(
+      title: desktop ? '课表' : '个性化与课表',
+      children: [
+        _SettingsRow(
+          icon: Icons.dashboard_customize_outlined,
+          label: '自定义今日主页',
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => const HomeLayoutPage()),
+          ),
+        ),
+        separator,
+        _SettingsRow(
+          icon: Icons.tune_rounded,
+          label: '课表偏好与学期存档',
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => const SchedulePreferencesPage(),
+            ),
+          ),
+        ),
+        if (!desktop) ...[
+          separator,
+          _SettingsRow(
+            icon: Icons.wallpaper_outlined,
+            label: '背景与课表壁纸',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => const WallpaperPage()),
+            ),
+          ),
+          separator,
+          _SettingsRow(
+            icon: Icons.pets_outlined,
+            label: '猫咪小屋',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => const CatProfilePage()),
+            ),
+          ),
+        ],
+      ],
+    );
+    Widget aboutRow(String value) => _SettingsRow(
+      icon: Icons.info_outline_rounded,
+      label: '关于 NewClass',
+      value: value,
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute<void>(builder: (_) => const AboutPage()),
+      ),
+    );
+    _SettingsPanel aboutPanel({bool wide = false}) => _SettingsPanel(
+      title: wide ? '关于' : '应用版本',
+      children: [
+        if (!desktop) ...[
+          FutureBuilder<String>(
+            future: _versionLabel,
+            builder: (context, snapshot) => _SettingsRow(
+              icon: Icons.system_update_alt_rounded,
+              label: '检查更新',
+              value: snapshot.data ?? 'newclass',
+              onTap: () => openUpdateCenter(context),
+            ),
+          ),
+          separator,
+        ],
+        if (wide)
+          FutureBuilder<String>(
+            future: _versionLabel,
+            builder: (_, snapshot) => aboutRow(snapshot.data ?? '作者 · adnogpu'),
+          )
+        else
+          aboutRow('作者 · adnogpu'),
+        if (!desktop)
+          const UpdatePreferences()
+        else
+          const WindowsUpdatePreferences(),
+      ],
+    );
+    final content = SafeArea(
       bottom: false,
       child: ListView(
         padding: EdgeInsets.fromLTRB(
@@ -56,213 +181,172 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         children: [
           const PageHeader(title: '设置'),
+          if (desktop) ...[
+            const SizedBox(height: 20),
+            const DesktopPreferences(),
+          ],
           const SizedBox(height: 20),
-          _SettingsPanel(
-            title: '教务登录',
-            children: [
-              _SettingsRow(
-                icon: Icons.badge_outlined,
-                label: '教务账号',
-                value: store.account,
-                onTap: () => _editAccount(context, store),
-              ),
-              separator,
-              _SettingsRow(
-                icon: Icons.lock_outline_rounded,
-                label: '密码',
-                value: store.password.isEmpty ? '' : '••••••••',
-                onTap: () => _editPassword(context, store),
-              ),
-            ],
-          ),
+          accountPanel,
           const SizedBox(height: 22),
-          _SettingsPanel(
-            title: '住宿与学期',
-            children: [
-              _SettingsRow(
-                icon: Icons.meeting_room_outlined,
-                accent: scheme.tertiary,
-                label: '宿舍房间号',
-                value: store.roomNo,
-                onTap: () => _editRoom(context, store),
-              ),
-              separator,
-              _SettingsRow(
-                icon: Icons.calendar_today_outlined,
-                accent: scheme.secondary,
-                label: '开学日期',
-                value: start == null
-                    ? ''
-                    : DateFormat('yyyy.MM.dd').format(start),
-                onTap: () => _pickSemesterStart(context, store),
-              ),
-              _SemesterInfo(schedule: store.schedule),
-            ],
-          ),
+          semesterPanel,
           const SizedBox(height: 22),
           const AppearancePreferences(),
           const SizedBox(height: 22),
-          _SettingsPanel(
-            title: '个性化与课表',
-            children: [
-              _SettingsRow(
-                icon: Icons.dashboard_customize_outlined,
-                label: '自定义今日主页',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => const HomeLayoutPage(),
-                  ),
-                ),
-              ),
-              separator,
-              _SettingsRow(
-                icon: Icons.tune_rounded,
-                label: '课表偏好与学期存档',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => const SchedulePreferencesPage(),
-                  ),
-                ),
-              ),
-              separator,
-              _SettingsRow(
-                icon: Icons.wallpaper_outlined,
-                label: '背景与课表壁纸',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => const WallpaperPage(),
-                  ),
-                ),
-              ),
-              separator,
-              _SettingsRow(
-                icon: Icons.pets_outlined,
-                label: '猫咪小屋',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => const CatProfilePage(),
-                  ),
-                ),
-              ),
-            ],
-          ),
+          schedulePanel,
           const SizedBox(height: 18),
-          _SettingsPanel(
-            title: '数据与诊断',
-            children: [
-              _SettingsRow(
-                icon: Icons.qr_code_rounded,
-                label: '备份与恢复',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(builder: (_) => const BackupPage()),
-                ),
-              ),
-              separator,
-              _SettingsRow(
-                icon: Icons.cleaning_services_outlined,
-                label: '缓存管理',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => const CacheManagementPage(),
+          if (desktop)
+            const Card(clipBehavior: Clip.antiAlias, child: UsagePreferences())
+          else ...[
+            _SettingsPanel(
+              title: '数据与诊断',
+              children: [
+                _SettingsRow(
+                  icon: Icons.qr_code_rounded,
+                  label: '备份与恢复',
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(builder: (_) => const BackupPage()),
                   ),
                 ),
-              ),
-              separator,
-              _SettingsRow(
-                icon: Icons.article_outlined,
-                label: '导出诊断报告',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => const DiagnosticReportPage(),
+                separator,
+                _SettingsRow(
+                  icon: Icons.cleaning_services_outlined,
+                  label: '缓存管理',
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CacheManagementPage(),
+                    ),
                   ),
                 ),
-              ),
-              separator,
-              _SettingsRow(
-                icon: Icons.monitor_heart_outlined,
-                label: '后台运行与刷新诊断',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => const DiagnosticsPage(),
+                separator,
+                _SettingsRow(
+                  icon: Icons.article_outlined,
+                  label: '导出诊断报告',
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const DiagnosticReportPage(),
+                    ),
                   ),
                 ),
+                separator,
+                _SettingsRow(
+                  icon: Icons.monitor_heart_outlined,
+                  label: '后台运行与刷新诊断',
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const DiagnosticsPage(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            const Card(
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  HapticFeedbackTile(),
+                  Divider(indent: 16, endIndent: 16),
+                  UsagePreferences(),
+                ],
               ),
+            ),
+            const SizedBox(height: 22),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 4),
+              child: SectionLabel(text: '桌面组件'),
+            ),
+            const SizedBox(height: 12),
+            if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) ...[
+              _WidgetPreviews(
+                onScheduleTap: () => _pinWidget(context, schedule: true),
+                onElectricityTap: () => _pinWidget(context, schedule: false),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final tasks in [true, false])
+                    FilledButton.tonalIcon(
+                      onPressed: () => _pinWidget(context, tasks: tasks),
+                      icon: const Icon(Icons.add_rounded),
+                      label: Text(tasks ? '作业与待办' : '校历倒计时'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
             ],
-          ),
-          const SizedBox(height: 14),
-          const Card(
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                HapticFeedbackTile(),
-                Divider(indent: 16, endIndent: 16),
-                UsagePreferences(),
-              ],
-            ),
-          ),
-          const SizedBox(height: 22),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 4),
-            child: SectionLabel(text: '桌面组件'),
-          ),
-          const SizedBox(height: 12),
-          if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) ...[
-            _WidgetPreviews(
-              onScheduleTap: () => _pinWidget(context, schedule: true),
-              onElectricityTap: () => _pinWidget(context, schedule: false),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                for (final tasks in [true, false])
-                  FilledButton.tonalIcon(
-                    onPressed: () => _pinWidget(context, tasks: tasks),
-                    icon: const Icon(Icons.add_rounded),
-                    label: Text(tasks ? '作业与待办' : '校历倒计时'),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
+            const WidgetPreferences(),
           ],
-          const WidgetPreferences(),
           const SizedBox(height: 22),
-          _SettingsPanel(
-            title: '应用版本',
-            children: [
-              FutureBuilder<String>(
-                future: _versionLabel,
-                builder: (context, snapshot) => _SettingsRow(
-                  icon: Icons.system_update_alt_rounded,
-                  label: '检查更新',
-                  value: snapshot.data ?? 'newclass',
-                  onTap: () => openUpdateCenter(context),
-                ),
-              ),
-              separator,
-              _SettingsRow(
-                icon: Icons.info_outline_rounded,
-                label: '关于 NewClass',
-                value: '作者 · adnogpu',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(builder: (_) => const AboutPage()),
-                ),
-              ),
-              const UpdatePreferences(),
-            ],
-          ),
+          aboutPanel(),
         ],
       ),
+    );
+    if (!desktop) return content;
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        if (bounds.maxWidth <= 850) {
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 840),
+              child: content,
+            ),
+          );
+        }
+        return SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
+            children: [
+              const PageHeader(title: '设置'),
+              const SizedBox(height: 22),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 20,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: 22,
+                      children: [
+                        const _SettingsSection(
+                          title: '桌面与窗口',
+                          child: DesktopPreferences(wide: true),
+                        ),
+                        const _SettingsSection(
+                          title: '个性化',
+                          child: AppearancePreferences(),
+                        ),
+                        if (context.watch<UsageTracker?>() != null)
+                          const _SettingsPanel(
+                            title: '隐私与统计',
+                            children: [UsagePreferences()],
+                          ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: 22,
+                      children: [
+                        accountPanel,
+                        semesterPanel,
+                        schedulePanel,
+                        aboutPanel(wide: true),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -467,6 +551,25 @@ class _SettingsPanel extends StatelessWidget {
   final List<Widget> children;
 
   @override
+  Widget build(BuildContext context) => _SettingsSection(
+    title: title,
+    child: Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    ),
+  );
+}
+
+class _SettingsSection extends StatelessWidget {
+  const _SettingsSection({required this.title, required this.child});
+
+  final String title;
+  final Widget child;
+
+  @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -474,13 +577,7 @@ class _SettingsPanel extends StatelessWidget {
         padding: const EdgeInsets.only(left: 3, bottom: 12),
         child: SectionLabel(text: title),
       ),
-      Card(
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: children,
-        ),
-      ),
+      child,
     ],
   );
 }

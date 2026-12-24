@@ -6,6 +6,8 @@ import '../../core/models/course.dart';
 import '../../core/models/schedule_data.dart';
 import '../../core/schedule/schedule_edits.dart';
 import '../../core/storage/settings_store.dart';
+import '../../desktop/desktop_controller.dart';
+import '../academic/academic_page.dart';
 import 'schedule_export.dart';
 import 'schedule_layout.dart';
 
@@ -13,7 +15,7 @@ export 'schedule_layout.dart' show layoutScheduleDay, scheduleCourseColors;
 
 part 'course_editor.dart';
 
-enum _Tool { add, restore, picture, calendar }
+enum _Tool { add, restore, exams, terms, picture, calendar }
 
 class ScheduleTools extends StatefulWidget {
   const ScheduleTools({super.key, required this.week, required this.day});
@@ -29,6 +31,14 @@ class _ScheduleToolsState extends State<ScheduleTools> {
 
   Future<void> _select(_Tool tool) async {
     final store = context.read<SettingsStore>();
+    if (tool == _Tool.exams || tool == _Tool.terms) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => AcademicPage(exams: tool == _Tool.exams),
+        ),
+      );
+      return;
+    }
     if (tool == _Tool.add) {
       await openScheduleEditor(context, week: widget.week, day: widget.day);
       return;
@@ -86,6 +96,7 @@ class _ScheduleToolsState extends State<ScheduleTools> {
   @override
   Widget build(BuildContext context) {
     final store = context.watch<SettingsStore>();
+    final desktop = DesktopController.maybeOf(context) != null;
     if (_exporting) {
       return const SizedBox.square(
         dimension: 48,
@@ -103,6 +114,8 @@ class _ScheduleToolsState extends State<ScheduleTools> {
       onSelected: _select,
       itemBuilder: (_) => [
         const PopupMenuItem(value: _Tool.add, child: Text('添加课程或活动')),
+        const PopupMenuItem(value: _Tool.exams, child: Text('考试安排')),
+        const PopupMenuItem(value: _Tool.terms, child: Text('学期课表查询')),
         if (store.edits.hidden.isNotEmpty &&
             store.edits
                 .series(store.originalSchedule)
@@ -119,15 +132,17 @@ class _ScheduleToolsState extends State<ScheduleTools> {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
-          PopupMenuItem(
-            value: _Tool.picture,
-            child: Text('导出第 ${widget.week} 周图片'),
-          ),
-          PopupMenuItem(
-            value: _Tool.calendar,
-            enabled: store.schedule!.courses.isNotEmpty,
-            child: const Text('导出学期日历 (.ics)'),
-          ),
+          if (!desktop)
+            PopupMenuItem(
+              value: _Tool.picture,
+              child: Text('导出第 ${widget.week} 周图片'),
+            ),
+          if (!desktop)
+            PopupMenuItem(
+              value: _Tool.calendar,
+              enabled: store.schedule!.courses.isNotEmpty,
+              child: const Text('导出学期日历 (.ics)'),
+            ),
         ],
       ],
     );
@@ -142,7 +157,13 @@ Future<bool> _save(BuildContext context, ScheduleEdits edits) =>
     saveScheduleEdits(context, edits);
 
 class CourseActions extends StatelessWidget {
-  const CourseActions({super.key, required this.course, required this.week});
+  const CourseActions({
+    super.key,
+    required this.course,
+    required this.week,
+    this.onClose,
+  });
+  final VoidCallback? onClose;
   final Course course;
   final int week;
 
@@ -162,6 +183,14 @@ class CourseActions extends StatelessWidget {
         '按 ${source.month} 月 ${source.day} 日的课表补课。请在课表设置的“调休与补课”中修改或撤销。',
       );
     }
+    void close() {
+      if (onClose != null) {
+        onClose!();
+      } else {
+        Navigator.pop(context);
+      }
+    }
+
     Future<void> edit(bool once) async {
       final saved = await openScheduleEditor(
         context,
@@ -171,7 +200,7 @@ class CourseActions extends StatelessWidget {
         series: series,
         once: once,
       );
-      if (saved && context.mounted) Navigator.pop(context);
+      if (saved && context.mounted) close();
     }
 
     Future<void> change(ScheduleEdits value, {String? confirm}) async {
@@ -196,7 +225,7 @@ class CourseActions extends StatelessWidget {
         if (ok != true || !context.mounted || store.edits != edits) return;
       }
       if (await _save(context, value) && context.mounted) {
-        Navigator.pop(context);
+        close();
       }
     }
 

@@ -2,7 +2,7 @@
   <img src="assets/icon.png" width="80" alt="newclass 应用图标">
 </p>
 <h1 align="center">newclass</h1>
-<p align="center">南京理工大学泰州科技学院 · Android 8.0+ · iOS 15+ 自签测试</p>
+<p align="center">南京理工大学泰州科技学院 · Android 8.0+ · iOS 15+ 自签测试 · Windows 10/11 x64</p>
 <p align="center">
   <a href="https://github.com/adnogpu/newclass/releases/download/latest/newclass.apk"><strong>下载通用 APK</strong></a> ·
   <a href="https://v4.gh-proxy.org/https://github.com/adnogpu/newclass/releases/download/latest/newclass.apk">加速下载</a> ·
@@ -15,7 +15,13 @@
 
 iOS 教务验证支持手动输入。系统决定后台刷新时间。快捷取件能否直达取决于第三方应用。安卓专属的 APK 安装、系统磁贴和组件固定操作不适用于 iOS。
 
+**Windows 桌面版**　[安装程序和便携 ZIP](https://github.com/adnogpu/newclass/releases/tag/windows-stable) · [Windows 源码](https://github.com/adnogpu/newclass/tree/windows)。安装版可自选目录，便携版请完整解压至单独的可写文件夹，保留 `.newclass-portable`，运行 `newclass.exe`。两个版本都支持托盘、小窗和自动检查更新。尚未使用 Windows 代码签名，下载后可核对 SHA-256。手机端源码保留在 `main` 分支。
+
 ## 主要功能
+
+- **考试安排**　在「学习」或「课表工具」查看期初、期中、期末考试和上次成功查询时间。本学期每天自动检查一次，需要有效的教务会话。手机后台执行时间由系统安排，Windows 需运行或驻留托盘，错过后下次打开应用会补查。考试可能变动，可手动刷新并核对学校通知。
+- **课表中的考试**　时间确定的考试会显示在周课表日期下方和今日安排里。点开可看当天全部场次、考场、座位和上次查询时间。学期课表预览也会显示对应学期的考试，时间待定的场次可在考试安排中查看。
+- **学期课表查询**　按北京时间自动判断学期（8 月至次年 1 月为第一学期，2 月至 7 月为第二学期），也可选择学年、上下学期和指定周次单独预览。其他学期的查询结果不会替换当前课表。
 
 - **课表**　每天自动尝试同步，学校夜间可能维护，21:00 至次日 06:00（北京时间）只使用本地课表。查看上下课倒计时和明日安排，添加日程、设置补课和停课、写备注，导出周课表图片或学期日历。
 - **宿舍电量**　查看剩余电量和 7 天、30 天变化趋势。学校读数可能延迟十几个小时，剩余天数仅供参考。
@@ -37,7 +43,7 @@ Android 桌面课表默认显示上下课时刻和预计剩余时间。可在设
 
 ## 隐私与数据
 
-教务账号、密码和登录凭据使用系统安全存储。Android 在本机识别验证码。课表和电费查询直连学校系统，外卖柜查询将订单号发送给 AIKS。应用不含广告。
+教务账号、密码和登录凭据使用系统安全存储。Android 在本机识别验证码。课表、考试和电费查询直连学校系统，外卖柜查询将订单号发送给 AIKS。应用不含广告。
 
 **支持统计的版本从 1.9.0 起默认开启使用统计。** 新安装以及从旧版升级的用户（含旧版未开启或曾关闭的用户）都会默认参与。可通过首次提示或「设置 → 参与使用统计」关闭，新版会记住关闭选择。仅向官网的 EdgeOne 云函数发送北京时间日期、每天更换的随机标识和当天累计前台秒数。按活跃安装数计算平均使用时长，后台任务和组件刷新不计入。网络服务商处理请求时可见 IP 地址。退出会清空本机待上传记录，已汇总的数据会保留。
 
@@ -49,7 +55,7 @@ Android 桌面课表默认显示上下课时刻和预计剩余时间。可在设
 
 天气使用[Open-Meteo](https://open-meteo.com/) 的[署名许可数据](https://creativecommons.org/licenses/by/4.0/)，仅查询泰州校区固定坐标，上课建议在本机生成。[学校校历](https://www.nustti.edu.cn/56/list.htm)由独立工作流每周检查，调休以学校通知为准。
 
-查询电费时，即使 `ykt.tzu.edu.cn` 的证书验证失败，应用仍会继续连接。更新使用 `gh-proxy.org` 及其 `v4`、`v6`、`cdn` 线路，默认优先 `v4`。Android 安装前校验文件大小、SHA-256、包名、版本和签名。iOS 跳转到发布页，请在自签前用 `SHA256SUMS` 核对原包。
+Android 和 iOS 查询电费时，即使 `ykt.tzu.edu.cn` 的证书验证失败，应用仍会继续连接。Windows 仅在证书校验通过后查询电费。更新使用 `gh-proxy.org` 及其 `v4`、`v6`、`cdn` 线路，默认优先 `v4`。Android 安装前校验文件大小、SHA-256、包名、版本和签名。iOS 跳转到发布页，请在自签前用 `SHA256SUMS` 核对原包。
 
 <details>
 <summary>本地开发与构建</summary>
@@ -62,7 +68,7 @@ flutter run
 flutter build apk --release
 ```
 
-本地构建开关 `NEWCLASS_USAGE` 默认关闭，关闭时不统计、不上报。可通过 `--dart-define=NEWCLASS_USAGE=true` 或同名 GitHub Actions 仓库变量启用统计服务。启用服务的 1.9.0 构建会默认参与统计，并在首次使用时告知和提供关闭入口。
+本地构建开关 `NEWCLASS_USAGE` 默认关闭，关闭时不统计、不上报。可通过 `--dart-define=NEWCLASS_USAGE=true` 或同名 GitHub Actions 仓库变量启用统计服务。从 1.9.0 起，启用服务的构建会默认参与统计，并在首次使用时告知和提供关闭入口。
 
 官网以 `website/` 为部署根目录。统计使用 Node.js 云函数和独立的 `newclass-usage-v1` Blob 存储。`POST /api/usage` 接收当日和前两日的累计值，成功返回 204。过期记录先汇总，再由后续请求分批删除，无访问时清理会延后。`/admin/usage` 仅在 HTTPS 下使用，采用 HTTP Basic 认证，用户名为 `admin`。仅在云函数环境中设置 `USAGE_ADMIN_KEY`，使用 32 至 128 个不含空格的随机可打印 ASCII 字符。未配置时拒绝访问。两个路径均须绕过 CDN 缓存，管理员密钥不得写入客户端或静态站点。
 

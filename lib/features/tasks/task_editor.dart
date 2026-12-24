@@ -278,6 +278,7 @@ class _TaskEditorState extends State<_TaskEditor> {
 
   @override
   Widget build(BuildContext context) {
+    final desktop = DesktopController.maybeOf(context) != null;
     final settings = context.watch<SettingsStore>();
     if (!_current || widget.store.settings != settings) {
       return Scaffold(
@@ -304,209 +305,220 @@ class _TaskEditorState extends State<_TaskEditor> {
           TextButton(onPressed: _busy ? null : _save, child: const Text('保存')),
         ],
       ),
-      body: SafeArea(
-        child: AbsorbPointer(
-          absorbing: _busy,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-            children: [
-              if (widget.share case final share?) ...[
-                const Text('确认标题和截止时间后保存，返回将丢弃草稿。'),
-                if (share.skipped)
-                  Text(
-                    '部分附件无法读取、格式不支持或超过限制。',
-                    style: TextStyle(color: theme.colorScheme.error),
-                  ),
-                if (share.text.characters.length > 2000)
-                  const Text('备注已截取前 2000 字。'),
-                const SizedBox(height: 12),
-              ],
-              TextField(
-                controller: _title,
-                maxLength: 100,
-                decoration: InputDecoration(
-                  labelText: '标题',
-                  errorText: _required ? '请填写标题' : null,
-                ),
-                onChanged: (_) {
-                  if (_required) setState(() => _required = false);
-                },
-              ),
-              TextField(
-                controller: _note,
-                minLines: 2,
-                maxLines: 6,
-                maxLength: 2000,
-                decoration: const InputDecoration(labelText: '备注（选填）'),
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  course == null ? '关联课程' : _courseLabel(course, schedule),
-                ),
-                subtitle: Text(
-                  course != null && linked == null
-                      ? '原作业已保留，可重新关联'
-                      : schedule == null || schedule.courses.isEmpty
-                      ? '暂无课程，可稍后关联'
-                      : linked == null
-                      ? '选填'
-                      : '${course!.semester} · ${linked.periodLabel}',
-                ),
-                onTap: schedule == null || schedule.courses.isEmpty
-                    ? null
-                    : () => _chooseCourse(schedule),
-                trailing: course == null
-                    ? const Icon(Icons.chevron_right_rounded)
-                    : IconButton(
-                        tooltip: '解除关联',
-                        icon: const Icon(Icons.link_off_rounded),
-                        onPressed: () => setState(() => _course = null),
-                      ),
-              ),
-              const Divider(),
-              const SectionLabel(text: '截止时间'),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: _chooseDate,
-                    icon: const Icon(Icons.event_outlined),
-                    label: Text(_date(_due)),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _chooseTime,
-                    icon: const Icon(Icons.schedule_rounded),
-                    label: Text(_time(_due)),
-                  ),
-                ],
-              ),
-              if (!_archived)
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('每周重复'),
-                  subtitle: _weekly ? const Text('完成本次后保留下一周，重开仅恢复当次') : null,
-                  value: _weekly,
-                  onChanged: (value) => setState(() => _weekly = value),
-                )
-              else
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Text('已归档，重新打开后可调整重复设置。'),
-                ),
-              const Divider(),
-              const SectionLabel(text: '优先级'),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final value in TaskPriority.values)
-                    ChoiceChip(
-                      label: Text(value.label),
-                      selected: _priority == value,
-                      onSelected: (_) => setState(() => _priority = value),
+      body: _taskBody(
+        desktop,
+        SafeArea(
+          child: AbsorbPointer(
+            absorbing: _busy,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+              children: [
+                if (widget.share case final share?) ...[
+                  const Text('确认标题和截止时间后保存，返回将丢弃草稿。'),
+                  if (share.skipped)
+                    Text(
+                      '部分附件无法读取、格式不支持或超过限制。',
+                      style: TextStyle(color: theme.colorScheme.error),
                     ),
+                  if (share.text.characters.length > 2000)
+                    const Text('备注已截取前 2000 字。'),
+                  const SizedBox(height: 12),
                 ],
-              ),
-              SectionLabel(
-                text:
-                    '子任务 ${_steps.where((step) => step.done).length}/${_steps.length}',
-                trailing: IconButton(
-                  tooltip: '添加子任务',
-                  onPressed: _editStep,
-                  icon: const Icon(Icons.add_rounded),
+                TextField(
+                  controller: _title,
+                  maxLength: 100,
+                  decoration: InputDecoration(
+                    labelText: '标题',
+                    errorText: _required ? '请填写标题' : null,
+                  ),
+                  onChanged: (_) {
+                    if (_required) setState(() => _required = false);
+                  },
                 ),
-              ),
-              for (final (i, step) in _steps.indexed)
+                TextField(
+                  controller: _note,
+                  minLines: 2,
+                  maxLines: 6,
+                  maxLength: 2000,
+                  decoration: const InputDecoration(labelText: '备注（选填）'),
+                ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: Checkbox(
-                    value: step.done,
-                    onChanged: (done) => setState(
-                      () => _steps[i] = TaskSubtask(step.title, done: done!),
-                    ),
-                  ),
                   title: Text(
-                    step.title,
-                    style: TextStyle(
-                      decoration: step.done ? TextDecoration.lineThrough : null,
-                    ),
+                    course == null ? '关联课程' : _courseLabel(course, schedule),
                   ),
-                  onTap: () => _editStep(i),
-                  trailing: IconButton(
-                    tooltip: '删除子任务',
-                    onPressed: () => setState(() => _steps.removeAt(i)),
-                    icon: const Icon(Icons.close_rounded),
+                  subtitle: Text(
+                    course != null && linked == null
+                        ? '原作业已保留，可重新关联'
+                        : schedule == null || schedule.courses.isEmpty
+                        ? '暂无课程，可稍后关联'
+                        : linked == null
+                        ? '选填'
+                        : '${course!.semester} · ${linked.periodLabel}',
                   ),
+                  onTap: schedule == null || schedule.courses.isEmpty
+                      ? null
+                      : () => _chooseCourse(schedule),
+                  trailing: course == null
+                      ? const Icon(Icons.chevron_right_rounded)
+                      : IconButton(
+                          tooltip: '解除关联',
+                          icon: const Icon(Icons.link_off_rounded),
+                          onPressed: () => setState(() => _course = null),
+                        ),
                 ),
-              const Divider(),
-              SectionLabel(
-                text: '图片附件',
-                trailing: widget.store.images.supported
-                    ? IconButton(
-                        tooltip: '添加图片',
-                        onPressed: _pickAttachment,
-                        icon: const Icon(Icons.add_photo_alternate_outlined),
-                      )
-                    : null,
-              ),
-              if (_images.isNotEmpty)
+                const Divider(),
+                const SectionLabel(text: '截止时间'),
+                const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
-                  runSpacing: 8,
+                  runSpacing: 4,
                   children: [
-                    for (final name in _images)
-                      _Attachment(
-                        key: ValueKey(name),
-                        editor: widget,
-                        name: name,
-                        remove: () => setState(() => _images.remove(name)),
+                    OutlinedButton.icon(
+                      onPressed: _chooseDate,
+                      icon: const Icon(Icons.event_outlined),
+                      label: Text(_date(_due)),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _chooseTime,
+                      icon: const Icon(Icons.schedule_rounded),
+                      label: Text(_time(_due)),
+                    ),
+                  ],
+                ),
+                if (!_archived)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('每周重复'),
+                    subtitle: _weekly ? const Text('完成本次后保留下一周，重开仅恢复当次') : null,
+                    value: _weekly,
+                    onChanged: (value) => setState(() => _weekly = value),
+                  )
+                else
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Text('已归档，重新打开后可调整重复设置。'),
+                  ),
+                const Divider(),
+                const SectionLabel(text: '优先级'),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final value in TaskPriority.values)
+                      ChoiceChip(
+                        label: Text(value.label),
+                        selected: _priority == value,
+                        onSelected: (_) => setState(() => _priority = value),
                       ),
                   ],
                 ),
-              SectionLabel(
-                text: 'PDF / Word 文档',
-                trailing: widget.store.images.supported
-                    ? IconButton(
-                        tooltip: '添加文档',
-                        onPressed: () => _pickAttachment(document: true),
-                        icon: const Icon(Icons.attach_file_rounded),
-                      )
-                    : null,
-              ),
-              for (final (i, name) in _documents.indexed)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.description_outlined),
-                  title: Text(
-                    '文档 ${i + 1} · ${name.split('.').last.toUpperCase()}',
-                  ),
-                  subtitle: const Text('只读预览文档'),
-                  onTap: () async {
-                    final opened = await widget.store.images.openDocument(name);
-                    if (!opened && context.mounted && _current) {
-                      _message(context, '文档已失效或当前设备无法预览');
-                    }
-                  },
+                SectionLabel(
+                  text:
+                      '子任务 ${_steps.where((step) => step.done).length}/${_steps.length}',
                   trailing: IconButton(
-                    tooltip: '移除文档',
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () => setState(() => _documents.removeAt(i)),
+                    tooltip: '添加子任务',
+                    onPressed: _editStep,
+                    icon: const Icon(Icons.add_rounded),
                   ),
                 ),
-              Text(
-                widget.store.images.supported
-                    ? '附件每份限 20 MB，副本保存在本机私有目录。删除最后一条引用后，副本会自动清理。'
-                    : '请在 Android 或 iOS 端添加图片和文档。',
-                style: theme.textTheme.bodySmall,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                '桌面组件可能显示待办标题，不会显示备注、课程、子任务和附件。',
-                style: theme.textTheme.bodySmall,
-              ),
-            ],
+                for (final (i, step) in _steps.indexed)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Checkbox(
+                      value: step.done,
+                      onChanged: (done) => setState(
+                        () => _steps[i] = TaskSubtask(step.title, done: done!),
+                      ),
+                    ),
+                    title: Text(
+                      step.title,
+                      style: TextStyle(
+                        decoration: step.done
+                            ? TextDecoration.lineThrough
+                            : null,
+                      ),
+                    ),
+                    onTap: () => _editStep(i),
+                    trailing: IconButton(
+                      tooltip: '删除子任务',
+                      onPressed: () => setState(() => _steps.removeAt(i)),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ),
+                if (!desktop) ...[
+                  const Divider(),
+                  SectionLabel(
+                    text: '图片附件',
+                    trailing: widget.store.images.supported
+                        ? IconButton(
+                            tooltip: '添加图片',
+                            onPressed: _pickAttachment,
+                            icon: const Icon(
+                              Icons.add_photo_alternate_outlined,
+                            ),
+                          )
+                        : null,
+                  ),
+                  if (_images.isNotEmpty)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final name in _images)
+                          _Attachment(
+                            key: ValueKey(name),
+                            editor: widget,
+                            name: name,
+                            remove: () => setState(() => _images.remove(name)),
+                          ),
+                      ],
+                    ),
+                  SectionLabel(
+                    text: 'PDF / Word 文档',
+                    trailing: widget.store.images.supported
+                        ? IconButton(
+                            tooltip: '添加文档',
+                            onPressed: () => _pickAttachment(document: true),
+                            icon: const Icon(Icons.attach_file_rounded),
+                          )
+                        : null,
+                  ),
+                  for (final (i, name) in _documents.indexed)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.description_outlined),
+                      title: Text(
+                        '文档 ${i + 1} · ${name.split('.').last.toUpperCase()}',
+                      ),
+                      subtitle: const Text('只读预览文档'),
+                      onTap: () async {
+                        final opened = await widget.store.images.openDocument(
+                          name,
+                        );
+                        if (!opened && context.mounted && _current) {
+                          _message(context, '文档已失效或当前设备无法预览');
+                        }
+                      },
+                      trailing: IconButton(
+                        tooltip: '移除文档',
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => setState(() => _documents.removeAt(i)),
+                      ),
+                    ),
+                  Text(
+                    widget.store.images.supported
+                        ? '附件每份限 20 MB，副本保存在本机私有目录。删除最后一条引用后，副本会自动清理。'
+                        : '请在 Android 或 iOS 端添加图片和文档。',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    '桌面组件可能显示待办标题，不会显示备注、课程、子任务和附件。',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),

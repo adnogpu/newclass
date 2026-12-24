@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show HandshakeException;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -103,6 +104,21 @@ MockClient _client() {
 }
 
 void main() {
+  test('证书握手失败时提供安全连接说明', () async {
+    final api = ElectricityApi(
+      client: MockClient((_) async => throw const HandshakeException()),
+    );
+    await expectLater(
+      api.findRoom('1234'),
+      throwsA(
+        isA<ElectricityNetworkException>().having(
+          (e) => e.message,
+          'message',
+          contains('安全连接'),
+        ),
+      ),
+    );
+  });
   test('resolves 2620 through the building/floor fast path', () async {
     final api = ElectricityApi(client: _client(), baseUrl: _base);
     final room = await api.findRoom('2620');

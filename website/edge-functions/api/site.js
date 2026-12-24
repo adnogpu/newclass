@@ -20,6 +20,8 @@ function validate(body) {
   if (schema !== 1 || !validRelease(android, 'newclass.apk') ||
       (ios !== null && !validRelease(ios, 'newclass-unsigned.ipa')) ||
       !text(content.intro) || !text(content.featureTitle) ||
+      (content.sponsors !== undefined && (!Array.isArray(content.sponsors) || content.sponsors.length > 500 ||
+        !content.sponsors.every(name => text(name) && [...name].length <= 40))) ||
       !Array.isArray(content.features) || !content.features.length || content.features.length > 12 ||
       !content.features.every(f => ['cal', 'week', 'book', 'school', 'tune', 'clock'].includes(f.icon) && text(f.title) && text(f.text)) ||
       !Array.isArray(content.faq) || !content.faq.length || content.faq.length > 24 ||

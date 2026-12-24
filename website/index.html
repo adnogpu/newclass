@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#fffbf1">
   <title>newclass · 南京理工大学泰州科技学院校园助手</title>
-  <meta name="description" content="为南京理工大学泰州科技学院同学开发的校园助手。同步教务课表，查空教室、记作业、看宿舍电量。免费下载 newclass。">
+  <meta name="description" content="为南京理工大学泰州科技学院同学开发的校园助手。手机和 Windows PC 版可查考试安排、按学年查看上学期和下学期课表。同步教务课表，查空教室、记作业、看宿舍电量。免费下载 newclass。">
   <link rel="canonical" href="https://newclass.afsmc.cn/">
   <link rel="icon" href="icon.png">
-  <link rel="stylesheet" href="site.css?v=6">
-  <script src="site.js?v=6" defer></script>
+  <link rel="stylesheet" href="site.css?v=8">
+  <script src="site.js?v=8" defer></script>
 </head>
 <body id="top">
 <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
@@ -26,7 +26,7 @@
 </svg>
 <header><div class="wrap bar">
   <a class="logo" href="#top"><img src="icon.png" alt="" width="44" height="44">newclass</a>
-  <nav aria-label="主导航"><a href="#features">功能介绍</a><a href="#release">更新日志</a><a href="#faq">常见问题</a></nav>
+  <nav aria-label="主导航"><a href="#features">功能介绍</a><a href="#release">更新日志</a><a href="#faq">常见问题</a><a href="#sponsors">赞助支持</a></nav>
   <a class="github" href="https://github.com/adnogpu/newclass"><svg><use href="#git"/></svg> GitHub <span>↗</span></a>
 </div></header>
 <main>
@@ -35,6 +35,20 @@
       <p class="school"><svg><use href="#school"/></svg>南京理工大学泰州科技学院</p>
       <h1>下一节课，<br><em>去哪儿上<svg viewBox="0 0 320 25" preserveAspectRatio="none" aria-hidden="true"><path d="M5 19Q128 -1 313 10M55 22Q170 10 278 17"/></svg></em>？</h1>
       <p class="intro">用 newclass 同步教务课表，抬眼就能看到上课时间和教室。查空教室、记作业、看宿舍电量，也都在这里。</p>
+      <div class="study-update">
+        <strong>手机和电脑都能查考试安排了</strong>
+        <p>课表也能按学年查询，选好学年就能切换上学期和下学期。</p>
+        <p>查到的考试会显示在周课表和今日安排里。应用每日自动检查本学期考试安排。系统限制后台运行或教务登录会话失效时，检查可能延迟或跳过。</p>
+      </div>
+      <section id="windows-download" hidden aria-labelledby="windows-title">
+        <h3 id="windows-title"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg> PC 版 <span>Windows 10/11 x64</span> <span id="windows-version"></span></h3>
+        <div class="windows-links">
+          <a href="https://github.com/adnogpu/newclass/releases/download/windows-stable/NewClass-Setup-x64.exe">下载 PC 安装包 EXE ↗</a>
+          <a href="https://github.com/adnogpu/newclass/releases/download/windows-stable/NewClass-Windows-x64.zip">下载便携版 ZIP ↗</a>
+        </div>
+        <p>安装包和 ZIP 内的程序均未签名，Windows 可能提示发布者未知。</p>
+        <p class="windows-counts">累计下载 <b id="windows-total"></b> · 当前版本 <b id="windows-current"></b></p>
+      </section>
       <div class="actions"><a class="button primary" href="https://v4.gh-proxy.org/https://github.com/adnogpu/newclass/releases/download/latest/newclass.apk"><svg><use href="#android"/></svg>下载 Android 版</a><button type="button" class="button scan"><svg><use href="#qr"/></svg>扫码下载</button></div>
       <p class="meta">Android 8.0 及以上 <span>·</span> <b id="apk-version">免费使用</b> <span>·</span> <a href="https://github.com/adnogpu/newclass/releases/download/latest/newclass.apk">备用下载 ↗</a></p>
       <section class="ios" hidden aria-labelledby="ios-title">
@@ -100,6 +114,29 @@
       <details><summary>个人设置码会备份哪些数据？</summary><p>可迁移主题、主页布局和作息等偏好。默认不含账号密码，主动勾选后需另设口令加密。课表不会备份，换机后请重新登录同步。</p></details>
     </section>
   </div>
+  <section class="wrap sponsors" id="sponsors" aria-labelledby="sponsor-title">
+    <div class="sponsor-card">
+      <h2 id="sponsor-title">支持 NewClass</h2>
+      <p>如果 NewClass 让你的校园生活方便了一点，欢迎请开发者 adnogpu 喝杯奶茶。赞助完全自愿，不影响任何功能的使用。</p>
+      <div class="sponsor-payment">
+        <a href="sponsor-wechat.png" aria-label="查看微信赞助码原图"><img src="sponsor-wechat.png" width="224" height="224" loading="lazy" alt="NewClass 微信赞助码"></a>
+        <div>
+          <h3>微信扫码赞助</h3>
+          <p>也可以保存图片，在微信「扫一扫」里从相册选择。</p>
+          <a class="save-code" href="sponsor-wechat.png" download="NewClass-微信赞助码.png"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>保存赞助码</a>
+        </div>
+      </div>
+    </div>
+    <div class="sponsor-thanks">
+      <h2 id="sponsor-names">赞助名单</h2>
+      <p>感谢每一位支持 NewClass 的同学，也谢谢选择匿名的你。</p>
+      <ul id="sponsor-list" aria-labelledby="sponsor-names"></ul>
+      <div class="sponsor-note">
+        <img src="cat.webp" alt="" width="74" height="74" loading="lazy">
+        <p>想在这里留下昵称，可以在付款备注中写「同意公开昵称」并附上昵称。名单由作者手动更新，只展示昵称。</p>
+      </div>
+    </div>
+  </section>
 </main>
 <footer><div class="wrap"><div><a class="logo" href="#top"><img src="icon.png" alt="" width="34" height="34">newclass</a><p>独立开发的校园助手，与学校官方无隶属关系。</p></div><div class="filing"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">豫ICP备2024094986号</a><a href="https://beian.mps.gov.cn/#/query/webSearch?code=41108102000754" target="_blank" rel="noopener noreferrer">豫公网安备41108102000754号</a></div></div></footer>
 <dialog aria-labelledby="qr-title"><form method="dialog"><button aria-label="关闭">×</button></form><h2 id="qr-title">扫码下载 newclass</h2><img src="download.png" alt="安卓版安装包下载二维码" width="234" height="234"><p>用安卓手机浏览器扫码下载 APK</p></dialog>

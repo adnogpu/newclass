@@ -37,7 +37,10 @@ def content(data):
     require(isinstance(features, list) and 1 <= len(features) <= 12, 'Invalid features')
     require(isinstance(faq, list) and 1 <= len(faq) <= 24, 'Invalid FAQ')
     require(all(item['icon'] in ICONS for item in features), 'Unknown feature icon')
+    sponsors = data.get('sponsors', [])
+    require(isinstance(sponsors, list) and len(sponsors) <= 500, 'Invalid sponsor list')
     return {
+        'sponsors': [text(name, 40) for name in sponsors],
         'intro': text(data['intro'], 240),
         'featureTitle': text(data['featureTitle'], 60),
         'features': [{'icon': item['icon'], 'title': text(item['title'], 60),

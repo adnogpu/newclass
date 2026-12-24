@@ -33,14 +33,11 @@ class AmbiguousRoomException extends ElectricityException {
 }
 
 class ElectricityApi {
-  ElectricityApi({
-    http.Client? client,
-    String? baseUrl,
-    Duration? timeout,
-  }) : _client = client ?? createElectricityHttpClient(_host),
-       _ownsClient = client == null,
-       baseUrl = baseUrl ?? ElectricityApi.defaultBaseUrl,
-       timeout = timeout ?? const Duration(seconds: 30);
+  ElectricityApi({http.Client? client, String? baseUrl, Duration? timeout})
+    : _client = client ?? createElectricityHttpClient(_host),
+      _ownsClient = client == null,
+      baseUrl = baseUrl ?? ElectricityApi.defaultBaseUrl,
+      timeout = timeout ?? const Duration(seconds: 30);
 
   static const defaultBaseUrl =
       'https://ykt.tzu.edu.cn:5005/epay/wxpage/wanxiao';
@@ -79,8 +76,7 @@ class ElectricityApi {
       builds = builds
           .where(
             (build) =>
-                _idOf(build) == filter ||
-                _nameOf(build).contains(filter),
+                _idOf(build) == filter || _nameOf(build).contains(filter),
           )
           .toList(growable: false);
       if (builds.isEmpty) {
@@ -178,48 +174,46 @@ class ElectricityApi {
       rethrow;
     } on TimeoutException {
       throw const ElectricityNetworkException('连接超时，请稍后重试');
-    } catch (_) {
+    } catch (error) {
+      if (isHandshakeError(error)) {
+        throw const ElectricityNetworkException('无法验证电费服务的安全连接，请检查证书或稍后重试');
+      }
       throw const ElectricityNetworkException('网络连接失败，请稍后重试');
     }
   }
 
-  Future<List<Map<String, dynamic>>> systems() => _post(
-    '/getelesys.json',
-    jsonBody: true,
-  );
+  Future<List<Map<String, dynamic>>> systems() =>
+      _post('/getelesys.json', jsonBody: true);
 
   Future<List<Map<String, dynamic>>> areas(String sysid) =>
       _post('/getarea.json', form: {'sysid': sysid});
 
-  Future<List<Map<String, dynamic>>> districts(
-    String sysid,
-    String areaid,
-  ) => _post('/getdistrict.json', form: {
-    'sysid': sysid,
-    'areaid': areaid,
-  });
+  Future<List<Map<String, dynamic>>> districts(String sysid, String areaid) =>
+      _post('/getdistrict.json', form: {'sysid': sysid, 'areaid': areaid});
 
   Future<List<Map<String, dynamic>>> builds({
     required String sysid,
     required String areaid,
     required String districtid,
-  }) => _post('/getbuild.json', form: {
-    'sysid': sysid,
-    'areaid': areaid,
-    'districtid': districtid,
-  });
+  }) => _post(
+    '/getbuild.json',
+    form: {'sysid': sysid, 'areaid': areaid, 'districtid': districtid},
+  );
 
   Future<List<Map<String, dynamic>>> floors({
     required String sysid,
     required String areaid,
     required String districtid,
     required String buildid,
-  }) => _post('/getfloor.json', form: {
-    'sysid': sysid,
-    'areaid': areaid,
-    'districtid': districtid,
-    'buildid': buildid,
-  });
+  }) => _post(
+    '/getfloor.json',
+    form: {
+      'sysid': sysid,
+      'areaid': areaid,
+      'districtid': districtid,
+      'buildid': buildid,
+    },
+  );
 
   Future<List<Map<String, dynamic>>> rooms({
     required String sysid,
@@ -227,13 +221,16 @@ class ElectricityApi {
     required String districtid,
     required String buildid,
     required String floorid,
-  }) => _post('/getroom.json', form: {
-    'sysid': sysid,
-    'areaid': areaid,
-    'districtid': districtid,
-    'buildid': buildid,
-    'floorid': floorid,
-  });
+  }) => _post(
+    '/getroom.json',
+    form: {
+      'sysid': sysid,
+      'areaid': areaid,
+      'districtid': districtid,
+      'buildid': buildid,
+      'floorid': floorid,
+    },
+  );
 
   Future<_Scope> _resolveScope() async {
     final systems = await this.systems();
@@ -255,11 +252,7 @@ class ElectricityApi {
       throw const ElectricityApiException('没有可用的缴费区域');
     }
     final district = _pick(districts, '住宿区') ?? districts.first;
-    return _Scope(
-      sysid: sysid,
-      areaid: areaid,
-      districtid: _idOf(district),
-    );
+    return _Scope(sysid: sysid, areaid: areaid, districtid: _idOf(district));
   }
 
   Future<List<RoomRef>> _collect({
@@ -341,7 +334,10 @@ class ElectricityApi {
       rethrow;
     } on TimeoutException {
       throw const ElectricityNetworkException('连接超时，请稍后重试');
-    } catch (_) {
+    } catch (error) {
+      if (isHandshakeError(error)) {
+        throw const ElectricityNetworkException('无法验证电费服务的安全连接，请检查证书或稍后重试');
+      }
       throw const ElectricityNetworkException('网络连接失败，请稍后重试');
     }
   }

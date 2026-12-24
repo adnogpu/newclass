@@ -83,8 +83,11 @@ class _LoginApi extends _FakeScheduleApi {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('iOS foreground daily sync', () {
-    final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
+  group('foreground cookie-only daily sync', () {
+    final platforms = TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.windows,
+    });
     final morning = DateTime.utc(2026, 12, 1, 22); // 06:00 Beijing time
     const cookies = '{"jwgl.nustti.edu.cn":{"session":"sample"}}';
     final timetable = http.Response.bytes(
@@ -151,7 +154,7 @@ void main() {
       expect(store.schedule?.courses.single.name, '示例课程');
       expect(await store.readScheduleCookies(), contains('refreshed'));
       expect(store.scheduleAutoSyncAttempt, morning);
-    }, variant: ios);
+    }, variant: platforms);
 
     testWidgets(
       'expired cookies never trigger captcha login and attempts are throttled',
@@ -177,7 +180,7 @@ void main() {
         );
         expect(requests, hasLength(2));
       },
-      variant: ios,
+      variant: platforms,
     );
 
     testWidgets('discards the old response after a switch', (tester) async {
@@ -192,7 +195,7 @@ void main() {
       expect(store.schedule, isNull);
       expect(await store.readScheduleCookies(), isNull);
       expect(store.scheduleAutoSyncAttempt, isNull);
-    }, variant: ios);
+    }, variant: platforms);
   });
 
   test('silent sync skips an OCR result with a missing operator', () async {

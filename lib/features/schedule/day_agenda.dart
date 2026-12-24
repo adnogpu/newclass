@@ -194,8 +194,11 @@ class _DayAgenda extends StatelessWidget {
       valueListenable: homeLayout,
       builder: (context, layout, _) {
         final hidden = layout.hidden;
+        final exams = TimetableExams.today(context, now);
+        final desktop = DesktopController.maybeOf(context) != null;
         final items = layout.visible
-            .skip(_weatherInHeader(layout) ? 1 : 0)
+            .skip(!desktop && _weatherInHeader(layout) ? 1 : 0)
+            .where((m) => !desktop || m != HomeModule.pickup)
             .where(
               (m) =>
                   !(a == null &&
@@ -212,6 +215,8 @@ class _DayAgenda extends StatelessWidget {
           ),
           child: _HomeColumns(
             children: [
+              if (!exams.isEmpty && !hidden.contains(HomeModule.agenda))
+                TodayExams(exams: exams),
               for (final module in items)
                 Padding(
                   key: ValueKey('home-${module.name}'),
@@ -242,7 +247,7 @@ class _DayAgenda extends StatelessWidget {
                     ),
                   },
                 ),
-              if (layout.visible.isEmpty)
+              if (items.isEmpty)
                 FilledButton.tonalIcon(
                   onPressed: () => Navigator.push(
                     context,

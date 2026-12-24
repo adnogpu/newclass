@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../desktop/desktop_controller.dart';
+
 enum HomeModule {
   weather('校园天气', Icons.wb_cloudy_outlined),
   timer('课程倒计时', Icons.timer_outlined),
@@ -93,6 +95,13 @@ class _HomeLayoutPageState extends State<HomeLayoutPage> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final order = draft.order
+        .where(
+          (m) =>
+              m != HomeModule.pickup ||
+              DesktopController.maybeOf(context) == null,
+        )
+        .toList();
     return Scaffold(
       appBar: AppBar(
         title: const Text('今日主页'),
@@ -125,11 +134,15 @@ class _HomeLayoutPageState extends State<HomeLayoutPage> {
                   ],
                 ),
               ),
-              itemCount: draft.order.length,
-              onReorderItem: (from, to) =>
-                  setState(() => draft = draft.move(from, to)),
+              itemCount: order.length,
+              onReorderItem: (from, to) => setState(
+                () => draft = draft.move(
+                  draft.order.indexOf(order[from]),
+                  draft.order.indexOf(order[to]),
+                ),
+              ),
               itemBuilder: (context, i) {
-                final m = draft.order[i];
+                final m = order[i];
                 final enabled = !draft.hidden.contains(m);
                 return Card(
                   key: ValueKey('layout-${m.name}'),

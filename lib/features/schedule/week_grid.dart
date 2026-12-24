@@ -1,7 +1,48 @@
 part of 'schedule_screen.dart';
 
+class MiniWeekGrid extends StatelessWidget {
+  const MiniWeekGrid({super.key, required this.now, required this.week});
+  final DateTime now;
+  final int week;
+  @override
+  Widget build(BuildContext context) {
+    final data = context.watch<SettingsStore>();
+    final schedule = data.schedule;
+    final desktop = DesktopController.maybeOf(context)!;
+    final term = schedule?.semester ?? AcademicTerm.current(now);
+    final exams = TimetableExams.watch(context, term);
+    if (schedule == null &&
+        !(exams?.exams.any((e) => e.start != null) ?? false)) {
+      return Center(
+        child: TextButton(
+          onPressed: desktop.toggleMini,
+          child: const Text('返回主窗口同步课表'),
+        ),
+      );
+    }
+    return _WeekGrid(
+      week: week,
+      readOnly: true,
+      start: SemesterCalendar.startOfWeek(
+        data.semesterStart ?? SemesterCalendar.defaultStart(term),
+        week,
+      ),
+      selectedDate: null,
+      slots: schedule == null || schedule.slots.isEmpty
+          ? ScheduleSlot.fallback
+          : schedule.slots,
+      courses: schedule?.coursesFor(week: week) ?? const [],
+      now: now,
+      onOpen: (course) => desktop.openCourse(course, week),
+    );
+  }
+}
+
 class _WeekGrid extends StatefulWidget {
   const _WeekGrid({
+    this.readOnly = false,
+    super.key,
+    this.selectedCourse,
     required this.start,
     required this.week,
     required this.selectedDate,
@@ -10,7 +51,9 @@ class _WeekGrid extends StatefulWidget {
     required this.onOpen,
     required this.now,
   });
+  final Course? selectedCourse;
   final int week;
+  final bool readOnly;
   final DateTime? selectedDate;
   final DateTime start;
   final List<ScheduleSlot> slots;
@@ -31,6 +74,24 @@ class _WeekGridState extends State<_WeekGrid> {
   Timer? _autoScroll;
   Offset? _holdOrigin;
 
+  final _selectedKey = GlobalKey();
+  bool _cancelled = false;
+  bool _dragging = false;
+
+  void revealCourse(Course course) {
+    final target = _selectedKey.currentContext;
+    if (target != null && widget.selectedCourse == course) {
+      Scrollable.ensureVisible(target, alignment: .45);
+    }
+  }
+
+  bool cancelDrag() {
+    if (!_dragging) return false;
+    _cancelled = true;
+    _endDrag();
+    return true;
+  }
+
   void _endDrag() {
     _holdOrigin = null;
     _autoScroll?.cancel();
@@ -40,6 +101,7 @@ class _WeekGridState extends State<_WeekGrid> {
   void _track(Offset pointer, (int, int)? Function(Offset) cell) {
     // The drag target also receives a move at the initial hold position.
     // Wait for intentional movement before highlighting or scrolling edges.
+    if (_cancelled) return;
     if (_holdOrigin case final origin?) {
       if ((pointer - origin).distance <= 12) return;
       _holdOrigin = null;
@@ -195,9 +257,20 @@ class _WeekGridState extends State<_WeekGrid> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final slots = widget.slots;
-    final preferences = context.watch<SettingsStore>().schedulePreferences;
+    final store = context.watch<SettingsStore>();
+    final preferences = store.schedulePreferences;
+    final exams = TimetableExams(
+      TimetableExams.watch(
+        context,
+        store.schedule?.semester ?? AcademicTerm.current(widget.now),
+      ),
+      widget.start,
+    );
     final selected = widget.selectedDate;
-    final count = preferences.weekends || (selected?.weekday ?? 0) > 5 ? 7 : 5;
+    final count =
+        preferences.weekends || exams.hasWeekend || (selected?.weekday ?? 0) > 5
+        ? 7
+        : 5;
     final today =
         DateUtils.isSameDay(SemesterCalendar.mondayOf(widget.now), widget.start)
         ? widget.now.weekday - 1
@@ -219,31 +292,50 @@ class _WeekGridState extends State<_WeekGrid> {
       1.0,
       MediaQuery.textScalerOf(context).scale(12) / 12,
     );
-    final axis = 40.0 * scale.clamp(1.0, 1.7);
+    final desktop = DesktopController.maybeOf(context) != null;
+    final axis = (desktop ? 60.0 : 40.0) * scale.clamp(1.0, 1.7);
     final dark = colors.brightness == Brightness.dark;
-    final highlight = colors.primary.withValues(alpha: dark ? .13 : .075);
+    final highlight = colors.primary.withValues(
+      alpha: desktop
+          ? (dark ? .085 : .04)
+          : dark
+          ? .13
+          : .075,
+    );
     final line = dark
         ? colors.outlineVariant.withValues(alpha: .55)
         : const Color(0xFFE8EEF6);
     return Container(
-      margin: EdgeInsets.fromLTRB(
-        11,
-        4,
-        11,
-        10 + MediaQuery.paddingOf(context).bottom,
-      ),
+      margin: desktop
+          ? EdgeInsets.fromLTRB(
+              MediaQuery.sizeOf(context).width < 900 ? 12 : 24,
+              0,
+              18,
+              20,
+            )
+          : EdgeInsets.fromLTRB(
+              11,
+              4,
+              11,
+              10 + MediaQuery.paddingOf(context).bottom,
+            ),
       padding: const EdgeInsets.only(top: 5, right: 3, bottom: 7),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(desktop ? 16 : 24),
         color: colors.surfaceContainerLowest,
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x0D203864),
-            blurRadius: 18,
-            offset: Offset(0, 4),
-          ),
-        ],
+        border: desktop
+            ? Border.all(color: colors.outlineVariant.withValues(alpha: .7))
+            : null,
+        boxShadow: desktop
+            ? null
+            : const [
+                BoxShadow(
+                  color: Color(0x0D203864),
+                  blurRadius: 18,
+                  offset: Offset(0, 4),
+                ),
+              ],
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -252,10 +344,16 @@ class _WeekGridState extends State<_WeekGrid> {
             (compact ? 32.0 : 58.0) * scale,
             constraints.maxHeight * .5,
           );
+          final examHeight = exams.isEmpty
+              ? 0.0
+              : math.min(
+                  58 * scale,
+                  (constraints.maxHeight - headerHeight) * .55,
+                );
           final viewport = constraints.maxWidth - axis;
           final rows = ScheduleRows(
             slots,
-            viewport: constraints.maxHeight - headerHeight,
+            viewport: constraints.maxHeight - headerHeight - examHeight,
             scale: scale,
             courses: byDay.expand((day) => day),
             detailCount: (course) => details(course).length,
@@ -308,6 +406,57 @@ class _WeekGridState extends State<_WeekGrid> {
           Widget header(int i) {
             final active = i == focus || i == today;
             final day = widget.start.add(Duration(days: i));
+            if (desktop) {
+              return Container(
+                width: widths[i],
+                height: headerHeight,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: i == focus ? highlight : null,
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(10),
+                  ),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '周${_days[i]}',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: active
+                              ? colors.primary
+                              : colors.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        alignment: Alignment.center,
+                        width: 30 * scale,
+                        height: 30 * scale,
+                        decoration: BoxDecoration(
+                          color: i == today ? colors.primary : null,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Text(
+                          '${day.day}',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: i == today
+                                ? colors.onPrimary
+                                : colors.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
             return Container(
               width: widths[i],
               height: headerHeight,
@@ -407,7 +556,7 @@ class _WeekGridState extends State<_WeekGrid> {
                       Text(
                         time.trim(),
                         style: TextStyle(
-                          fontSize: 10,
+                          fontSize: desktop ? 11.5 : 10,
                           height: 1.25,
                           color: colors.onSurfaceVariant,
                         ),
@@ -426,6 +575,34 @@ class _WeekGridState extends State<_WeekGrid> {
             return day > 0 && index != null ? (day, index) : null;
           }
 
+          void add(int i, Offset local) {
+            if (widget.readOnly) return;
+            final index = rows.rowAt(local.dy);
+            if (index != null) {
+              openScheduleEditor(
+                context,
+                week: widget.week,
+                day: i + 1,
+                slot: slots[index],
+              );
+            }
+          }
+
+          final minute = widget.now.hour * 60 + widget.now.minute;
+          double? timeY;
+          if (desktop && today >= 0 && today < count) {
+            for (final (i, slot) in slots.indexed) {
+              final span = lessonTime(slot.timeRange);
+              if (span != null && span.start <= minute && minute < span.end) {
+                timeY =
+                    rows.tops[i] +
+                    (rows.bottoms[i] - rows.tops[i]) *
+                        (minute - span.start) /
+                        (span.end - span.start);
+                break;
+              }
+            }
+          }
           final cells = Stack(
             children: [
               for (var i = 0; i < count; i++)
@@ -436,19 +613,11 @@ class _WeekGridState extends State<_WeekGrid> {
                   width: widths[i],
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onLongPressStart: (details) {
-                      final index = rows.rowAt(details.localPosition.dy);
-                      if (index == null) return;
-                      final start =
-                          context.read<SettingsStore>().semesterStart ??
-                          widget.start;
-                      openScheduleEditor(
-                        context,
-                        week: SemesterCalendar.weekForDate(widget.start, start),
-                        day: i + 1,
-                        slot: slots[index],
-                      );
-                    },
+                    onLongPressStart: (details) =>
+                        add(i, details.localPosition),
+                    onDoubleTapDown: desktop
+                        ? (details) => add(i, details.localPosition)
+                        : null,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         color: i == focus ? highlight : null,
@@ -473,22 +642,51 @@ class _WeekGridState extends State<_WeekGrid> {
                   Positioned(
                     left:
                         starts[i] +
+                        (desktop ? 2 : 0) +
                         scheduleCourseLeft(
                           day: 1,
                           dayWidth: widths[i],
                           column: item.column,
                           columns: item.columns,
                         ),
-                    top: rows.tops[item.start] + 3,
-                    width: widths[i] / item.columns - 4,
-                    height: rows.bottoms[item.end] - rows.tops[item.start] - 6,
+                    top: rows.tops[item.start] + (desktop ? 5 : 3),
+                    width: widths[i] / item.columns - (desktop ? 8 : 4),
+                    height:
+                        rows.bottoms[item.end] -
+                        rows.tops[item.start] -
+                        (desktop ? 10 : 6),
                     child: _CourseBlock(
+                      readOnly: widget.readOnly,
+                      key: item.course == widget.selectedCourse
+                          ? _selectedKey
+                          : null,
+                      week: widget.week,
+                      onFinish: () {
+                        _dragging = false;
+                        _endDrag();
+                      },
                       course: item.course,
                       details: details(item.course),
-                      onHold: (origin) => _holdOrigin = origin,
+                      onHold: (origin) {
+                        _cancelled = false;
+                        _dragging = true;
+                        _holdOrigin = origin;
+                      },
                       onTap: () => widget.onOpen(item.course),
                     ),
                   ),
+              if (timeY != null)
+                Positioned(
+                  left: starts[today],
+                  width: widths[today],
+                  top: timeY,
+                  child: IgnorePointer(
+                    child: ColoredBox(
+                      color: colors.primary,
+                      child: const SizedBox(height: 2),
+                    ),
+                  ),
+                ),
               if (_hover case (final day, final index)
                   when day <= count && index < slots.length)
                 Positioned(
@@ -510,6 +708,7 @@ class _WeekGridState extends State<_WeekGrid> {
           );
 
           final days = Scrollbar(
+            thumbVisibility: desktop && starts.last > viewport ? true : null,
             controller: _daysScroll,
             child: SingleChildScrollView(
               key: const ValueKey('week-days'),
@@ -525,6 +724,7 @@ class _WeekGridState extends State<_WeekGrid> {
                   onMove: (d) => _track(d.offset, cell),
                   onLeave: (_) => _endDrag(),
                   onAcceptWithDetails: (d) {
+                    if (_cancelled) return;
                     final held = _holdOrigin != null;
                     _endDrag();
                     if (held) {
@@ -544,19 +744,51 @@ class _WeekGridState extends State<_WeekGrid> {
           return Column(
             children: [
               SizedBox(
-                height: headerHeight,
+                height: headerHeight + examHeight,
                 child: Row(
                   children: [
                     SizedBox(
                       width: axis,
-                      child: Center(
-                        child: Text(
-                          '${widget.start.month}月',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: colors.onSurfaceVariant,
+                      child: Column(
+                        children: [
+                          SizedBox(
+                            height: headerHeight,
+                            child: Center(
+                              child: Text(
+                                '${widget.start.month}月',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
+                          if (!exams.isEmpty)
+                            SizedBox(
+                              height: examHeight,
+                              child: Tooltip(
+                                message:
+                                    '本周 ${exams.all.length} 场考试 · 上次查询 ${exams.stamp}',
+                                child: InkWell(
+                                  onTap: () => exams.open(context),
+                                  child: Center(
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        '考试\n${exams.all.length} 场',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: colors.error,
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                     Expanded(
@@ -566,7 +798,19 @@ class _WeekGridState extends State<_WeekGrid> {
                         scrollDirection: Axis.horizontal,
                         physics: const NeverScrollableScrollPhysics(),
                         child: Row(
-                          children: [for (var i = 0; i < count; i++) header(i)],
+                          children: [
+                            for (var i = 0; i < count; i++)
+                              SizedBox(
+                                width: widths[i],
+                                child: Column(
+                                  children: [
+                                    header(i),
+                                    if (!exams.isEmpty)
+                                      exams.cell(context, i + 1, examHeight),
+                                  ],
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                     ),
@@ -616,7 +860,7 @@ class _WeekGridState extends State<_WeekGrid> {
                                 entry.value,
                                 style: TextStyle(
                                   fontSize: 11,
-                                  letterSpacing: 4,
+                                  letterSpacing: desktop ? 1 : 4,
                                   color: colors.onSurfaceVariant,
                                 ),
                               ),
@@ -637,15 +881,64 @@ class _WeekGridState extends State<_WeekGrid> {
 
 class _CourseBlock extends StatelessWidget {
   const _CourseBlock({
+    required this.readOnly,
+    super.key,
+    required this.week,
+    required this.onFinish,
     required this.course,
     required this.onTap,
     required this.onHold,
     required this.details,
   });
+  final int week;
+  final VoidCallback onFinish;
+  final bool readOnly;
   final ValueChanged<Offset> onHold;
   final List<String> details;
   final Course course;
   final VoidCallback onTap;
+
+  Future<void> _rightClick(BuildContext context, Offset position) async {
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        overlay.globalToLocal(position) & Size.zero,
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        if (course.room.isNotEmpty)
+          const PopupMenuItem(value: 'copy', child: Text('复制教室')),
+        const PopupMenuItem(value: 'task', child: Text('添加作业')),
+        if (course.makeupFrom == null)
+          const PopupMenuItem(value: 'move', child: Text('单次调课')),
+      ],
+    );
+    if (!context.mounted || choice == null) return;
+    final store = context.read<SettingsStore>();
+    if (store.schedule?.courses.contains(course) != true) return;
+    switch (choice) {
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: course.room));
+      case 'task':
+        await openCourseTask(context, course);
+      case 'move':
+        final series = store.edits.series(
+          store.originalSchedule,
+        )[course.editId];
+        if (series != null) {
+          await openScheduleEditor(
+            context,
+            week: week,
+            day: course.day,
+            course: course,
+            series: series,
+            once: true,
+          );
+        }
+    }
+  }
 
   static final _fourHan = RegExp(r'^[\u3400-\u9fff]{4}$');
   static final _roomNumber = RegExp(r'([a-zA-Z]*\d+[a-zA-Z0-9-]*)室?$');
@@ -669,9 +962,24 @@ class _CourseBlock extends StatelessWidget {
   Widget build(BuildContext context) {
     final tone = _courseColors(context, course);
     final prefs = context.watch<SettingsStore>().schedulePreferences;
+    final desktop = DesktopController.maybeOf(context) != null;
+    final accent = scheduleCourseAccent(
+      course,
+      dark: Theme.of(context).brightness == Brightness.dark,
+    );
+    final surface = Theme.of(context).colorScheme.surfaceContainerLowest;
     final block = Material(
-      color: tone.paper.withValues(alpha: prefs.opacity),
-      borderRadius: BorderRadius.circular(12),
+      color: (desktop ? Color.lerp(tone.paper, surface, .32)! : tone.paper)
+          .withValues(alpha: prefs.opacity),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(desktop ? 9 : 12),
+        side: key == null
+            ? BorderSide.none
+            : BorderSide(
+                color: Theme.of(context).colorScheme.primary,
+                width: 2,
+              ),
+      ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
@@ -679,6 +987,73 @@ class _CourseBlock extends StatelessWidget {
           builder: (context, bounds) {
             final scaler = MediaQuery.textScalerOf(context);
             final name = '${course.flag == 'P' ? '调 · ' : ''}${course.name}';
+            if (desktop) {
+              final compact = bounds.maxWidth < 86;
+              final titleSize = compact ? 13.0 : 14.0;
+              final inset = bounds.maxWidth < 102 ? 6.0 : 10.0;
+              final captionHeight = scaler.scale(12) * 1.35;
+              final available = bounds.maxHeight - 16;
+              final shown =
+                  ((available - scaler.scale(titleSize) * 1.3) / captionHeight)
+                      .floor()
+                      .clamp(0, details.length);
+              final maxLines =
+                  ((available - shown * captionHeight) /
+                          (scaler.scale(titleSize) * 1.3))
+                      .floor()
+                      .clamp(1, 4);
+              return Stack(
+                children: [
+                  Positioned(
+                    top: 9,
+                    left: 0,
+                    bottom: 9,
+                    width: 3,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: accent,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                  ),
+                  Positioned.fill(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(inset + 2, 8, inset, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              name,
+                              maxLines: maxLines,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: tone.ink,
+                                height: 1.3,
+                                fontWeight: FontWeight.w700,
+                                fontSize: titleSize,
+                              ),
+                            ),
+                          ),
+                          for (final detail in details.take(shown))
+                            Text(
+                              detail,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                height: 1.35,
+                                color: tone.ink.withValues(alpha: .88),
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            }
             final inset = bounds.maxWidth < 58 || name.length > 6 ? 4.0 : 7.0;
             final available = bounds.maxWidth - inset * 2;
             final titleHeight =
@@ -774,6 +1149,45 @@ class _CourseBlock extends StatelessWidget {
         ),
       ),
     );
+    if (readOnly) return block;
+    final feedback = Transform.translate(
+      offset: const Offset(-54, -60),
+      child: Material(
+        color: tone.paper,
+        elevation: 5,
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          width: 108,
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Text(
+              course.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: tone.ink, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (DesktopController.maybeOf(context) != null) {
+      return GestureDetector(
+        onSecondaryTapUp: (d) => _rightClick(context, d.globalPosition),
+        child: Draggable<Course>(
+          data: course,
+          maxSimultaneousDrags: 1,
+          allowedButtonsFilter: (buttons) => buttons == kPrimaryButton,
+          dragAnchorStrategy: (d, c, p) {
+            onHold(p);
+            return Offset.zero;
+          },
+          feedback: feedback,
+          onDragEnd: (_) => onFinish(),
+          childWhenDragging: Opacity(opacity: .35, child: block),
+          child: block,
+        ),
+      );
+    }
     return LongPressDraggable<Course>(
       data: course,
       maxSimultaneousDrags: 1,
@@ -783,26 +1197,8 @@ class _CourseBlock extends StatelessWidget {
         onHold(position);
         return Offset.zero;
       },
-      feedback: Transform.translate(
-        offset: const Offset(-54, -60),
-        child: Material(
-          color: tone.paper,
-          elevation: 5,
-          borderRadius: BorderRadius.circular(12),
-          child: SizedBox(
-            width: 108,
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Text(
-                course.name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: tone.ink, fontWeight: FontWeight.bold),
-              ),
-            ),
-          ),
-        ),
-      ),
+      feedback: feedback,
+      onDragEnd: (_) => onFinish(),
       childWhenDragging: Opacity(opacity: .35, child: block),
       child: block,
     );

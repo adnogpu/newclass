@@ -9,6 +9,8 @@ import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
+import '../../data/academic_service.dart';
+import '../../data/exam_refresh.dart';
 import '../../data/electricity_api.dart';
 import '../../data/electricity_service.dart';
 import '../../data/schedule_api.dart';
@@ -50,7 +52,16 @@ Future<void> _refreshWidgets({bool electricityOnly = false}) async {
   );
   try {
     await store.load();
-    await runBackgroundRefresh(store, electricityOnly: electricityOnly);
+    final academic = electricityOnly ? null : AcademicService(store: store);
+    try {
+      await runBackgroundRefresh(
+        store,
+        electricityOnly: electricityOnly,
+        academic: academic,
+      );
+    } finally {
+      academic?.dispose();
+    }
   } finally {
     store.dispose();
     await weather;
@@ -85,6 +96,7 @@ Future<void> runBackgroundRefresh(
   SettingsStore store, {
   DateTime Function() clock = DateTime.now,
   ScheduleApi Function() scheduleApi = ScheduleApi.new,
+  AcademicService? academic,
   ElectricityApi Function() electricityApi = ElectricityApi.new,
   bool electricityOnly = false,
 }) async {
@@ -92,6 +104,20 @@ Future<void> runBackgroundRefresh(
   if (!electricityOnly) {
     await _refreshScheduleIfDue(store, journal, scheduleApi, clock);
   }
+  // Reuse a freshly renewed session, and overlap the independent electricity
+  // request so a short iOS background slot can cover both services.
+  await Future.wait([
+    if (!electricityOnly && academic != null)
+      refreshDailyExams(academic, clock: clock),
+    _refreshElectricity(store, journal, electricityApi),
+  ]);
+}
+
+Future<void> _refreshElectricity(
+  SettingsStore store,
+  RefreshJournal journal,
+  ElectricityApi Function() electricityApi,
+) async {
   if (!store.hasValidRoom) {
     await journal.record(schedule: false, outcome: RefreshOutcome.unconfigured);
     return;
@@ -100,17 +126,18 @@ Future<void> runBackgroundRefresh(
   ElectricityApi? api;
   try {
     api = electricityApi();
-    final balance = await ElectricityService(
-      api: api,
-      store: store,
-      widgets: _WorkerWidgets(store.widgets?.enabled == true),
-    ).refreshWorker(
-      () => journal.record(
-        schedule: false,
-        outcome: RefreshOutcome.started,
-        attemptedAt: attempt,
-      ),
-    );
+    final balance =
+        await ElectricityService(
+          api: api,
+          store: store,
+          widgets: _WorkerWidgets(store.widgets?.enabled == true),
+        ).refreshWorker(
+          () => journal.record(
+            schedule: false,
+            outcome: RefreshOutcome.started,
+            attemptedAt: attempt,
+          ),
+        );
     await journal.record(
       schedule: false,
       outcome: RefreshOutcome.success,
@@ -210,7 +237,8 @@ Future<void> _refreshScheduleIfDue(
     );
   } catch (error) {
     // Only an expired cookie benefits from foreground reauthentication.
-    if (lease != null && attempt != null &&
+    if (lease != null &&
+        attempt != null &&
         error is! ScheduleSessionExpiredException) {
       await store.markScheduleAutoSyncAttempt(attempt, lease: lease);
     }

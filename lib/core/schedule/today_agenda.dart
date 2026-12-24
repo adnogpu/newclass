@@ -53,6 +53,7 @@ class TodayAgenda {
     required this.tomorrowWeek,
     required this.tomorrow,
     required this.nextClassDate,
+    required this.nextClass,
   });
 
   final int? week;
@@ -61,6 +62,7 @@ class TodayAgenda {
   final int? tomorrowWeek;
   final List<AgendaLesson> tomorrow;
   final DateTime? nextClassDate;
+  final AgendaLesson? nextClass;
 
   bool get finished =>
       today.isNotEmpty &&
@@ -144,6 +146,9 @@ class TodayAgenda {
       today: lessons(week, now.weekday, minute: now.hour * 60 + now.minute),
       tomorrowWeek: tomorrowWeek,
       tomorrow: lessons(tomorrowWeek, now.weekday % 7 + 1),
+      nextClass: next == null
+          ? null
+          : lessons(weekAt(next), next % 7 + 1).firstOrNull,
       nextClassDate: next == null
           ? null
           : DateTime(first.year, first.month, first.day + next),

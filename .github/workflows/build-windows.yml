@@ -1,0 +1,91 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [windows]
+    # Publishing requires a separate lightweight tag on the current windows commit.
+    tags: ['windows-release-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/windows' || (github.event_name == 'push' && github.ref == format('refs/tags/windows-release-{0}', github.sha) && !github.event.deleted)
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: Check Windows toolchain and set independent build number
+        run: |
+          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+          $vs = & "$installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.CMake.Project -property installationPath
+          if (!$vs -or $env:RUNNER_ARCH -ne 'X64') { throw 'Flutter requires an x64 runner with MSVC and CMake' }
+          # flutter_secure_storage_windows includes atlstr.h. Check the actual default toolset.
+          function Test-DefaultAtl {
+            $version = (Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt" -Raw).Trim()
+            $atl = "$vs\VC\Tools\MSVC\$version\atlmfc"
+            return (Test-Path "$atl\include\atlstr.h") -and (Test-Path "$atl\lib\x64\atls.lib")
+          }
+          if (!(Test-DefaultAtl)) {
+            $options = "modify --installPath `"$vs`" --add Microsoft.VisualStudio.Component.VC.ATL --quiet --norestart --noUpdateInstaller"
+            $setup = Start-Process "$installer\setup.exe" -ArgumentList $options -Wait -PassThru
+            if ($setup.ExitCode -notin 0,3010 -or !(Test-DefaultAtl)) { throw "ATL installation failed ($($setup.ExitCode))" }
+          }
+          $code = 41 + [int]$env:GITHUB_RUN_NUMBER
+          if ($code -gt 65534) { throw 'Windows version limit reached' }
+          "WINDOWS_CODE=$code" >> $env:GITHUB_ENV
+      - run: flutter config --enable-windows-desktop
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub --concurrency=3 --dart-define=NEWCLASS_USAGE=true
+      - run: python -I -X utf8 -m unittest discover -s tool/windows -p test_release.py
+      - run: node --test tool/test_windows_site.mjs
+      - name: Build x64
+        run: flutter build windows --release --no-pub --build-number=$env:WINDOWS_CODE --dart-define=NEWCLASS_USAGE=${{ vars.NEWCLASS_USAGE == 'true' }}
+      - name: Verify installer, rollback and portable archive
+        run: python -I -X utf8 tool/windows/package.py build/windows-dist --build-number $env:WINDOWS_CODE
+      - name: Test the updater against the produced installer offline
+        env:
+          NEWCLASS_WINDOWS_DIST: build/windows-dist
+        run: flutter test --no-pub test/windows_update_test.dart
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NewClass-Windows-x64-${{ github.run_number }}
+          path: build/windows-dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    if: github.repository == 'adnogpu/newclass' && github.event_name == 'push' && github.ref == format('refs/tags/windows-release-{0}', github.sha)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: newclass-windows-stable
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: NewClass-Windows-x64-${{ github.run_number }}
+          path: build/windows-dist
+      - name: Publish windows-stable and preserve download totals
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -X utf8 tool/windows/release.py build/windows-dist

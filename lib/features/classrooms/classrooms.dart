@@ -12,6 +12,7 @@ import '../../core/ui/app_ui.dart';
 import '../../data/idle_classroom.dart';
 import '../../data/idle_classroom_api.dart';
 import '../../data/schedule_api.dart';
+import '../../desktop/desktop_controller.dart';
 import '../schedule/captcha_sheet.dart';
 
 part 'results.dart';
@@ -26,15 +27,23 @@ class ClassroomsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = context.watch<SettingsStore>();
     final owner = sha256.convert(utf8.encode(store.account)).toString();
+    final content = _Classrooms(
+      key: ValueKey((store, owner, store.revision)),
+      page: this,
+      store: store,
+      favoritesKey: 'classrooms.favorites.$owner',
+    );
     return Scaffold(
       appBar: AppBar(title: const Text('空教室')),
       body: SafeArea(
-        child: _Classrooms(
-          key: ValueKey((store, owner, store.revision)),
-          page: this,
-          store: store,
-          favoritesKey: 'classrooms.favorites.$owner',
-        ),
+        child: DesktopController.maybeOf(context) != null
+            ? Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 960),
+                  child: content,
+                ),
+              )
+            : content,
       ),
     );
   }

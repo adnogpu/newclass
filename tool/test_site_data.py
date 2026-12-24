@@ -73,6 +73,16 @@ class WebsiteTests(unittest.TestCase):
         self.assertTrue(data['content']['faq'])
         self.assertTrue(data['content']['features'])
 
+    def test_sponsor_names_are_optional_and_bounded(self):
+        data = self.snapshot()['content']
+        data.pop('sponsors')
+        self.assertEqual(site.content(data)['sponsors'], [])
+        data['sponsors'] = [' 测试昵称 ', 'A' * 40]
+        self.assertEqual(site.content(data)['sponsors'], ['测试昵称', 'A' * 40])
+        for invalid in [None, 'name', ['  '], [3], ['a' * 41], ['a'] * 501]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                site.content({**data, 'sponsors': invalid})
+
     def test_downloads_match_the_published_asset_ids(self):
         ledger = {'schema': 1, 'assets': {}}
         for number, (tag, asset) in enumerate([
@@ -175,6 +185,13 @@ assert.equal((await call()).status, 503);
 globalThis.fetch = async () => new Response(JSON.stringify({...data, ios: null}));
 assert.equal((await call()).status, 200);
 
+for (const [sponsors, status] of [[null, 503], [[42], 503], [[' '], 503], [['a'.repeat(41)], 503],
+                                  [Array(501).fill('a'), 503], [undefined, 200], [[], 200], [['小明'], 200]]) {
+  saved = undefined;
+  globalThis.fetch = async () => Response.json({...data, content: {...data.content, sponsors}});
+  assert.equal((await call()).status, status);
+}
+
 const nodes = new Map();
 function node() {
   return { children: [], addEventListener() {}, setAttribute() {},
@@ -186,7 +203,7 @@ function node() {
 function find(key) { if (!nodes.has(key)) nodes.set(key, node()); return nodes.get(key); }
 const document = {querySelectorAll: () => [], querySelector: find, createElement: node, createElementNS: node};
 const page = readFileSync('site.js', 'utf8');
-const context = {document, fetch: async () => ({ok: false})};
+const context = {document, AbortController, location: {hash: ''}, fetch: async () => ({ok: false})};
 const html = readFileSync('index.html', 'utf8');
 assert.match(html, /id="download-stats" hidden/);
 const stats = find('#download-stats');
@@ -213,6 +230,14 @@ for (const invalid of [undefined, null, {}, {android: downloads.android},
   assert.equal(find('#apk-version').textContent, `v${data.android.versionName}`);
   assert.equal(find('.ios-links').children.length, 2);
 }
+for (const interacted of [false, true]) {
+  let scrolled = false;
+  const window = {addEventListener(type, fn) { if (interacted && type === 'wheel') fn(); }};
+  find('#sponsors').scrollIntoView = () => { scrolled = true; };
+  await runInNewContext(page, {...context, window, location: {hash: '#sponsors'},
+    fetch: async () => ({ok: true, json: async () => data})});
+  assert.equal(scrolled, !interacted);
+}
 data.content.intro = '<script>example</script>';
 data.ios.assets.push({name: 'https://example.org/other.ipa'});
 context.applySite(data);
@@ -220,6 +245,13 @@ assert.equal(find('.intro').textContent, data.content.intro);
 assert.equal(find('.ios-links').children.length, 2);
 assert.equal(find('#extended-note').hidden, false);
 assert.equal(find('.ios-links').children[1].href, 'https://github.com/adnogpu/newclass/releases/download/ios-unsigned/newclass-extended-unsigned.ipa');
+data.content.sponsors = ['校园猫', '<b>text</b>'];
+context.applySite(data);
+context.applySite(data);
+assert.deepEqual(find('#sponsor-list').children.map(item => item.textContent), data.content.sponsors);
+delete data.content.sponsors;
+context.applySite(data);
+assert.equal(find('#sponsor-list').children.length, 0);
 data.ios.assets.length = 1;
 context.applySite(data);
 assert.equal(find('.ios-links').children.length, 1);

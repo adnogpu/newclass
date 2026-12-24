@@ -34,6 +34,8 @@ class ScheduleService {
   static const maxCaptchaAttempts = 3;
   final _daily = <int, _DailyRun>{};
   Future<ScheduleData?>? _silent;
+  int? _expiredRevision;
+  bool get needsVerification => _expiredRevision == store.revision;
 
   Future<void> begin() async {
     if (ScheduleWindow.paused(clock())) throw const SchedulePausedException();
@@ -96,7 +98,7 @@ class ScheduleService {
   }
 
   /// Refreshes the timetable at most once every 24 hours without any UI.
-  /// iOS only reuses saved cookies. Android can also log in through OCR.
+  /// iOS and Windows only reuse saved cookies. Android can also log in through OCR.
   Future<bool> maybeDailySilentSync({DateTime? now}) {
     final current = now ?? clock();
     if (!store.isConfigured || ScheduleWindow.paused(current)) {
@@ -121,7 +123,9 @@ class ScheduleService {
         dailyAt: current,
       );
       if (lease == null || store.passwordRejected) return false;
-      final cookiesOnly = defaultTargetPlatform == TargetPlatform.iOS;
+      final cookiesOnly =
+          defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.windows;
       final raw = await store.readScheduleCookies();
       if (revision != store.revision) return false;
       if (cookiesOnly && (raw == null || raw.trim().isEmpty)) return false;
@@ -146,7 +150,12 @@ class ScheduleService {
       if (data == null && !cookiesOnly && revision == store.revision) {
         data = await _silentLoginAndFetch(api, lease);
       }
-      if (data == null) throw const ScheduleSessionExpiredException();
+      if (data == null) {
+        if (cookiesOnly && store.revision == revision) {
+          _expiredRevision = revision;
+        }
+        throw const ScheduleSessionExpiredException();
+      }
       await _save(data, api, lease);
       return true;
     } on SchedulePausedException {
@@ -280,6 +289,7 @@ class ScheduleService {
       cookies: api.exportCookiesJson(),
       publisher: widgets,
     );
+    _expiredRevision = null;
     if (!identical(store.originalSchedule, data)) {
       throw const ScheduleException('已有更新课表，已保留当前课表');
     }

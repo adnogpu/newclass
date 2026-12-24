@@ -60,10 +60,13 @@ async function parseReport(request, now) {
   const length = request.headers.get('content-length');
   if (length !== null && !/^\d+$/.test(length)) return empty(400);
   if (Number(length) > MAX_BODY) return empty(413);
-  if (!request.body) return empty(400);
+  // EdgeOne Makers shadows request.body with the parsed JSON object. Read
+  // the Fetch stream directly to enforce byte limits and reject duplicate keys.
+  const body = Reflect.get(Request.prototype, 'body', request);
+  if (!body) return empty(400);
 
   const bytes = new Uint8Array(MAX_BODY);
-  const reader = request.body.getReader();
+  const reader = body.getReader();
   let used = 0;
   try {
     while (true) {
@@ -88,7 +91,10 @@ async function parseReport(request, now) {
       !data || Array.isArray(data) || Object.keys(data).sort().join(',') !== 'day,id,seconds' ||
       typeof data.id !== 'string' || !/^[0-9a-f]{32}$/.test(data.id) ||
       !Number.isInteger(data.seconds) || data.seconds < 0 || data.seconds > 86400 ||
-      ![0, 1, 2].some(i => data.day === beijingDay(now, i))) return empty(400);
+      ![0, 1, 2].some(i => data.day === beijingDay(now, i))) {
+    // A non-recordable {} probe can verify that the deployed runtime read JSON.
+    return empty(400, { 'X-Usage-Error': 'invalid-fields' });
+  }
   return data;
 }
 

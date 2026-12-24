@@ -8,6 +8,7 @@ import '../../core/ui/app_ui.dart';
 import '../../core/storage/settings_store.dart';
 import '../../data/electricity_api.dart';
 import '../../data/electricity_service.dart';
+import '../../desktop/desktop_controller.dart';
 import 'widgets/electricity_history_card.dart';
 import 'widgets/electricity_summary_card.dart';
 
@@ -29,6 +30,9 @@ class _ElectricityScreenState extends State<ElectricityScreen>
     with WidgetsBindingObserver {
   late final SettingsStore _store;
   late final ElectricityService _service;
+  bool _desktop = false;
+  bool _queriedOnOpen = false;
+  ValueNotifier<int>? _trayRequest;
   bool _loading = false;
   bool _refreshPending = false;
   bool _buildingChoiceDeferred = false;
@@ -44,9 +48,34 @@ class _ElectricityScreenState extends State<ElectricityScreen>
     _lastRoomNo = _store.roomNo;
     _store.addListener(_onStoreChanged);
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _queryOnOpen());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final desktop = DesktopController.maybeOf(context);
+    _desktop = desktop != null;
+    if (_trayRequest != desktop?.electricityRequest) {
+      _trayRequest?.removeListener(_queryFromTray);
+      _trayRequest = desktop?.electricityRequest;
+      _trayRequest?.addListener(_queryFromTray);
+    }
+  }
+
+  void _queryFromTray() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _refresh();
+      if (!mounted || !widget.active || _loading) return;
+      _queriedOnOpen = true;
+      _refresh();
     });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _queryOnOpen() {
+    if (!mounted || _queriedOnOpen || (_desktop && !widget.active)) return;
+    _queriedOnOpen = true;
+    _refresh();
   }
 
   @override
@@ -56,7 +85,11 @@ class _ElectricityScreenState extends State<ElectricityScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (widget.active) {
-        if (_buildingChoiceDeferred) _refresh();
+        if (_desktop) {
+          _queryOnOpen();
+        } else if (_buildingChoiceDeferred) {
+          _refresh();
+        }
       } else {
         final sheet = _buildingSheet;
         if (sheet != null && sheet.isActive) {
@@ -71,6 +104,10 @@ class _ElectricityScreenState extends State<ElectricityScreen>
     if (!mounted) return;
     if (_store.roomNo != _lastRoomNo) {
       _lastRoomNo = _store.roomNo;
+      if (_desktop) {
+        setState(() => _error = null);
+        return;
+      }
       setState(() {});
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _refresh();
@@ -80,7 +117,7 @@ class _ElectricityScreenState extends State<ElectricityScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && mounted) {
+    if (!_desktop && state == AppLifecycleState.resumed && mounted) {
       _refresh();
     }
   }
@@ -88,11 +125,16 @@ class _ElectricityScreenState extends State<ElectricityScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _trayRequest?.removeListener(_queryFromTray);
     _store.removeListener(_onStoreChanged);
     super.dispose();
   }
 
   Future<void> _refresh() async {
+    if (_desktop &&
+        (!widget.active || ModalRoute.isCurrentOf(context) == false)) {
+      return;
+    }
     if (_loading) {
       _refreshPending = true;
       return;
@@ -125,7 +167,8 @@ class _ElectricityScreenState extends State<ElectricityScreen>
 
   Future<void> _chooseBuilding(AmbiguousRoomException error) async {
     if (!mounted) return;
-    if (!widget.active) {
+    if (!widget.active ||
+        (_desktop && ModalRoute.isCurrentOf(context) == false)) {
       _buildingChoiceDeferred = true;
       return;
     }
@@ -199,7 +242,7 @@ class _ElectricityScreenState extends State<ElectricityScreen>
         DateFormat(DateUtils.isSameDay(at, now) ? 'HH:mm' : 'yyyy-MM-dd HH:mm')
             .format(at);
 
-    return Material(
+    final content = Material(
       type: widget.embedded ? MaterialType.transparency : MaterialType.canvas,
       color: widget.embedded ? null : scheme.surface,
       child: SafeArea(
@@ -280,6 +323,13 @@ class _ElectricityScreenState extends State<ElectricityScreen>
             ],
           ),
         ),
+      ),
+    );
+    if (!_desktop) return content;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 840),
+        child: content,
       ),
     );
   }

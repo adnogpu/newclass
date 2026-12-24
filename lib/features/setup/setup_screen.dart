@@ -6,6 +6,8 @@ import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
 import '../../core/ui/campus_drawing.dart';
 import '../../core/widgets/widget_data.dart';
+import '../../desktop/desktop_controller.dart';
+import '../../desktop/welcome.dart';
 import '../backup/backup.dart';
 
 class SetupScreen extends StatefulWidget {
@@ -72,9 +74,10 @@ class _SetupScreenState extends State<SetupScreen> {
     if (!_valid || _saving) return;
     setState(() => _saving = true);
     final store = context.read<SettingsStore>();
-    final widgets = context.read<WidgetPublisher>();
+    final desktop = DesktopController.maybeOf(context) != null;
+    final widgets = desktop ? null : context.read<WidgetPublisher>();
     final messenger = ScaffoldMessenger.of(context);
-    final restore = _restore;
+    final restore = desktop ? null : _restore;
     try {
       if (restore?.account != null &&
           restore!.account != _accountController.text.trim()) {
@@ -101,6 +104,7 @@ class _SetupScreenState extends State<SetupScreen> {
           messenger.showSnackBar(SnackBar(content: Text(message)));
         }
       }
+      if (widgets == null) return;
       await widgets.publishSchedule(
         schedule: store.schedule,
         semesterStart: store.semesterStart,
@@ -126,6 +130,24 @@ class _SetupScreenState extends State<SetupScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final desktop = DesktopController.maybeOf(context) != null;
+    if (desktop) {
+      return DesktopWelcome(
+        account: _accountController,
+        password: _passwordController,
+        room: _roomController,
+        roomError:
+            _roomController.text.isNotEmpty &&
+                !SettingsStore.isValidRoomNo(_roomController.text)
+            ? '请输入 3–6 位数字'
+            : null,
+        obscurePassword: _obscurePassword,
+        onTogglePassword: () =>
+            setState(() => _obscurePassword = !_obscurePassword),
+        saving: _saving,
+        onSubmit: _valid && !_saving ? _submit : null,
+      );
+    }
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final compact = MediaQuery.sizeOf(context).height < 720;
@@ -242,6 +264,7 @@ class _SetupScreenState extends State<SetupScreen> {
                                 decoration: InputDecoration(
                                   labelText: '宿舍房间号',
                                   hintText: '3–6 位数字',
+                                  helperText: desktop ? '打开宿舍电费时才会查询' : null,
                                   errorText:
                                       _roomController.text.isNotEmpty &&
                                           !SettingsStore.isValidRoomNo(
@@ -265,7 +288,7 @@ class _SetupScreenState extends State<SetupScreen> {
                         loading: _saving,
                         onPressed: _valid ? _submit : null,
                       ),
-                      if (supportsSettingsCode) ...[
+                      if (!desktop && supportsSettingsCode) ...[
                         const SizedBox(height: 8),
                         if (_restore case final restore?)
                           ListTile(

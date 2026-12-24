@@ -28,6 +28,11 @@ class AppVersion {
 
   static Future<String> label() async {
     try {
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
+        const channel = MethodChannel('newclass/desktop');
+        final version = await channel.invokeMethod<String>('version');
+        return 'NewClass ${version ?? ''} · Windows x64';
+      }
       if (isIOS) {
         final version = await iosBundle();
         final edition = version.extended ? '增强版' : '标准版';

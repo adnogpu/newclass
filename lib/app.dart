@@ -2,7 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/physics.dart';
-import 'package:flutter/services.dart' show MethodChannel;
+import 'package:flutter/services.dart' show MethodChannel, LogicalKeyboardKey;
+
+import 'desktop/desktop_controller.dart';
+import 'desktop/windows_update.dart';
+import 'desktop/desktop_motion.dart';
+import 'desktop/agenda_panel.dart';
+import 'features/search/global_search.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -15,6 +22,8 @@ import 'core/storage/settings_store.dart';
 import 'core/widgets/widget_bridge.dart';
 import 'core/widgets/widget_data.dart';
 import 'data/electricity_service.dart';
+import 'data/academic_service.dart';
+import 'data/exam_refresh.dart';
 import 'data/schedule_service.dart';
 import 'features/calendar/campus_calendar.dart';
 import 'features/tasks/tasks.dart';
@@ -34,6 +43,7 @@ import 'theme/liquid_glass.dart';
 import 'theme/liquid_navigation.dart';
 
 part 'main_shell.dart';
+part 'desktop/desktop_shell.dart';
 
 class NewClassApp extends StatefulWidget {
   const NewClassApp({
@@ -45,6 +55,8 @@ class NewClassApp extends StatefulWidget {
     this.enablePlatformServices = true,
     this.now = DateTime.now,
     this.usage,
+    this.desktop,
+    this.windowsUpdate,
   });
 
   final SettingsStore store;
@@ -53,6 +65,8 @@ class NewClassApp extends StatefulWidget {
   final WidgetPublisher widgets;
   final bool enablePlatformServices;
   final UsageTracker? usage;
+  final DesktopController? desktop;
+  final WindowsUpdate? windowsUpdate;
   final DateTime Function() now;
 
   @override
@@ -72,18 +86,35 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   StreamSubscription<Uri?>? _widgetClickSubscription;
 
   final _taskShares = TaskShareReceiver();
+  late final _academic = AcademicService(
+    store: widget.store,
+    clock: widget.now,
+  );
   Timer? _morningSync;
   int? _lastRevision;
+  bool _lastConfigured = false;
+  int? _verificationNotice;
   bool _openedFromShortcut = false;
 
   void _onIdentityChanged() {
     if (_lastRevision == widget.store.revision) return;
+    final firstSetup =
+        widget.desktop != null && !_lastConfigured && widget.store.isConfigured;
+    _lastConfigured = widget.store.isConfigured;
     _lastRevision = widget.store.revision;
+    _armMorningSync();
+    if (firstSetup) {
+      unawaited(refreshCalendar().catchError((_) {}));
+      unawaited(refreshWeatherIfNeeded().catchError((_) {}));
+    }
     unawaited(syncTasks(widget.store).catchError((_) {}));
   }
 
   void _refreshPlanner() {
-    if (!widget.enablePlatformServices) return;
+    if (!widget.enablePlatformServices ||
+        (widget.desktop != null && !widget.store.isConfigured)) {
+      return;
+    }
     _lastRevision = null;
     _onIdentityChanged();
     unawaited(refreshCalendar().catchError((_) {}));
@@ -94,15 +125,48 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _lastConfigured = widget.store.isConfigured;
+    final desktop = widget.desktop;
+    if (desktop != null) {
+      _destination.value = (main: _MainTab.week, campus: CampusTab.overview);
+      desktop.canSwitch = () =>
+          mounted &&
+          widget.store.isConfigured &&
+          !(_navigatorKey.currentState?.canPop() ?? true);
+      desktop.showWeek = () => _destination.value = (
+        main: _MainTab.week,
+        campus: _destination.value.campus,
+      );
+      desktop.bind(widget.store);
+      desktop.showSettings = () => _destination.value = (
+        main: _MainTab.settings,
+        campus: _destination.value.campus,
+      );
+      desktop.showElectricity = () => _destination.value = (
+        main: _MainTab.campus,
+        campus: CampusTab.electricity,
+      );
+      if (widget.enablePlatformServices) {
+        desktop.onMainRestored = () => _checkWindowsUpdate(automatic: true);
+      }
+      desktop.checkUpdates = () => _checkWindowsUpdate(automatic: false);
+      desktop.message = (text) {
+        final context = _navigatorKey.currentContext;
+        if (context != null) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(text)));
+        }
+      };
+    }
     if (widget.enablePlatformServices) {
       widget.store.addListener(_onIdentityChanged);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        if (_mobile) {
+        if (_mobile || desktop != null) {
           _updateUsage(
             WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
           );
-          unawaited(syncWidgetPalette());
+          if (_mobile) unawaited(syncWidgetPalette());
         }
         _refreshPlanner();
         unawaited(_initPlatform());
@@ -115,7 +179,33 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   bool get _mobile =>
       _ios || (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
 
+  void _checkWindowsUpdate({required bool automatic}) {
+    final context = _navigatorKey.currentState?.overlay?.context;
+    final updates = widget.windowsUpdate;
+    if (context == null ||
+        !context.mounted ||
+        updates == null ||
+        widget.desktop?.mini == true) {
+      return;
+    }
+    unawaited(
+      updates.check(
+        context,
+        automatic: automatic,
+        canPresent: () => mounted && widget.desktop?.mini == false,
+      ),
+    );
+  }
+
   Future<void> _initPlatform() async {
+    if (widget.desktop case final desktop?) {
+      await desktop.connect();
+      if (mounted) {
+        _refreshScheduleSilently(reload: false);
+        _checkWindowsUpdate(automatic: true);
+      }
+      return;
+    }
     if (!_mobile) return;
     _taskShares.start(_navigatorKey, widget.store);
     try {
@@ -157,23 +247,55 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     }
   }
 
+  void _armMorningSync() {
+    _morningSync?.cancel();
+    if (!widget.store.isConfigured || !widget.enablePlatformServices) return;
+    _morningSync = Timer(ScheduleWindow.untilMorning(widget.now()), () {
+      if (!mounted) return;
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        _refreshScheduleSilently();
+      } else if (widget.desktop != null) {
+        // The tray remains active without a focused Flutter window.
+        _armMorningSync();
+        unawaited(
+          refreshDailyExams(_academic, clock: widget.now, reload: true),
+        );
+      }
+    });
+  }
+
   void _refreshScheduleSilently({bool reload = true}) {
     if (!widget.enablePlatformServices ||
-        !_mobile ||
+        (!_mobile && widget.desktop == null) ||
         !widget.store.isConfigured) {
       return;
     }
-    _morningSync?.cancel();
-    _morningSync = Timer(ScheduleWindow.untilMorning(DateTime.now()), () {
-      if (mounted &&
-          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-        _refreshScheduleSilently();
-      }
-    });
+    _armMorningSync();
     unawaited(
       (reload ? widget.store.reloadCaches() : Future<void>.value())
           .then((_) => widget.scheduleService.maybeDailySilentSync())
-          .catchError((_) => false),
+          .then((saved) {
+            if (mounted &&
+                widget.desktop != null &&
+                widget.scheduleService.needsVerification &&
+                !widget.desktop!.mini &&
+                _verificationNotice != widget.store.revision) {
+              _verificationNotice = widget.store.revision;
+              widget.desktop!.message('教务会话已失效，请点击同步课表并输入验证码。当前仍显示本地课表。');
+            }
+            if (saved) _verificationNotice = null;
+            return saved;
+          })
+          .catchError((_) => false)
+          .then((_) async {
+            if (mounted && widget.store.isConfigured) {
+              await refreshDailyExams(
+                _academic,
+                clock: widget.now,
+                reload: reload,
+              );
+            }
+          }),
     );
   }
 
@@ -192,7 +314,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_mobile && widget.enablePlatformServices) {
+    if ((_mobile || widget.desktop != null) && widget.enablePlatformServices) {
       _updateUsage(state == AppLifecycleState.resumed);
     }
     if (state == AppLifecycleState.resumed) {
@@ -260,6 +382,9 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     if (_ios && widget.enablePlatformServices) {
       _launch.setMethodCallHandler(null);
     }
+    widget.desktop?.dispose();
+    widget.windowsUpdate?.dispose();
+    _academic.dispose();
     _destination.dispose();
     super.dispose();
   }
@@ -268,10 +393,19 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        if (_mobile && widget.usage != null)
+        if (widget.windowsUpdate != null)
+          ChangeNotifierProvider<WindowsUpdate>.value(
+            value: widget.windowsUpdate!,
+          ),
+        if (widget.desktop != null)
+          ChangeNotifierProvider<DesktopController>.value(
+            value: widget.desktop!,
+          ),
+        if ((_mobile || widget.desktop != null) && widget.usage != null)
           ChangeNotifierProvider<UsageTracker>.value(value: widget.usage!),
         ChangeNotifierProvider<SettingsStore>.value(value: widget.store),
         Provider<ElectricityService>.value(value: widget.electricityService),
+        ChangeNotifierProvider<AcademicService>.value(value: _academic),
         Provider<ScheduleService>.value(value: widget.scheduleService),
         Provider<WidgetPublisher>.value(value: widget.widgets),
       ],
@@ -281,8 +415,12 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
           title: 'newclass',
           debugShowCheckedModeBanner: false,
           navigatorKey: _navigatorKey,
-          theme: AppTheme.light(palette),
-          darkTheme: AppTheme.dark(palette),
+          theme: widget.desktop == null
+              ? AppTheme.light(palette)
+              : _desktopTheme(AppTheme.light(palette)),
+          darkTheme: widget.desktop == null
+              ? AppTheme.dark(palette)
+              : _desktopTheme(AppTheme.dark(palette)),
           themeMode: ThemeMode.system,
           locale: const Locale('zh', 'CN'),
           supportedLocales: const [Locale('zh', 'CN'), Locale('en')],

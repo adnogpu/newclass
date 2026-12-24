@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:newclass/app.dart';
+import 'package:newclass/features/academic/academic_page.dart';
 import 'package:newclass/core/models/course.dart';
 import 'package:newclass/core/models/schedule_data.dart';
 import 'package:newclass/core/storage/settings_store.dart';
@@ -390,7 +391,7 @@ void main() {
     expect(find.text('空教室查询'), findsOneWidget);
   });
 
-  testWidgets('schedule tools only offer editing, restore and exports', (
+  testWidgets('schedule tools offer academic queries before and after sync', (
     tester,
   ) async {
     final store = await _pumpApp(tester, configured: true);
@@ -418,7 +419,7 @@ void main() {
       }
     }
 
-    await expectTools(['添加课程或活动']);
+    await expectTools(['添加课程或活动', '考试安排', '学期课表查询']);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     final now = DateTime.now();
@@ -440,7 +441,14 @@ void main() {
     final math = store.schedule!.courses.singleWhere((c) => c.name == '数学');
     await store.saveEdits(store.edits.hide(math.editId));
     await _tap(tester, _mainTab('week'));
-    await expectTools(['添加课程或活动', '恢复隐藏', '导出第 1 周图片', '导出学期日历 (.ics)']);
+    await expectTools([
+      '添加课程或活动',
+      '考试安排',
+      '学期课表查询',
+      '恢复隐藏',
+      '导出第 1 周图片',
+      '导出学期日历 (.ics)',
+    ]);
     await _tap(tester, find.text('恢复隐藏'));
     await _tap(tester, find.text('数学'));
     expect(store.edits.hidden, isEmpty);
@@ -497,9 +505,11 @@ void main() {
       for (final (entry, page) in [
         (find.text('作业与待办'), TasksPage),
         (find.text('课程统计'), StatisticsPage),
+        (find.text('考试安排'), AcademicPage),
         (find.text('校历与倒计时'), CalendarPage),
         (find.text('空教室查询'), ClassroomsPage),
         (find.text('好友课表'), FriendsPage),
+        (find.text('学期课表查询'), AcademicPage),
         (find.text('课表变动'), ChangesPage),
         (find.text('学期回顾'), SemesterReportPage),
         (find.textContaining('课表偏好'), SchedulePreferencesPage),

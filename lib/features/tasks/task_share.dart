@@ -10,6 +10,11 @@ class TaskShareReceiver {
   bool get busy => _running;
 
   void start(GlobalKey<NavigatorState> navigator, SettingsStore settings) {
+    final context = navigator.currentContext;
+    if (context != null && DesktopController.maybeOf(context) != null) {
+      dispose();
+      return;
+    }
     _settings?.removeListener(_onSettings);
     _navigator = navigator;
     _settings = settings;

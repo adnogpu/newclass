@@ -84,13 +84,15 @@ class _MainShellState extends State<_MainShell>
     if (main == _currentTab) return;
     _motionDirection = main.index > _currentTab.index ? 1 : -1;
     _currentTab = main;
-    if (!_reduceMotion) {
+    if (!_reduceMotion && DesktopController.maybeOf(context) == null) {
       _pageMotion.animateWith(SpringSimulation(_pageSpring, 0.0, 1.0, 0.5));
     }
   }
 
   void _select(_MainTab tab) {
-    if (tab != _currentTab) unawaited(AppHaptics.tap());
+    if (tab != _currentTab && DesktopController.maybeOf(context) == null) {
+      unawaited(AppHaptics.tap());
+    }
     FocusManager.instance.primaryFocus?.unfocus();
     widget.destination.value = (
       main: tab,
@@ -105,6 +107,67 @@ class _MainShellState extends State<_MainShell>
 
   @override
   Widget build(BuildContext context) {
+    final small = context.select((DesktopController? d) => d?.mini);
+    if (small == null) return _mobileView(context);
+    final desktop = DesktopController.maybeOf(context)!;
+    // A login launch can stay in the mini view for the entire session.
+    if (!small) _mainBuilt = true;
+    if (!small && MediaQuery.sizeOf(context).width >= 500) {
+      _mainSize = MediaQuery.sizeOf(context);
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (_mainBuilt)
+          Offstage(
+            offstage: small,
+            child: TickerMode(
+              enabled: !small,
+              child: OverflowBox(
+                minWidth: small ? _mainSize.width : null,
+                maxWidth: small ? _mainSize.width : null,
+                minHeight: small ? _mainSize.height : null,
+                maxHeight: small ? _mainSize.height : null,
+                child: CallbackShortcuts(
+                  bindings: {
+                    const SingleActivator(
+                      LogicalKeyboardKey.keyK,
+                      control: true,
+                    ): () {
+                      if (!small && ModalRoute.of(context)?.isCurrent == true) {
+                        showGlobalSearch(context);
+                      }
+                    },
+                  },
+                  child: MediaQuery(
+                    data: MediaQuery.of(context).copyWith(size: _mainSize),
+                    child: DesktopReveal(
+                      value: small,
+                      vertical: true,
+                      distance: 8,
+                      child: _desktopView(context, desktop),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (small)
+          const DesktopReveal(
+            value: true,
+            onMount: true,
+            vertical: true,
+            distance: 6,
+            child: MiniSchedule(),
+          ),
+      ],
+    );
+  }
+
+  bool _mainBuilt = false;
+  Size _mainSize = const Size(1280, 800);
+
+  Widget _mobileView(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= 840;
     final extended = width >= 1100;
@@ -223,6 +286,69 @@ class _MainShellState extends State<_MainShell>
               ],
             ),
             bottomNavigationBar: wide ? null : _bottomBar(context, tab),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _desktopView(BuildContext context, DesktopController desktop) {
+    final width = desktop.mini
+        ? _mainSize.width
+        : MediaQuery.sizeOf(context).width;
+    return ValueListenableBuilder<_Destination>(
+      valueListenable: widget.destination,
+      builder: (context, destination, _) {
+        final tab = destination.main;
+        final schedule = tab == _MainTab.today || tab == _MainTab.week;
+        return Scaffold(
+          body: Row(
+            children: [
+              _DesktopSidebar(
+                current: tab,
+                select: _select,
+                expanded: width >= 1180,
+              ),
+              Expanded(
+                child: ClipRect(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      DesktopPane(
+                        active: schedule,
+                        child: ScheduleScreen(
+                          now: widget.now,
+                          showToday: _scheduleTab == _MainTab.today,
+                          active: schedule && !desktop.mini,
+                          onPower: () => _selectCampus(CampusTab.electricity),
+                        ),
+                      ),
+                      DesktopPane(
+                        active: tab == _MainTab.study,
+                        keepAlive: false,
+                        child: _limit(1200, StudyScreen(now: widget.now)),
+                      ),
+                      DesktopPane(
+                        active: tab == _MainTab.campus,
+                        keepAlive: destination.campus == CampusTab.electricity,
+                        child: _limit(
+                          1200,
+                          CampusScreen(
+                            tab: destination.campus,
+                            onSelected: _selectCampus,
+                            active: !desktop.mini && tab == _MainTab.campus,
+                          ),
+                        ),
+                      ),
+                      DesktopPane(
+                        active: tab == _MainTab.settings,
+                        child: _limit(1200, const SettingsScreen()),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         );
       },

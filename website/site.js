@@ -100,9 +100,56 @@ function applySite({ schema, content, android, ios, downloads }) {
   document.querySelector('#ipa-version').textContent = links.length ? `v${ios.versionName}` : '';
   document.querySelector('.ios').hidden = !links.length;
   renderDownloads(downloads);
+
+  const sponsors = Array.isArray(content.sponsors) ? content.sponsors : [];
+  document.querySelector('#sponsor-list').replaceChildren(...sponsors.map(name => element('li', name)));
 }
 
-fetch('/api/site', { redirect: 'error' })
+// The release notes can move the initial anchor after the browser has scrolled to it.
+const initialSponsorLink = location.hash === '#sponsors';
+const interaction = new AbortController();
+if (initialSponsorLink) {
+  for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+    window.addEventListener(type, () => interaction.abort(), { passive: true, signal: interaction.signal });
+  }
+}
+
+function restoreSponsorAnchor() {
+  if (initialSponsorLink && location.hash === '#sponsors' && !interaction.signal.aborted) {
+    document.querySelector('#sponsors').scrollIntoView({ behavior: 'instant' });
+  }
+}
+
+const windowsDownload = document.getElementById?.('windows-download');
+const windowsRequest = windowsDownload && fetch('/api/windows', { redirect: 'error' })
   .then(response => response.ok ? response.json() : null)
-  .then(data => { if (data) applySite(data); })
+  .then(data => {
+    if (!data) return;
+    const { versionName, versionCode, total, current, assets } = data;
+    const names = ['NewClass-Setup-x64.exe', 'NewClass-Windows-x64.zip'];
+    if (typeof versionName !== 'string' || !/^\d+\.\d+\.\d+$/.test(versionName) ||
+        !Number.isSafeInteger(versionCode) || versionCode <= 0 || versionCode > 65534 ||
+        !Number.isSafeInteger(current) || current < 0 || !Number.isSafeInteger(total) || total < current ||
+        !Array.isArray(assets) || assets.length !== names.length ||
+        !names.every((name, i) => assets[i]?.name === name && /^sha256:[0-9a-f]{64}$/.test(assets[i].digest) &&
+          Number.isSafeInteger(assets[i].download_count) && assets[i].download_count >= 0) ||
+        assets[0].download_count + assets[1].download_count !== current) return;
+    const format = new Intl.NumberFormat('zh-CN');
+    document.getElementById('windows-version').textContent = `v${versionName}`;
+    document.getElementById('windows-total').textContent = `${format.format(total)} 次`;
+    document.getElementById('windows-current').textContent = `${format.format(current)} 次`;
+    windowsDownload.hidden = false;
+    restoreSponsorAnchor();
+  })
+  .catch(() => { /* Leave Windows hidden until a validated release is available. */ });
+
+const siteRequest = fetch('/api/site', { redirect: 'error' })
+  .then(response => response.ok ? response.json() : null)
+  .then(data => {
+    if (!data) return;
+    applySite(data);
+    restoreSponsorAnchor();
+  })
   .catch(() => { /* Keep the bundled copy, stable Android links and QR code. */ });
+
+Promise.all([siteRequest, windowsRequest]).finally(() => interaction.abort());

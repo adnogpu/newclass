@@ -9,6 +9,7 @@ import '../../core/models/course.dart';
 import '../../core/models/schedule_data.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
+import '../../desktop/desktop_controller.dart';
 import '../schedule/cat_profile.dart';
 import 'task_images.dart';
 import 'task_model.dart';
@@ -72,6 +73,16 @@ String _courseLabel(TaskCourse link, ScheduleData? schedule) {
       : current.name;
 }
 
+Widget _taskBody(bool desktop, Widget child) {
+  if (!desktop) return child;
+  return Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 840),
+      child: child,
+    ),
+  );
+}
+
 class TasksPage extends StatelessWidget {
   const TasksPage({super.key});
 
@@ -101,12 +112,15 @@ class TasksPage extends StatelessWidget {
             ],
           ),
         ),
-        body: _TaskContent(
-          store: store,
-          builder: (items) => _TaskViews(
-            key: ValueKey(store.session),
+        body: _taskBody(
+          DesktopController.maybeOf(context) != null,
+          _TaskContent(
             store: store,
-            items: items,
+            builder: (items) => _TaskViews(
+              key: ValueKey(store.session),
+              store: store,
+              items: items,
+            ),
           ),
         ),
       ),
@@ -341,6 +355,7 @@ class _TaskRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final desktop = DesktopController.maybeOf(context) != null;
     final owner = store.session;
     final late = !item.done && item.due.isBefore(now);
     final details = [
@@ -350,8 +365,8 @@ class _TaskRow extends StatelessWidget {
       if (item.weekly) '每周',
       if (item.subtasks.isNotEmpty)
         '子任务 ${item.completedSteps}/${item.subtasks.length}',
-      if (item.images.isNotEmpty) '${item.images.length} 张图片',
-      if (item.documents.isNotEmpty) '${item.documents.length} 份文档',
+      if (!desktop && item.images.isNotEmpty) '${item.images.length} 张图片',
+      if (!desktop && item.documents.isNotEmpty) '${item.documents.length} 份文档',
     ];
     final check = Tooltip(
       message: item.done ? '重新打开' : '标记完成',

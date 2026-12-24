@@ -9,12 +9,14 @@ import 'package:provider/provider.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
 import '../../data/pickup_history.dart';
+import '../../desktop/desktop_controller.dart';
 import '../../theme/liquid_glass.dart';
 import '../../theme/liquid_navigation.dart';
 import '../classrooms/classrooms.dart';
 import '../electricity/electricity_screen.dart';
 import '../pickup/pickup_screen.dart';
 import 'campus_map.dart';
+import 'campus_places.dart';
 
 enum CampusTab {
   overview('总览'),
@@ -46,19 +48,25 @@ class CampusScreen extends StatefulWidget {
 class _CampusScreenState extends State<CampusScreen> {
   final _visited = <CampusTab>{};
   final _tabPositions = {for (final tab in CampusTab.values) tab: GlobalKey()};
-  final _historyStore = PickupHistoryStore();
+  late final _historyStore = PickupHistoryStore();
   Future<List<PickupHistoryEntry>>? _pickupHistory;
   int? _pickupRevision;
 
+  bool? _desktop;
+
   @override
-  void initState() {
-    super.initState();
-    _visitTab();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final desktop = DesktopController.maybeOf(context) != null;
+    if (_desktop == desktop) return;
+    _desktop = desktop;
+    if (!desktop) _visitTab();
   }
 
   @override
   void didUpdateWidget(covariant CampusScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_desktop == true) return;
     if (widget.tab != oldWidget.tab || (widget.active && !oldWidget.active)) {
       _visitTab();
     }
@@ -188,6 +196,53 @@ class _CampusScreenState extends State<CampusScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_desktop == true) {
+      final electricity = widget.tab == CampusTab.electricity;
+      return SafeArea(
+        child: ExcludeFocus(
+          excluding: !widget.active,
+          child: LayoutBuilder(
+            builder: (context, bounds) {
+              if (!electricity && bounds.maxWidth > 850) {
+                return _DesktopCampus(onSelected: widget.onSelected);
+              }
+              return Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 840),
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+                        child: PageHeader(
+                          title: electricity ? '宿舍电费' : '校园',
+                          actions: [
+                            if (electricity)
+                              TextButton.icon(
+                                onPressed: () =>
+                                    widget.onSelected(CampusTab.overview),
+                                icon: const Icon(Icons.arrow_back_rounded),
+                                label: const Text('返回校园'),
+                              ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: electricity
+                            ? ElectricityScreen(
+                                embedded: true,
+                                active: widget.active,
+                              )
+                            : _CampusOverview(onSelected: widget.onSelected),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+    }
     if (_isIOS) {
       final revision = context.select((SettingsStore store) => store.revision);
       // IndexedStack keeps both pages alive, including the old FutureBuilder data.
@@ -239,18 +294,255 @@ class _CampusScreenState extends State<CampusScreen> {
   }
 }
 
-class _CampusOverview extends StatelessWidget {
-  const _CampusOverview({
-    super.key,
-    required this.pickupHistory,
-    required this.onSelected,
-  });
+class _DesktopCampus extends StatelessWidget {
+  const _DesktopCampus({required this.onSelected});
 
-  final Future<List<PickupHistoryEntry>> pickupHistory;
   final ValueChanged<CampusTab> onSelected;
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final balance = context.select((SettingsStore store) => store.balance);
+    final degree = balance?.displayDegree ?? '';
+    void openMap([String room = '']) => Navigator.push<void>(
+      context,
+      MaterialPageRoute<void>(builder: (_) => CampusMapPage(room: room)),
+    );
+
+    return ListView(
+      primary: false,
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
+      children: [
+        const PageHeader(title: '校园'),
+        const SizedBox(height: 22),
+        IntrinsicHeight(
+          child: Row(
+            spacing: 20,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                flex: 3,
+                child: Card(
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      InkWell(
+                        onTap: openMap,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: Row(
+                                spacing: 12,
+                                children: [
+                                  Icon(
+                                    Icons.map_outlined,
+                                    color: colors.primary,
+                                  ),
+                                  Expanded(
+                                    child: Text(
+                                      '校园地图',
+                                      style: theme.textTheme.titleLarge,
+                                    ),
+                                  ),
+                                  Icon(
+                                    Icons.open_in_full_rounded,
+                                    size: 19,
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            AspectRatio(
+                              aspectRatio: campusMapWidth / campusMapHeight,
+                              child: Image.asset(
+                                'assets/campus_map.webp',
+                                // Only the zoomable map needs the full image on a 1x screen.
+                                cacheWidth:
+                                    MediaQuery.devicePixelRatioOf(context) <= 1
+                                    ? 720
+                                    : null,
+                                fit: BoxFit.contain,
+                                excludeFromSemantics: true,
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                              child: Text(
+                                '点击查看离线地图，滚轮缩放，拖动平移',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 10, 20, 18),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            for (final place in const [
+                              '图书馆',
+                              '一教',
+                              '明达礼堂',
+                              '南门',
+                            ])
+                              ActionChip(
+                                avatar: const Icon(
+                                  Icons.place_outlined,
+                                  size: 16,
+                                ),
+                                label: Text(place),
+                                onPressed: () => openMap(place),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: Column(
+                  spacing: 20,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: _CampusService(
+                        icon: Icons.bolt_rounded,
+                        accent: colors.primary,
+                        title: '宿舍电费',
+                        value: degree.isEmpty ? null : '$degree 度',
+                        detail: balance == null
+                            ? '查询宿舍剩余电量，查看用电历史。'
+                            : '最近查询 ${DateFormat('yyyy-MM-dd HH:mm').format(balance.fetchedAt.toLocal())}',
+                        action: '查询电量',
+                        onTap: () => onSelected(CampusTab.electricity),
+                      ),
+                    ),
+                    Expanded(
+                      child: _CampusService(
+                        icon: Icons.meeting_room_outlined,
+                        accent: colors.secondary,
+                        title: '空教室查询',
+                        detail: '选择日期和节次，按教学楼和座位数筛选自习教室。',
+                        action: '查找教室',
+                        onTap: () => Navigator.push<void>(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) => const ClassroomsPage(),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CampusService extends StatelessWidget {
+  const _CampusService({
+    required this.icon,
+    required this.accent,
+    required this.title,
+    this.value,
+    required this.detail,
+    required this.action,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final Color accent;
+  final String title, detail, action;
+  final String? value;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              IconBadge(
+                icon: icon,
+                size: 48,
+                iconSize: 26,
+                radius: 14,
+                color: accent,
+                background: accent.withValues(alpha: .11),
+              ),
+              const SizedBox(height: 16),
+              Text(title, style: theme.textTheme.titleLarge),
+              if (value case final text?) ...[
+                const SizedBox(height: 8),
+                Text(
+                  text,
+                  style: theme.textTheme.headlineSmall?.copyWith(color: accent),
+                ),
+              ],
+              const SizedBox(height: 8),
+              Text(
+                detail,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const Spacer(),
+              const SizedBox(height: 18),
+              Row(
+                spacing: 8,
+                children: [
+                  Flexible(
+                    child: Text(
+                      action,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        color: accent,
+                      ),
+                    ),
+                  ),
+                  Icon(Icons.arrow_forward_rounded, size: 18, color: accent),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CampusOverview extends StatelessWidget {
+  const _CampusOverview({
+    super.key,
+    this.pickupHistory,
+    required this.onSelected,
+  });
+
+  final Future<List<PickupHistoryEntry>>? pickupHistory;
+  final ValueChanged<CampusTab> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final desktop = DesktopController.maybeOf(context) != null;
     final balance = context.select((SettingsStore store) => store.balance);
     final degree = balance?.displayDegree ?? '';
     final theme = Theme.of(context);
@@ -269,12 +561,12 @@ class _CampusOverview extends StatelessWidget {
         Card(
           clipBehavior: Clip.antiAlias,
           child: _CampusSummary(
-            title: '剩余电量',
+            title: desktop ? '宿舍电费' : '剩余电量',
             icon: Icons.bolt_rounded,
             onTap: () => onSelected(CampusTab.electricity),
             details: [
               if (balance == null)
-                const Text('暂无电量记录')
+                Text(desktop ? '打开查询剩余电量与用电历史' : '暂无电量记录')
               else ...[
                 Text(
                   '${degree.isEmpty ? '—' : degree} 度',
@@ -316,71 +608,74 @@ class _CampusOverview extends StatelessWidget {
                     builder: (_) => const CampusMapPage(),
                   ),
                 ),
-                details: const [Text('离线查看，双指缩放')],
+                details: [Text(desktop ? '离线查看，滚轮缩放' : '离线查看，双指缩放')],
               ),
             ],
           ),
         ),
-        const SizedBox(height: 14),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.qr_code_rounded,
-                      size: 22,
-                      color: colors.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(child: Text('快递取件', style: type.titleMedium)),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                const _IdentityButtons(compact: true),
-                if (_isIOS) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    '若只打开首页，请在应用内搜索「身份码」。',
-                    style: type.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
+        if (!desktop) ...[
+          const SizedBox(height: 14),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.qr_code_rounded,
+                        size: 22,
+                        color: colors.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text('快递取件', style: type.titleMedium)),
+                    ],
                   ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 14),
-        FutureBuilder<List<PickupHistoryEntry>>(
-          future: pickupHistory,
-          builder: (context, snapshot) {
-            final latest = snapshot.data?.firstOrNull;
-            final loading = snapshot.connectionState == ConnectionState.waiting;
-            return Card(
-              clipBehavior: Clip.antiAlias,
-              child: _CampusSummary(
-                title: '外卖柜查询',
-                icon: Icons.inventory_2_outlined,
-                onTap: () => onSelected(CampusTab.pickup),
-                details: [
-                  if (latest == null)
-                    Text(loading ? '正在读取查询记录…' : '暂无查询记录')
-                  else ...[
+                  const SizedBox(height: 14),
+                  const _IdentityButtons(compact: true),
+                  if (_isIOS) ...[
+                    const SizedBox(height: 10),
                     Text(
-                      '最近查询 · ${latest.statusLabel}',
-                      style: const TextStyle(fontWeight: FontWeight.w700),
+                      '若只打开首页，请在应用内搜索「身份码」。',
+                      style: type.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
                     ),
-                    Text(format.format(latest.queriedAt.toLocal())),
                   ],
                 ],
               ),
-            );
-          },
-        ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          FutureBuilder<List<PickupHistoryEntry>>(
+            future: pickupHistory,
+            builder: (context, snapshot) {
+              final latest = snapshot.data?.firstOrNull;
+              final loading =
+                  snapshot.connectionState == ConnectionState.waiting;
+              return Card(
+                clipBehavior: Clip.antiAlias,
+                child: _CampusSummary(
+                  title: '外卖柜查询',
+                  icon: Icons.inventory_2_outlined,
+                  onTap: () => onSelected(CampusTab.pickup),
+                  details: [
+                    if (latest == null)
+                      Text(loading ? '正在读取查询记录…' : '暂无查询记录')
+                    else ...[
+                      Text(
+                        '最近查询 · ${latest.statusLabel}',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      Text(format.format(latest.queriedAt.toLocal())),
+                    ],
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
       ],
     );
   }
