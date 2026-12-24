@@ -194,6 +194,7 @@ class _DayAgenda extends StatelessWidget {
       valueListenable: homeLayout,
       builder: (context, layout, _) {
         final hidden = layout.hidden;
+        final exams = TimetableExams.today(context, now);
         final items = layout.visible
             .skip(_weatherInHeader(layout) ? 1 : 0)
             .where(
@@ -212,6 +213,8 @@ class _DayAgenda extends StatelessWidget {
           ),
           child: _HomeColumns(
             children: [
+              if (!exams.isEmpty && !hidden.contains(HomeModule.agenda))
+                TodayExams(exams: exams),
               for (final module in items)
                 Padding(
                   key: ValueKey('home-${module.name}'),

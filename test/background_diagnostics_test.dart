@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:newclass/core/background/background_diagnostics.dart';
 import 'package:newclass/core/background/background_tasks_io.dart';
 import 'package:newclass/core/models/electricity_balance.dart';
+import 'package:newclass/core/models/exam_data.dart';
+import 'package:newclass/data/academic_service.dart';
 import 'package:newclass/core/models/room_ref.dart';
 import 'package:newclass/core/models/schedule_data.dart';
 import 'package:newclass/core/storage/settings_store.dart';
@@ -49,6 +51,13 @@ class _Schedule extends ScheduleApi {
   Future<ScheduleData> fetchSchedule() => fetch();
 }
 
+class _ExamPortal extends ScheduleApi {
+  _ExamPortal(this.fetch);
+  final Future<ExamData> Function(String) fetch;
+  @override
+  Future<ExamData> fetchExams(String semester) => fetch(semester);
+}
+
 class _Power extends ElectricityApi {
   _Power(this.fetch);
   final Future<ElectricityBalance> Function() fetch;
@@ -84,6 +93,46 @@ void main() {
     );
     credentials.cookies = '{"test":{"session":"secret-cookie"}}';
   }
+
+  test('后台在课表释放会话后查考试，每个北京时间自然日一次，电量单次任务不触发', () async {
+    await configure();
+    var instant = DateTime.utc(2026, 12, 14, 21, 59);
+    final requests = <String>[];
+    final service = AcademicService(
+      store: store,
+      clock: () => instant,
+      apiFactory: () => _ExamPortal((semester) async {
+        requests.add(semester);
+        return ExamData(
+          semester: semester,
+          queriedAt: instant,
+          exams: const [],
+        );
+      }),
+    );
+    addTearDown(service.dispose);
+    Future<void> wake({bool electricityOnly = false}) => runBackgroundRefresh(
+      store,
+      clock: () => instant,
+      academic: service,
+      electricityOnly: electricityOnly,
+      scheduleApi: () => _Schedule(() async => _schedule(instant)),
+      electricityApi: () => _Power(() async => _balance(instant)),
+    );
+    await wake();
+    instant = instant.add(const Duration(minutes: 1));
+    await wake(electricityOnly: true);
+    expect(requests, isEmpty);
+    await wake();
+    expect(requests, ['2026-2027-1']);
+    expect(service.cachedExams(requests.single)?.queriedAt, instant);
+    instant = instant.add(const Duration(hours: 3));
+    await wake();
+    expect(requests, hasLength(1));
+    instant = instant.add(const Duration(hours: 21));
+    await wake();
+    expect(requests, hasLength(2));
+  });
 
   test(
     'a wake without configuration is neither a query nor a success',

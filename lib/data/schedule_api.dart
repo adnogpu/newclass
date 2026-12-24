@@ -2,8 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 
+import '../core/models/academic_term.dart';
+import '../core/models/exam_data.dart';
 import '../core/models/schedule_data.dart';
 import '../core/schedule/schedule_parser.dart';
 import '../core/schedule/sync_window.dart';
@@ -62,7 +66,8 @@ class ScheduleApi {
   ScheduleApi({
     CookieSession? session,
     DateTime Function() clock = DateTime.now,
-  }) : session = session ?? CookieSession() {
+  }) : _clock = clock,
+       session = session ?? CookieSession() {
     // A login or redirect chain can straddle the start of the night window.
     this.session.beforeSend = () {
       if (ScheduleWindow.paused(clock())) throw const SchedulePausedException();
@@ -74,6 +79,7 @@ class ScheduleApi {
   static const casService = '$jwBase/sso.jsp';
 
   final CookieSession session;
+  final DateTime Function() _clock;
 
   bool get hasCookies => session.exportCookies().isNotEmpty;
 
@@ -237,40 +243,214 @@ class ScheduleApi {
     }
   }
 
-  Future<ScheduleData> fetchSchedule() async {
-    try {
-      final response = await session.get(
-        Uri.parse('$jwBase/jsxsd/xskb/xskb_list.do'),
+  Future<ScheduleData> fetchSchedule() =>
+      _schedule(AcademicTerm.current(_clock()), automatic: true);
+
+  Future<ScheduleData> fetchTermSchedule(String semester, {int? week}) =>
+      _schedule(semester, week: week);
+
+  Future<ScheduleData> _schedule(
+    String semester, {
+    int? week,
+    bool automatic = false,
+  }) async {
+    _checkSemester(semester);
+    if (week != null && (week < 1 || week > 53)) {
+      throw const ScheduleException('周次应在 1 至 53 之间');
+    }
+    final uri = Uri.parse('$jwBase/jsxsd/xskb/xskb_list.do');
+    var page = await _queryPage(uri);
+    final selected = ScheduleParser.formValue(page, 'xnxq01id');
+    if (selected == null && page.querySelector('table#kbtable') == null) {
+      throw const ScheduleException('课表页面异常，请稍后重试');
+    }
+    // Only the original no-argument API accepts a legacy, unlabelled GET.
+    final legacy = automatic && selected == null;
+    if (week != null || (!legacy && selected != semester)) {
+      page = await _queryPage(
+        uri,
+        form: {
+          'jx0404id': '',
+          'cj0701id': '',
+          'zc': week?.toString() ?? '',
+          'xnxq01id': semester,
+          'kbjcmsid': ScheduleParser.formValue(page, 'kbjcmsid') ?? '',
+        },
       );
-      final html = _checkedBody(response);
-      if (response.statusCode == 401 || response.statusCode == 403) {
-        throw const ScheduleSessionExpiredException();
+      if (ScheduleParser.formValue(page, 'xnxq01id') != semester) {
+        throw const ScheduleException('教务返回的课表学期与查询不符');
       }
-      if (response.statusCode >= 400) {
-        throw const ScheduleException('课表请求失败');
+      final selectedWeek = ScheduleParser.formValue(page, 'zc');
+      if (week != null &&
+          selectedWeek != null &&
+          int.tryParse(selectedWeek) != week) {
+        throw const ScheduleException('教务返回的课表周次与查询不符');
       }
-      if (!html.contains('kbtable')) {
-        if (html.contains('维护')) throw const ScheduleMaintenanceException();
-        if (html.contains('lyuapServer') ||
-            RegExp(
-              r'登录(状态)?(已)?(失效|过期)|请重新登录|统一身份认证|\blogin\b',
-              caseSensitive: false,
-            ).hasMatch(html) ||
-            (session.lastUri?.path.toLowerCase().contains('login') ?? false)) {
-          throw const ScheduleSessionExpiredException();
+    }
+    try {
+      final data = ScheduleParser.parseDocument(
+        page,
+        fetchedAt: _clock(),
+        week: week,
+      );
+      if (!legacy && data.slots.isEmpty) {
+        final table = page.querySelector('table#kbtable')!;
+        if (!RegExp(r'未查询到数据|暂无课程|暂无数据|没有课程').hasMatch(table.text)) {
+          throw const ScheduleException('课表缺少节次信息，请稍后重试');
         }
-        throw const ScheduleException('课表页面异常，请稍后重试');
       }
-      return ScheduleParser.parse(html);
+      return data;
+    } on ScheduleParseException catch (error) {
+      throw ScheduleException(error.message);
+    }
+  }
+
+  Future<ExamData> fetchExams(String semester) async {
+    _checkSemester(semester);
+    final uri = Uri.parse('$jwBase/jsxsd/xsks/xsksap_list');
+    final exams = <Exam>[];
+    for (final (code, type) in const [('1', '期初'), ('2', '期中'), ('3', '期末')]) {
+      final page = await _queryPage(
+        uri,
+        referer: '$jwBase/jsxsd/xsks/xsksap_query',
+        form: {
+          'xqlbmc': type,
+          'sxxnxq': '',
+          'dqxnxq': '',
+          'ckbz': '',
+          'xnxqid': semester,
+          'xqlb': code,
+        },
+      );
+      // Some exam lists contain only the table. Check any echoed filters.
+      for (final (name, expected) in [
+        ('xnxqid', semester),
+        ('xnxq01id', semester),
+        ('xqlb', code),
+        ('xqlbmc', type),
+      ]) {
+        final actual = ScheduleParser.formValue(page, name);
+        if (actual != null && actual != expected) {
+          throw ScheduleException('教务返回的$type考试与查询条件不符');
+        }
+      }
+      exams.addAll(_readExams(page, type));
+    }
+    exams.sort((a, b) {
+      final left = a.start;
+      final right = b.start;
+      if (left == null) return right == null ? 0 : 1;
+      return right == null ? -1 : left.compareTo(right);
+    });
+    return ExamData(
+      semester: semester,
+      queriedAt: _clock().toUtc(),
+      exams: exams,
+    );
+  }
+
+  static void _checkSemester(String semester) {
+    if (!AcademicTerm.valid(semester)) throw const ScheduleException('学期格式有误');
+  }
+
+  static final _noExams = RegExp(
+    r'^(?:未查询到|未查到|没有查询到|暂无|没有|无)(?:任何|相关|符合条件的)?(?:数据|记录|考试安排|考试)[！!。.]?$',
+  );
+
+  static List<Exam> _readExams(dom.Document page, String type) {
+    final table = page.querySelector('table#dataList');
+    final error = ScheduleException('$type考试表格异常，请稍后重试');
+    if (table == null) throw error;
+    // Keep the date and time separate when the portal wraps them onto two lines.
+    for (final br in table.querySelectorAll('br')) {
+      br.replaceWith(dom.Text(' '));
+    }
+    final headers = table
+        .querySelectorAll('th')
+        .map((cell) => cell.text.replaceAll(RegExp(r'\s+'), ''))
+        .toList();
+    if (!headers.contains('课程名称') || !headers.contains('考试时间')) throw error;
+
+    final exams = <Exam>[];
+    var markedEmpty = false;
+    for (final row in table.querySelectorAll('tr')) {
+      final cells = row
+          .querySelectorAll('td')
+          .map((cell) => cell.text.replaceAll(RegExp(r'\s+'), ' ').trim())
+          .toList();
+      if (cells.isEmpty) continue;
+      if (_noExams.hasMatch(cells.join().replaceAll(RegExp(r'\s+'), ''))) {
+        if (exams.isNotEmpty) throw error;
+        markedEmpty = true;
+        continue;
+      }
+      if (markedEmpty || cells.length != headers.length) throw error;
+      final fields = Map.fromIterables(headers, cells);
+      if (fields['课程名称']!.isEmpty) throw error;
+      exams.add(
+        Exam(
+          type: type,
+          courseName: fields['课程名称']!,
+          courseCode: fields['课程编号'] ?? '',
+          teacher: fields['授课教师'] ?? '',
+          campus: fields['校区'] ?? '',
+          examCampus: fields['考场校区'] ?? '',
+          session: fields['考试场次'] ?? '',
+          examTime: fields['考试时间']!,
+          room: fields['考场'] ?? '',
+          seat: fields['座位号'] ?? '',
+          admissionNo: fields['准考证号'] ?? '',
+          note: fields['备注'] ?? '',
+        ),
+      );
+    }
+    return exams;
+  }
+
+  Future<dom.Document> _queryPage(
+    Uri uri, {
+    String? referer,
+    Map<String, String>? form,
+  }) async {
+    final http.Response response;
+    try {
+      response = form == null
+          ? await session.get(uri)
+          : await session.post(
+              uri,
+              form: form,
+              headers: {'Referer': referer ?? uri.toString()},
+            );
     } on ScheduleException {
       rethrow;
     } on TimeoutException {
       throw const ScheduleNetworkException('连接超时，请稍后重试');
-    } on ScheduleParseException catch (error) {
-      throw ScheduleException(error.message);
     } catch (_) {
       throw const ScheduleNetworkException('网络连接失败，请稍后重试');
     }
+    final html = _checkedBody(response);
+    if (response.statusCode == 401 ||
+        response.statusCode == 403 ||
+        (session.lastUri?.path.toLowerCase().contains('login') ?? false)) {
+      throw const ScheduleSessionExpiredException();
+    }
+    if (response.statusCode != 200) throw const ScheduleException('教务请求失败');
+    final page = html_parser.parse(html);
+    final table = page.querySelector('table#kbtable, table#dataList');
+    if (table == null
+        ? html.contains('维护')
+        : _maintenance.hasMatch(table.text)) {
+      throw const ScheduleMaintenanceException();
+    }
+    if (RegExp(r'登录(状态)?(已)?(失效|过期)|请重新登录').hasMatch(table?.text ?? html) ||
+        (table == null &&
+            RegExp(
+              r'lyuapServer|统一身份认证|\blogin\b',
+              caseSensitive: false,
+            ).hasMatch(html))) {
+      throw const ScheduleSessionExpiredException();
+    }
+    return page;
   }
 
   Future<String> _exchangeTicket(

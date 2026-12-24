@@ -195,9 +195,20 @@ class _WeekGridState extends State<_WeekGrid> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final slots = widget.slots;
-    final preferences = context.watch<SettingsStore>().schedulePreferences;
+    final store = context.watch<SettingsStore>();
+    final preferences = store.schedulePreferences;
+    final exams = TimetableExams(
+      TimetableExams.watch(
+        context,
+        store.schedule?.semester ?? AcademicTerm.current(widget.now),
+      ),
+      widget.start,
+    );
     final selected = widget.selectedDate;
-    final count = preferences.weekends || (selected?.weekday ?? 0) > 5 ? 7 : 5;
+    final count =
+        preferences.weekends || exams.hasWeekend || (selected?.weekday ?? 0) > 5
+        ? 7
+        : 5;
     final today =
         DateUtils.isSameDay(SemesterCalendar.mondayOf(widget.now), widget.start)
         ? widget.now.weekday - 1
@@ -252,10 +263,16 @@ class _WeekGridState extends State<_WeekGrid> {
             (compact ? 32.0 : 58.0) * scale,
             constraints.maxHeight * .5,
           );
+          final examHeight = exams.isEmpty
+              ? 0.0
+              : math.min(
+                  58 * scale,
+                  (constraints.maxHeight - headerHeight) * .55,
+                );
           final viewport = constraints.maxWidth - axis;
           final rows = ScheduleRows(
             slots,
-            viewport: constraints.maxHeight - headerHeight,
+            viewport: constraints.maxHeight - headerHeight - examHeight,
             scale: scale,
             courses: byDay.expand((day) => day),
             detailCount: (course) => details(course).length,
@@ -544,19 +561,51 @@ class _WeekGridState extends State<_WeekGrid> {
           return Column(
             children: [
               SizedBox(
-                height: headerHeight,
+                height: headerHeight + examHeight,
                 child: Row(
                   children: [
                     SizedBox(
                       width: axis,
-                      child: Center(
-                        child: Text(
-                          '${widget.start.month}月',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: colors.onSurfaceVariant,
+                      child: Column(
+                        children: [
+                          SizedBox(
+                            height: headerHeight,
+                            child: Center(
+                              child: Text(
+                                '${widget.start.month}月',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
+                          if (!exams.isEmpty)
+                            SizedBox(
+                              height: examHeight,
+                              child: Tooltip(
+                                message:
+                                    '本周 ${exams.all.length} 场考试 · 上次查询 ${exams.stamp}',
+                                child: InkWell(
+                                  onTap: () => exams.open(context),
+                                  child: Center(
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        '考试\n${exams.all.length} 场',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: colors.error,
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                     Expanded(
@@ -566,7 +615,19 @@ class _WeekGridState extends State<_WeekGrid> {
                         scrollDirection: Axis.horizontal,
                         physics: const NeverScrollableScrollPhysics(),
                         child: Row(
-                          children: [for (var i = 0; i < count; i++) header(i)],
+                          children: [
+                            for (var i = 0; i < count; i++)
+                              SizedBox(
+                                width: widths[i],
+                                child: Column(
+                                  children: [
+                                    header(i),
+                                    if (!exams.isEmpty)
+                                      exams.cell(context, i + 1, examHeight),
+                                  ],
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                     ),

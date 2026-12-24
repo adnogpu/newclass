@@ -16,8 +16,14 @@ class ScheduleParseException implements Exception {
 class ScheduleParser {
   const ScheduleParser._();
 
-  static ScheduleData parse(String html, {DateTime? fetchedAt}) {
-    final document = html_parser.parse(html);
+  static ScheduleData parse(String html, {DateTime? fetchedAt}) =>
+      parseDocument(html_parser.parse(html), fetchedAt: fetchedAt);
+
+  static ScheduleData parseDocument(
+    dom.Document document, {
+    DateTime? fetchedAt,
+    int? week,
+  }) {
     final table = document.querySelector('table#kbtable');
     if (table == null) {
       throw const ScheduleParseException('未找到课表表格');
@@ -63,10 +69,8 @@ class ScheduleParser {
         final source = cells.isEmpty
             ? row.text
             : cells.map((cell) => cell.text).join(' ');
-        final text = _collapse(source).replaceFirst(
-          RegExp(r'^备注\s*[:：]\s*'),
-          '',
-        );
+        final text = _collapse(source)
+            .replaceFirst(RegExp(r'^备注\s*[:：]\s*'), '');
         if (text.isNotEmpty) notes.add(text);
         continue;
       }
@@ -75,9 +79,8 @@ class ScheduleParser {
       final sections = sectionMatch == null
           ? const <int>[]
           : _expandIntRanges(sectionMatch.group(1)!);
-      final timeMatch = RegExp(
-        r'(\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2})',
-      ).firstMatch(headText);
+      final timeMatch = RegExp(r'(\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2})')
+          .firstMatch(headText);
       final timeRange = timeMatch?.group(1)?.replaceAll(' ', '') ?? '';
       final timeLabel = timeRange.isNotEmpty
           ? headText.split(timeRange).first.trim()
@@ -106,15 +109,18 @@ class ScheduleParser {
             if (block.trim().isEmpty) continue;
             final parsed = _parseBlock(block);
             if (parsed.name.isEmpty) continue;
+            if (week != null &&
+                parsed.weeks.isNotEmpty &&
+                !parsed.weeks.contains(week)) {
+              continue;
+            }
             courses.add(
               Course(
                 name: parsed.name,
                 teacher: parsed.teacher,
                 room: parsed.room,
                 day: day,
-                sections: parsed.sections.isEmpty
-                    ? sections
-                    : parsed.sections,
+                sections: parsed.sections.isEmpty ? sections : parsed.sections,
                 weeks: parsed.weeks,
                 rawWeeks: parsed.rawWeeks,
                 rawPeriod: parsed.rawPeriod,
@@ -129,14 +135,14 @@ class ScheduleParser {
     }
 
     return ScheduleData(
-      semester: _selectedValue(document, 'xnxq01id'),
-      timeModeId: _selectedValue(document, 'kbjcmsid'),
+      semester: formValue(document, 'xnxq01id') ?? '',
+      timeModeId: formValue(document, 'kbjcmsid') ?? '',
       weekdays: weekdays,
       slots: slots,
       courses: courses,
       notes: notes,
       fetchedAt: fetchedAt ?? DateTime.now(),
-      currentWeekHint: int.tryParse(_selectedValue(document, 'zc')),
+      currentWeekHint: week ?? int.tryParse(formValue(document, 'zc') ?? ''),
     );
   }
 
@@ -161,11 +167,8 @@ class ScheduleParser {
         }
         if (node.localName == 'br') continue;
         final isRedSelf =
-            node.localName == 'font' &&
-            node.attributes['color'] == 'red';
-        final red = isRedSelf
-            ? node
-            : node.querySelector('font[color="red"]');
+            node.localName == 'font' && node.attributes['color'] == 'red';
+        final red = isRedSelf ? node : node.querySelector('font[color="red"]');
         if (red != null && red.text.contains('P')) {
           flag = 'P';
           if (red == node) {
@@ -225,16 +228,17 @@ class ScheduleParser {
     return element == null ? '' : _collapse(element.text);
   }
 
-  static String _selectedValue(dom.Document document, String name) {
-    final select = document.querySelector('select[name="$name"]');
-    if (select == null) return '';
-    final options = select.querySelectorAll('option');
-    for (final option in options) {
-      if (option.attributes.containsKey('selected')) {
-        return option.attributes['value'] ?? '';
-      }
+  /// A missing control is distinct from an explicitly empty selection.
+  static String? formValue(dom.Document document, String name) {
+    final select = document.querySelector('select[name="$name"], select#$name');
+    if (select != null) {
+      final option =
+          select.querySelector('option[selected]') ??
+          select.querySelector('option');
+      return (option?.attributes['value'] ?? option?.text ?? '').trim();
     }
-    return options.isEmpty ? '' : (options.first.attributes['value'] ?? '');
+    final input = document.querySelector('input[name="$name"], input#$name');
+    return input == null ? null : (input.attributes['value'] ?? '').trim();
   }
 
   static List<int> _expandIntRanges(String expression) {

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/models/course.dart';
+import '../../core/models/academic_term.dart';
 import '../../core/models/schedule_data.dart';
 import '../../core/schedule/today_agenda.dart';
 import '../../core/storage/settings_store.dart';
@@ -13,6 +14,8 @@ import '../../core/ui/app_ui.dart';
 import '../../core/ui/clocktower_art.dart';
 import '../../data/captcha_ocr.dart';
 import '../../data/schedule_api.dart';
+import '../../data/academic_service.dart';
+import '../../data/exam_refresh.dart';
 import '../../data/schedule_service.dart';
 import '../../data/pickup_history.dart';
 import '../briefing/briefing.dart';
@@ -30,6 +33,7 @@ import 'schedule_sync_review.dart';
 import 'schedule_layout.dart'
     show dragScheduleCourse, ScheduleRows, scheduleCourseAccent;
 import 'schedule_tools.dart';
+import 'timetable_exams.dart';
 
 part 'week_grid.dart';
 part 'day_agenda.dart';
@@ -69,6 +73,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
   Timer? _clock;
   late DateTime _previous;
   int _week = 1;
+  int? _lastCurrent;
   DateTime? _selectedDate;
   bool _syncing = false;
   bool get _showToday => widget.showToday;
@@ -82,7 +87,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
     _store = context.read<SettingsStore>();
     _scheduleService = context.read<ScheduleService>();
     _previous = widget.now();
-    _week = _store.currentWeek(_previous);
+    _week = _displayWeek(_previous);
     _lastStart = _store.semesterStart;
     _lastSchedule = _store.schedule;
     _store.addListener(_onStoreChanged);
@@ -113,8 +118,8 @@ class _ScheduleScreenState extends State<ScheduleScreen>
     _scheduleTick(now);
     if (_showToday || !DateUtils.isSameDay(_previous, now)) {
       setState(() {
-        if (_week == _store.currentWeek(_previous)) {
-          _week = _store.currentWeek(now);
+        if (_week == _displayWeek(_previous)) {
+          _week = _displayWeek(now);
         }
       });
     }
@@ -133,14 +138,14 @@ class _ScheduleScreenState extends State<ScheduleScreen>
         _lastSchedule != null &&
         _lastSchedule!.semester == _store.schedule?.semester &&
         _lastStart == _store.semesterStart &&
-        _week <= _store.maxWeek &&
-        _week != _store.currentWeek(_previous);
+        _week <= _maxWeek &&
+        _week != _displayWeek(_previous);
     setState(() {
       _lastStart = _store.semesterStart;
       _lastSchedule = _store.schedule;
       _previous = widget.now();
       if (!keepSelection) {
-        _week = _store.currentWeek(_previous);
+        _week = _displayWeek(_previous);
         if (_selectedDate != null &&
             SemesterCalendar.mondayOf(_selectedDate!) !=
                 _weekStart(_previous)) {
@@ -158,6 +163,28 @@ class _ScheduleScreenState extends State<ScheduleScreen>
     super.dispose();
   }
 
+  String get _term =>
+      _store.schedule?.semester ?? AcademicTerm.current(widget.now());
+  DateTime? get _displayStart {
+    if (_store.schedule != null) return _store.semesterStart;
+    final data = context.read<AcademicService?>()?.cachedExams(_term);
+    if (data == null || !data.exams.any((exam) => exam.start != null)) {
+      return null;
+    }
+    return _store.semesterStart ?? SemesterCalendar.defaultStart(_term);
+  }
+
+  int get _maxWeek => TimetableExams.maxWeek(
+    _store,
+    context.read<AcademicService?>()?.cachedExams(_term),
+  );
+
+  int _displayWeek(DateTime now) {
+    final start = _displayStart;
+    if (start == null) return 1;
+    return SemesterCalendar.weekForDate(now, start).clamp(1, _maxWeek);
+  }
+
   List<ScheduleSlot> get _slots {
     final slots = _store.schedule?.slots ?? const <ScheduleSlot>[];
     return slots.isEmpty ? ScheduleSlot.fallback : slots;
@@ -167,8 +194,8 @@ class _ScheduleScreenState extends State<ScheduleScreen>
       _store.schedule?.coursesFor(week: _week) ?? const <Course>[];
 
   DateTime _weekStart(DateTime now) {
-    final start = _store.semesterStart;
-    if (_store.schedule == null || start == null) {
+    final start = _displayStart;
+    if (start == null) {
       final monday = SemesterCalendar.mondayOf(now);
       return monday.add(Duration(days: (_week - 1) * 7));
     }
@@ -252,6 +279,13 @@ class _ScheduleScreenState extends State<ScheduleScreen>
           await _scheduleService.end();
         } catch (_) {}
       }
+      if (mounted && succeeded && _store.revision == revision) {
+        // First login creates the session. Start only after releasing the timetable lease.
+        final academic = context.read<AcademicService?>();
+        if (academic != null) {
+          unawaited(refreshDailyExams(academic, clock: widget.now));
+        }
+      }
       if (mounted) setState(() => _syncing = false);
     }
   }
@@ -263,7 +297,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
   }
 
   void _shiftWeek(int delta) {
-    final max = _store.maxWeek;
+    final max = _maxWeek;
     final next = (_week + delta).clamp(1, max);
     if (next != _week) {
       setState(() {
@@ -280,38 +314,31 @@ class _ScheduleScreenState extends State<ScheduleScreen>
       sheetAnimationStyle: _sheetMotion(context),
       builder: (_) => _WeekPicker(
         week: _week,
-        currentWeek: () => _store.currentWeek(widget.now()),
-        count: _store.maxWeek,
+        currentWeek: () => _displayWeek(widget.now()),
+        count: _maxWeek,
+        term: _term,
       ),
     );
     if (mounted && selected != null) {
       setState(() {
-        _week = selected.clamp(1, _store.maxWeek);
+        _week = selected.clamp(1, _maxWeek);
         _selectedDate = null;
       });
     }
   }
 
   Future<void> _pickDate() async {
-    final start = _store.semesterStart;
+    final start = _displayStart;
     if (start == null) return;
     final now = widget.now();
     final monday = _weekStart(now);
     final initial =
         _selectedDate ??
         (SemesterCalendar.mondayOf(now) == monday ? now : monday);
-    final date = await pickScheduleDate(
-      context,
-      start,
-      _store.maxWeek,
-      initial,
-    );
-    if (mounted && date != null && start == _store.semesterStart) {
+    final date = await pickScheduleDate(context, start, _maxWeek, initial);
+    if (mounted && date != null && start == _displayStart) {
       setState(() {
-        _week = SemesterCalendar.weekForDate(
-          date,
-          start,
-        ).clamp(1, _store.maxWeek);
+        _week = SemesterCalendar.weekForDate(date, start).clamp(1, _maxWeek);
         _selectedDate = date;
       });
     }
@@ -387,8 +414,18 @@ class _ScheduleScreenState extends State<ScheduleScreen>
   @override
   Widget build(BuildContext context) {
     final now = widget.now();
-    final current = _store.currentWeek(now);
     final schedule = _store.schedule;
+    final exams = TimetableExams.watch(
+      context,
+      schedule?.semester ?? AcademicTerm.current(now),
+    );
+    final current = _displayWeek(now);
+    final limit = TimetableExams.maxWeek(_store, exams);
+    if (_week > limit || (_week == _lastCurrent && current != _lastCurrent)) {
+      _week = current;
+      _selectedDate = null;
+    }
+    _lastCurrent = current;
     final agenda = schedule == null
         ? null
         : TodayAgenda(
@@ -398,7 +435,8 @@ class _ScheduleScreenState extends State<ScheduleScreen>
             now: now,
           );
     final colors = Theme.of(context).colorScheme;
-    final hasData = schedule != null;
+    final hasData =
+        schedule != null || (exams?.exams.any((e) => e.start != null) ?? false);
     final first = _weekStart(now);
     final date = DateFormat('M月d日');
     final sync = _syncing
@@ -537,7 +575,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                               ),
                               IconButton(
                                 tooltip: '下一周',
-                                onPressed: _week < _store.maxWeek
+                                onPressed: _week < _maxWeek
                                     ? () => _shiftWeek(1)
                                     : null,
                                 icon: const Icon(Icons.chevron_right_rounded),
@@ -564,7 +602,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                 empty: agenda == null ? _emptySchedule(context) : null,
                 onOpen: _showCourse,
               ),
-              if (agenda == null)
+              if (!hasData)
                 SingleChildScrollView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: EdgeInsets.fromLTRB(

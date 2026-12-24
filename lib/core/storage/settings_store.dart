@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/electricity_balance.dart';
 import '../models/electricity_history.dart';
+import '../models/exam_data.dart';
 import '../models/room_ref.dart';
 import '../schedule/schedule_archive.dart';
 import '../schedule/schedule_changes.dart';
@@ -183,6 +184,7 @@ class SettingsStore extends ChangeNotifier {
     required bool schedule,
     required int expectedRevision,
     DateTime? dailyAt,
+    ({String semester, DateTime now})? dailyExams,
   }) {
     final number = roomNo;
     final room = ElectricityHistory.keyFor(resolvedRoom);
@@ -200,6 +202,19 @@ class SettingsStore extends ChangeNotifier {
             lastAttempt: scheduleAutoSyncAttempt,
           )) {
         return null;
+      }
+      // Decide after reload and before writing a lease. A cache hit must not
+      // block a timetable refresh, even briefly, in another engine.
+      if (dailyExams != null) {
+        final (:semester, :now) = dailyExams;
+        if (!schedule || account.isEmpty || ScheduleWindow.paused(now)) {
+          return null;
+        }
+        final cache = examCache(semester);
+        if (sameExamDay(cache.succeededAt, now) ||
+            sameExamDay(cache.attemptedAt, now)) {
+          return null;
+        }
       }
       final key = schedule ? _scheduleLease : _powerLease;
       final now = DateTime.now().millisecondsSinceEpoch;
@@ -864,6 +879,91 @@ class SettingsStore extends ChangeNotifier {
       await _credentials.saveScheduleCookies(value);
     });
   }
+
+  String _examKey(String semester) => 'cache.exams.$_accountHash.$semester';
+
+  // SharedPreferences already holds the snapshot loaded by load()/claimRefresh().
+  // Resume only needs a reload, without republishing or merging the timetable.
+  Future<void> reloadExamCache() => withCacheLock(_prefs.reload);
+
+  static bool sameExamDay(DateTime? previous, DateTime now) {
+    if (previous == null) return false;
+    const offset = Duration(hours: 8);
+    final a = previous.toUtc().add(offset);
+    final b = now.toUtc().add(offset);
+    return a.year == b.year && a.month == b.month && a.day == b.day;
+  }
+
+  ({ExamData? data, DateTime? attemptedAt, DateTime? succeededAt, String? id})
+  examCache(String semester) {
+    const empty = (data: null, attemptedAt: null, succeededAt: null, id: null);
+    if (!_current || account.isEmpty) return empty;
+    final entry = _object(_examKey(semester));
+    final attemptedAt = DateTime.tryParse('${entry['attemptedAt']}');
+    final raw = entry['data'];
+    if (raw is Map<String, dynamic>) {
+      try {
+        final data = ExamData.fromJson(raw);
+        if (data.semester == semester) {
+          return (
+            data: data,
+            attemptedAt: attemptedAt,
+            succeededAt: DateTime.tryParse('${entry['succeededAt']}'),
+            id: entry['id'] as String?,
+          );
+        }
+      } catch (_) {
+        // A damaged result must not erase the daily request marker.
+      }
+    }
+    return (data: null, attemptedAt: attemptedAt, succeededAt: null, id: null);
+  }
+
+  Future<bool> markExamAttempt(
+    RefreshLease lease,
+    String semester,
+    DateTime started,
+  ) => _write(() async {
+    if (lease.key != _scheduleLease || !_owns(lease)) return false;
+    final key = _examKey(semester);
+    return _prefs.setString(key, jsonEncode({
+      ..._object(key),
+      'attemptedAt': started.toUtc().toIso8601String(),
+    }));
+  });
+
+  // Only a verified response may replace the shared secure session. Previewing
+  // another term never passes through saveSchedule or changes its sync clock.
+  Future<bool> saveAcademicQuery(
+    RefreshLease lease, {
+    required DateTime completedAt,
+    required bool signedIn,
+    String? cookies,
+    ExamData? exams,
+  }) => _write(() async {
+    if (lease.key != _scheduleLease || !_owns(lease)) return false;
+    if (cookies != null) await _credentials.saveScheduleCookies(cookies);
+    if (signedIn && passwordRejected) await _prefs.remove(_rejectedRevision);
+    if (exams == null) return true;
+    // Admission numbers and free-form remarks stay in the live response.
+    // New model fields must be opted into this cache.
+    const fields = {
+      'type', 'courseName', 'courseCode', 'teacher', 'campus', 'examCampus',
+      'session', 'examTime', 'room', 'seat', 'start', 'end',
+    };
+    final data = exams.toJson();
+    for (final row in data['exams'] as List<Map<String, dynamic>>) {
+      row.removeWhere((key, _) => !fields.contains(key));
+    }
+    final key = _examKey(exams.semester);
+    return _prefs.setString(key, jsonEncode({
+      'attemptedAt': _object(key)['attemptedAt'],
+      // The local lease ID distinguishes even responses with equal timestamps.
+      'id': lease.token,
+      'succeededAt': completedAt.toUtc().toIso8601String(),
+      'data': data,
+    }));
+  });
 
   Future<void> _clearRoomCache({bool keepLease = false}) async {
     if (!keepLease) await _prefs.remove(_powerLease);

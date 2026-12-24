@@ -15,6 +15,8 @@ import 'core/storage/settings_store.dart';
 import 'core/widgets/widget_bridge.dart';
 import 'core/widgets/widget_data.dart';
 import 'data/electricity_service.dart';
+import 'data/academic_service.dart';
+import 'data/exam_refresh.dart';
 import 'data/schedule_service.dart';
 import 'features/calendar/campus_calendar.dart';
 import 'features/tasks/tasks.dart';
@@ -72,6 +74,10 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   StreamSubscription<Uri?>? _widgetClickSubscription;
 
   final _taskShares = TaskShareReceiver();
+  late final _academic = AcademicService(
+    store: widget.store,
+    clock: widget.now,
+  );
   Timer? _morningSync;
   int? _lastRevision;
   bool _openedFromShortcut = false;
@@ -79,6 +85,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   void _onIdentityChanged() {
     if (_lastRevision == widget.store.revision) return;
     _lastRevision = widget.store.revision;
+    _armMorningSync();
     unawaited(syncTasks(widget.store).catchError((_) {}));
   }
 
@@ -157,23 +164,37 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     }
   }
 
+  void _armMorningSync() {
+    _morningSync?.cancel();
+    if (!widget.store.isConfigured || !widget.enablePlatformServices) return;
+    _morningSync = Timer(ScheduleWindow.untilMorning(widget.now()), () {
+      if (!mounted) return;
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        _refreshScheduleSilently();
+      }
+    });
+  }
+
   void _refreshScheduleSilently({bool reload = true}) {
     if (!widget.enablePlatformServices ||
         !_mobile ||
         !widget.store.isConfigured) {
       return;
     }
-    _morningSync?.cancel();
-    _morningSync = Timer(ScheduleWindow.untilMorning(DateTime.now()), () {
-      if (mounted &&
-          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-        _refreshScheduleSilently();
-      }
-    });
+    _armMorningSync();
     unawaited(
       (reload ? widget.store.reloadCaches() : Future<void>.value())
           .then((_) => widget.scheduleService.maybeDailySilentSync())
-          .catchError((_) => false),
+          .catchError((_) => false)
+          .then((_) async {
+            if (mounted && widget.store.isConfigured) {
+              await refreshDailyExams(
+                _academic,
+                clock: widget.now,
+                reload: reload,
+              );
+            }
+          }),
     );
   }
 
@@ -260,6 +281,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     if (_ios && widget.enablePlatformServices) {
       _launch.setMethodCallHandler(null);
     }
+    _academic.dispose();
     _destination.dispose();
     super.dispose();
   }
@@ -272,6 +294,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
           ChangeNotifierProvider<UsageTracker>.value(value: widget.usage!),
         ChangeNotifierProvider<SettingsStore>.value(value: widget.store),
         Provider<ElectricityService>.value(value: widget.electricityService),
+        ChangeNotifierProvider<AcademicService>.value(value: _academic),
         Provider<ScheduleService>.value(value: widget.scheduleService),
         Provider<WidgetPublisher>.value(value: widget.widgets),
       ],

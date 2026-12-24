@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
 import '../calendar/campus_calendar.dart';
+import '../academic/academic_page.dart';
 import '../classrooms/classrooms.dart';
 import '../friends/friends.dart';
 import '../report/semester_report.dart';
@@ -148,6 +149,7 @@ class _StudyScreenState extends State<StudyScreen> {
                 children: [
                   for (final group in const [
                     _Group('日程与自习', [
+                      ('考试安排', Icons.assignment_outlined, AcademicPage()),
                       (
                         '校历与倒计时',
                         Icons.event_available_outlined,
@@ -157,6 +159,11 @@ class _StudyScreenState extends State<StudyScreen> {
                       ('好友课表', Icons.people_outline_rounded, FriendsPage()),
                     ]),
                     _Group('课表与学期', [
+                      (
+                        '学期课表查询',
+                        Icons.date_range_rounded,
+                        AcademicPage(exams: false),
+                      ),
                       ('课表变动', Icons.swap_horiz_rounded, ChangesPage()),
                       (
                         '学期回顾',
@@ -281,8 +288,8 @@ class _Group extends StatelessWidget {
                     icon: icon,
                     size: 38,
                     radius: 12,
-                    background: accents[i].withValues(alpha: .11),
-                    color: accents[i],
+                    background: accents[i % accents.length].withValues(alpha: .11),
+                    color: accents[i % accents.length],
                   ),
                   title: Text(label, style: theme.textTheme.titleMedium),
                   trailing: Icon(

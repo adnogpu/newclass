@@ -10,6 +10,7 @@ import '../calendar/calendar_data.dart';
 import '../calendar/campus_calendar.dart';
 import '../campus/campus_map.dart';
 import '../campus/campus_screen.dart';
+import '../academic/academic_page.dart';
 import '../classrooms/classrooms.dart';
 import '../electricity/electricity_screen.dart';
 import '../friends/friends.dart';
@@ -55,6 +56,20 @@ final _shortcuts = <SearchEntry<Widget>>[
     '扫码导入与共同空闲',
     const FriendsPage(),
     '二维码 分享 朋友',
+  ),
+  SearchEntry(
+    SearchGroup.campus,
+    '考试安排',
+    '期初、期中、期末考试时间与地点',
+    const AcademicPage(),
+    '考试查询 考场 座位号',
+  ),
+  SearchEntry(
+    SearchGroup.campus,
+    '学期课表查询',
+    '按学年、学期和周次查看课表',
+    const AcademicPage(exams: false),
+    '上学期 下学期 本学期 历史课表',
   ),
   SearchEntry(SearchGroup.campus, '作业与待办', '日历、任务与归档', const TasksPage()),
   SearchEntry(

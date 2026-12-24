@@ -5,14 +5,20 @@ class _WeekPicker extends StatelessWidget {
     required this.week,
     required this.currentWeek,
     required this.count,
+    required this.term,
   });
   final int week;
   final int Function() currentWeek;
   final int count;
+  final String term;
   @override
   Widget build(BuildContext context) {
     final c = Theme.of(context).colorScheme;
     final current = currentWeek();
+    final examWeeks = TimetableExams.weeks(
+      context.watch<SettingsStore>(),
+      TimetableExams.watch(context, term),
+    );
     return SafeArea(
       top: false,
       child: SingleChildScrollView(
@@ -29,6 +35,8 @@ class _WeekPicker extends StatelessWidget {
                 ),
               ],
             ),
+            if (examWeeks.isNotEmpty)
+              Text('圆点标记有考试的周次', style: Theme.of(context).textTheme.bodySmall),
             const SizedBox(height: 18),
             Wrap(
               spacing: 10,
@@ -37,7 +45,7 @@ class _WeekPicker extends StatelessWidget {
                 for (var i = 1; i <= count; i++)
                   Semantics(
                     selected: i == week,
-                    label: '第 $i 周',
+                    label: examWeeks.contains(i) ? '第 $i 周有考试' : '第 $i 周',
                     child: Material(
                       color: i == week ? c.primary : c.surfaceContainer,
                       shape: RoundedRectangleBorder(
@@ -51,14 +59,27 @@ class _WeekPicker extends StatelessWidget {
                         onTap: () => Navigator.pop(context, i),
                         child: SizedBox.square(
                           dimension: 48,
-                          child: Center(
-                            child: Text(
-                              '$i',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: i == week ? c.onPrimary : c.onSurface,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              if (examWeeks.contains(i))
+                                Positioned(
+                                  right: 4,
+                                  top: 4,
+                                  child: Icon(
+                                    Icons.circle,
+                                    size: 7,
+                                    color: i == week ? c.onPrimary : c.error,
+                                  ),
+                                ),
+                              Text(
+                                '$i',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: i == week ? c.onPrimary : c.onSurface,
+                                ),
                               ),
-                            ),
+                            ],
                           ),
                         ),
                       ),

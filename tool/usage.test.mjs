@@ -105,6 +105,31 @@ test('云函数内部转发仍需认证，外部请求头不能替代平台上�
   assert.equal(store.events.length, 0);
 });
 
+test('EdgeOne 预解析 JSON 后仍读取原始字节，首次零秒计活跃，重报只更新时长', async () => {
+  const store = new MemoryBlob();
+  async function post(body) {
+    const request = new Request('http://synthetic.invalid/api/usage', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body,
+    });
+    // Makers parses a clone before invoking the handler, then shadows .body.
+    const parsed = await request.clone().json();
+    Object.defineProperty(request, 'body', { get: () => parsed });
+    return report({ request, server: { requestId: 'synthetic' }, clientIp: ip }, factory(store), now);
+  }
+  const probe = await post('{}');
+  assert.equal(probe.status, 400);
+  assert.equal(probe.headers.get('X-Usage-Error'), 'invalid-fields');
+  const raw = JSON.stringify(example);
+  assert.equal((await post(raw.replace('{', '{"id":"duplicate",'))).status, 400);
+  assert.equal((await post(raw.padEnd(513))).status, 413);
+  assert.deepEqual(store.events, []);
+  assert.equal((await post(JSON.stringify({ ...example, seconds: 0 }))).status, 204);
+  assert.deepEqual((await recentDays(store, now))[0], { day: example.day, active: 1, seconds: 0 });
+  assert.equal((await post(raw)).status, 204);
+  assert.equal((await post(raw)).status, 204);
+  assert.deepEqual((await recentDays(store, now))[0], { day: example.day, active: 1, seconds: 75 });
+});
+
 async function seed(store, count, day = expired.day) {
   for (let i = 1; i <= count; i++) {
     await accept(store, { day, id: i.toString(16).padStart(32, '0'), seconds: i });
