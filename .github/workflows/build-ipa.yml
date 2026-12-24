@@ -26,6 +26,8 @@ env:
 
 jobs:
   build:
+    # An Android-only fix in shared Dart code does not require users to re-sign an IPA.
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[android-only]')
     # workmanager_apple requires the iOS 26 SDK. Device builds cross-compile for arm64.
     runs-on: ${{ matrix.flavor == 'simulator' && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 40
