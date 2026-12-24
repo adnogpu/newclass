@@ -65,13 +65,24 @@ class ScheduleWidgetService : RemoteViewsService() {
             views.show(R.id.widget_schedule_item_accent, !theme.style.textOnly)
             val start = course.startTime?.format(time).orEmpty()
             val end = course.endTime?.format(time).orEmpty()
-            val current = if (course.current) context.getString(R.string.widget_schedule_current) else ""
-            val detail = buildList {
+            val current = if (!course.current) "" else context.getString(
+                if (course.isExam) R.string.widget_exam_current else R.string.widget_schedule_current,
+            )
+            val name = if (course.isExam) listOf(context.getString(R.string.widget_exam_label), course.name)
+                .filter { it.isNotBlank() }.joinToString(" · ") else course.name
+            val seat = course.examSeat?.takeIf { it.isNotBlank() }
+                ?.let { context.getString(R.string.widget_exam_seat, it) }.orEmpty()
+            val detail = if (course.isExam) course.room.ifBlank { context.getString(R.string.widget_exam_room_pending) }
+            else buildList {
                 add(course.room)
                 if (size != WidgetSize.COMPACT) add(course.teacher)
                 if (size == WidgetSize.LARGE && start.isNotEmpty()) add(course.section)
             }.filter { it.isNotBlank() }.joinToString(" · ")
-            val ink = if (course.current) palette.accent else palette.ink
+            val ink = when {
+                course.isExam -> palette.error
+                course.current -> palette.accent
+                else -> palette.ink
+            }
             views.setInt(R.id.widget_schedule_item_card, "setBackgroundColor", if (course.current) theme.header else 0)
             views.setTextColor(R.id.widget_schedule_item_start, ink)
             views.setTextColor(R.id.widget_schedule_item_end, palette.muted)
@@ -83,20 +94,32 @@ class ScheduleWidgetService : RemoteViewsService() {
                 WidgetSize.LARGE -> 16f
             }
             views.setTextViewTextSize(R.id.widget_schedule_item_name, TypedValue.COMPLEX_UNIT_SP, font * theme.style.scale)
-            views.setTextViewTextSize(R.id.widget_schedule_item_room, TypedValue.COMPLEX_UNIT_SP, (font - 2f) * theme.style.scale)
+            val detailFont = (font - 2f) * theme.style.scale
+            views.setTextViewTextSize(R.id.widget_schedule_item_room, TypedValue.COMPLEX_UNIT_SP, detailFont)
+            // Reserve the seat's width before ellipsizing a long room. Narrow panels stack them.
+            val compact = size == WidgetSize.COMPACT
+            views.show(R.id.widget_schedule_item_seat, seat.isNotEmpty() && !compact)
+            views.show(R.id.widget_schedule_item_compact_seat, seat.isNotEmpty() && compact)
+            if (seat.isNotEmpty()) {
+                val id = if (compact) R.id.widget_schedule_item_compact_seat else R.id.widget_schedule_item_seat
+                views.setTextColor(id, palette.muted)
+                views.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, detailFont)
+                views.setTextViewText(id, if (compact) seat else " · $seat")
+            }
             views.setTextViewText(R.id.widget_schedule_item_start, start.ifEmpty { course.section })
             views.setTextViewText(R.id.widget_schedule_item_end, end)
             views.setContentDescription(
                 R.id.widget_schedule_item_card,
-                listOf(current, course.name, course.section, start, end, course.room, course.teacher)
+                listOf(current, name, course.section, start, end, if (course.isExam) detail else course.room, seat, course.teacher)
                     .filter { it.isNotBlank() }.joinToString("，"),
             )
             views.show(R.id.widget_schedule_item_end, end.isNotEmpty())
-            views.setTextViewText(R.id.widget_schedule_item_name, course.name)
+            views.setTextViewText(R.id.widget_schedule_item_name, name)
             views.setTextViewText(R.id.widget_schedule_item_room, detail)
             views.show(R.id.widget_schedule_item_room, detail.isNotEmpty())
-            if (course.color != null) {
-                views.setInt(R.id.widget_schedule_item_accent, "setBackgroundColor", course.color)
+            val accent = if (course.isExam) ink else course.color
+            if (accent != null) {
+                views.setInt(R.id.widget_schedule_item_accent, "setBackgroundColor", accent)
             } else {
                 views.setInt(R.id.widget_schedule_item_accent, "setBackgroundResource", accents[position % accents.size])
             }

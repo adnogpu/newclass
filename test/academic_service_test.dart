@@ -1,13 +1,18 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
+import 'package:newclass/core/models/course.dart';
 import 'package:newclass/core/models/exam_data.dart';
 import 'package:newclass/core/models/schedule_data.dart';
 import 'package:newclass/core/storage/settings_store.dart';
+import 'package:newclass/core/widgets/widget_data.dart';
 import 'package:newclass/data/academic_service.dart';
 import 'package:newclass/data/cookie_session.dart';
+import 'package:newclass/data/exam_refresh.dart';
 import 'package:newclass/data/schedule_api.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -138,6 +143,95 @@ void main() {
     portal = _Portal();
     service = portal.service(store);
   });
+
+  test(
+    'widget follows committed exams, edits, undo, semester and account',
+    () async {
+      const channel = MethodChannel('newclass/iosWidgets');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final snapshots = <Map<String, dynamic>>[];
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        messenger.setMockMethodCallHandler(channel, null);
+      });
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final args = call.arguments as Map;
+        if (args['key'] == WidgetPublisher.scheduleKey) {
+          snapshots.add(
+            jsonDecode(args['data'] as String) as Map<String, dynamic>,
+          );
+        }
+        return null;
+      });
+      final publisher = WidgetPublisher();
+      final foreground = SettingsStore(prefs, credentials, widgets: publisher);
+      final worker = SettingsStore(prefs, credentials, widgets: publisher);
+      await foreground.load();
+      await worker.load();
+      final manual = portal.service(foreground);
+      final background = portal.service(worker);
+      String name() =>
+          (snapshots.last['exams'] as List).single['name'] as String;
+
+      await refreshDailyExams(background, clock: () => portal.now);
+      expect(snapshots.single['state'], 'synced');
+      expect(snapshots.single['courses'], isEmpty);
+      expect(snapshots.single['semester'], _term);
+      expect(name(), '示例课程 1');
+      expect(foreground.hasSchedule, isFalse);
+      expect(prefs.containsKey(SettingsStore.scheduleKey), isFalse);
+
+      await foreground.saveSchedule(_schedule(_term));
+      await foreground.saveEdits(
+        foreground.edits.add(
+          const Course(name: '示例自定义课', day: 1, sections: [1, 2], weeks: [1]),
+        ),
+      );
+      expect(name(), '示例课程 1');
+      portal.now = portal.now.add(const Duration(days: 1));
+      await refreshDailyExams(background, clock: () => portal.now);
+      expect(name(), '示例课程 2');
+      expect(snapshots.last['courses'], hasLength(1));
+      await foreground.undoScheduleEdit();
+      expect(snapshots.last['courses'], isEmpty);
+      expect(name(), '示例课程 2');
+
+      final published = snapshots.length;
+      await manual.queryExams(_other, captcha: _unused);
+      expect(snapshots, hasLength(published));
+      await foreground.saveSchedule(_schedule(_other));
+      expect(name(), '示例课程 3');
+      await foreground.saveSchedule(_schedule(_term));
+      expect(name(), '示例课程 2');
+      await manual.queryExams(_term, captcha: _unused);
+      expect(name(), '示例课程 4');
+      portal.empty = true;
+      await manual.queryExams(_term, captcha: _unused);
+      expect(snapshots.last['exams'], isEmpty);
+      expect(snapshots.last['state'], 'synced');
+      portal.empty = false;
+      await manual.queryExams(_term, captcha: _unused);
+      await foreground.reloadCaches(publish: true);
+      expect(name(), '示例课程 6');
+      final beforeFailure = snapshots.length;
+      portal.onFetch = () async => throw TimeoutException('fixture');
+      await expectLater(
+        manual.queryExams(_term, captcha: _unused),
+        throwsA(isA<ScheduleNetworkException>()),
+      );
+      expect(snapshots, hasLength(beforeFailure));
+      portal.onFetch = () => foreground.updateAccount('fictional-switch');
+      await expectLater(
+        background.queryExams(_term, captcha: _unused),
+        throwsA(isA<ScheduleException>()),
+      );
+      expect(snapshots, hasLength(beforeFailure + 1));
+      expect(snapshots.last, {'state': 'unsynced', 'exams': []});
+      expect(portal.requests, 8);
+    },
+  );
 
   test(
     'Beijing days deduplicate across workers and terms including empty results',

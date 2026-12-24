@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:newclass/core/models/course.dart';
+import 'package:newclass/core/models/exam_data.dart';
 import 'package:newclass/core/models/schedule_data.dart';
 import 'package:newclass/core/schedule/schedule_adjustments.dart';
 import 'package:newclass/core/schedule/schedule_edits.dart';
@@ -61,11 +62,13 @@ class _Widgets extends WidgetPublisher {
   Future<void> publishSchedule({
     required ScheduleData? schedule,
     required DateTime? semesterStart,
+    ExamData? exams,
     DateTime? now,
   }) async {
     sent = ScheduleWidgetData.build(
       schedule: schedule,
       semesterStart: semesterStart,
+      exams: exams,
       now: _day(13),
     );
   }

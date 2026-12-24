@@ -84,17 +84,43 @@ struct CampusCard: View {
         }
     }
 
+    private func examRow(_ lesson: CampusLesson, tomorrow: Bool, extra: Int) -> some View {
+        let time = Text((tomorrow ? "明天 " : "") + lesson.period).monospacedDigit().layoutPriority(1)
+        let place = HStack(spacing: 4) {
+            if !lesson.room.isEmpty { Text(lesson.room) }
+            if let seat = lesson.exam?.seat, !seat.isEmpty { Text("座位 \(seat)").bold().layoutPriority(1) }
+        }
+        return VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 4) {
+                Text("考试").font(.caption2.bold()).foregroundColor(.red)
+                    .padding(.horizontal, 3).background(Color.red.opacity(0.13), in: RoundedRectangle(cornerRadius: 3))
+                    .layoutPriority(1)
+                Text(lesson.name).font(.subheadline.bold())
+                if extra > 0 { Text("+\(extra)场").foregroundColor(.red).layoutPriority(1) }
+            }
+            if small {
+                time
+                place
+            } else {
+                HStack(spacing: 6) { time; place }
+            }
+        }.lineLimit(1)
+    }
+
     @ViewBuilder private var schedule: some View {
         if let schedule = data.schedule {
-            let today = schedule.lessons(on: now).filter { ($0.end ?? .distantFuture) > now }
-            let tomorrow = today.isEmpty
-            let list = tomorrow ? schedule.lessons(on: CampusClock.adding(1, to: now)) : today
             let limit = kind == .combined || small ? 1 : large ? 5 : 2
+            let day = schedule.daily(at: now, limit: limit, includeExams: kind == .schedule)
+            let list = day.items
             if list.isEmpty {
-                empty("今明两天没有剩余课程")
+                empty(kind == .schedule ? "今明两天没有剩余课程或考试" : "今明两天没有剩余课程")
             } else {
-                ForEach(Array(list.prefix(limit).indices), id: \.self) { i in
-                    lessonRow(list[i], tomorrow: tomorrow)
+                ForEach(list.indices, id: \.self) { i in
+                    if list[i].exam != nil {
+                        examRow(list[i], tomorrow: day.tomorrow, extra: i == 0 ? day.extraExams : 0)
+                    } else {
+                        lessonRow(list[i], tomorrow: day.tomorrow)
+                    }
                 }
                 if let boundary = list.first?.countdown(at: now, renderedAt: Date()) {
                     HStack(spacing: 4) {

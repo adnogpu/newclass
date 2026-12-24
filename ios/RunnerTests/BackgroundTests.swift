@@ -94,5 +94,64 @@ final class BackgroundTests: XCTestCase {
         schedule.fetchedAt = nil
         XCTAssertNil(schedule.dataDate)
         XCTAssertEqual(schedule.lessons(on: entry).count, 1)
+        XCTAssertTrue(schedule.exams.isEmpty)
+        XCTAssertEqual(schedule.daily(at: entry, limit: 1, includeExams: true).items.first?.name, "数学")
+    }
+
+    func testExamOnlyAfterSemesterUsesBeijingDateAndExamBoundaries() throws {
+        let data = Data("""
+        {"state":"synced","semesterStart":"2026-09-07","maxWeek":16,"courses":[],
+         "exams":[{"date":"2027-01-08","start":"09:00","end":"11:00","name":"高等数学","room":"A301","seat":"037"},
+                  {"date":"2027-01-09","start":"14:00","end":"16:00","name":"物理","room":"","seat":""}]}
+        """.utf8)
+        let schedule = try JSONDecoder().decode(CampusSchedule.self, from: data)
+        let midnight = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-07T16:00:00Z"))
+        let before = midnight.addingTimeInterval(-1)
+        XCTAssertTrue(schedule.exams(on: before).isEmpty)
+        XCTAssertTrue(schedule.daily(at: before, limit: 2, includeExams: true).tomorrow)
+        XCTAssertGreaterThan(schedule.week(on: midnight), schedule.maxWeek)
+        let today = schedule.daily(at: midnight, limit: 2, includeExams: true)
+        XCTAssertFalse(today.tomorrow)
+        XCTAssertEqual(today.items.map(\.name), ["高等数学"])
+        let exam = try XCTUnwrap(today.items.first)
+        XCTAssertEqual(exam.room, "A301")
+        XCTAssertEqual(exam.exam?.seat, "037")
+        XCTAssertEqual(exam.period, "09:00–11:00")
+        XCTAssertEqual(exam.countdown(at: midnight, renderedAt: midnight)?.label, "09:00 开考")
+        let start = try XCTUnwrap(exam.start)
+        XCTAssertEqual(exam.countdown(at: start, renderedAt: start)?.label, "11:00 结束")
+        let end = try XCTUnwrap(exam.end)
+        let tomorrow = schedule.daily(at: end, limit: 2, includeExams: true)
+        XCTAssertTrue(tomorrow.tomorrow)
+        XCTAssertEqual(tomorrow.items.map(\.name), ["物理"])
+        XCTAssertFalse(schedule.daily(at: CampusClock.adding(1, to: midnight), limit: 2, includeExams: true).tomorrow)
+    }
+
+    func testDailyReservesSpaceForExamsAndReplacesThemOnRefresh() throws {
+        func decode(_ exams: String) throws -> CampusSchedule {
+            let data = Data("""
+            {"semesterStart":"2027-01-04","maxWeek":18,
+             "courses":[{"name":"英语","room":"A","section":"1–2","day":5,"start":1,
+                         "startTime":"08:00","endTime":"09:40","weeks":[1]}],"exams":\(exams)}
+            """.utf8)
+            return try JSONDecoder().decode(CampusSchedule.self, from: data)
+        }
+        let day = try XCTUnwrap(CampusClock.day("2027-01-08"))
+        var schedule = try decode("""
+        [{"date":"2027-01-08","start":"15:00","end":"17:00","name":"物理"},
+         {"date":false},
+         {"date":"2027-01-08","start":"10:00","end":"12:00","name":"数学"}]
+        """)
+        XCTAssertEqual(schedule.daily(at: day, limit: 5, includeExams: true).items.map(\.name), ["英语", "数学", "物理"])
+        let small = schedule.daily(at: day, limit: 1, includeExams: true)
+        XCTAssertEqual(small.items.map(\.name), ["数学"])
+        XCTAssertEqual(small.extraExams, 1)
+        XCTAssertEqual(schedule.daily(at: day, limit: 2, includeExams: false).items.map(\.name), ["英语"])
+        XCTAssertEqual(schedule.next(after: day)?.name, "英语")
+        let noon = try XCTUnwrap(CampusClock.at("12:00", on: day))
+        XCTAssertEqual(schedule.daily(at: noon, limit: 2, includeExams: true).items.map(\.name), ["物理"])
+        schedule = try decode("[]")
+        XCTAssertEqual(schedule.daily(at: day, limit: 2, includeExams: true).items.map(\.name), ["英语"])
+        XCTAssertTrue(schedule.daily(at: noon, limit: 2, includeExams: true).items.isEmpty)
     }
 }

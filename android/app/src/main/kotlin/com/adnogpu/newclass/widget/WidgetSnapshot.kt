@@ -6,6 +6,7 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
@@ -36,7 +37,11 @@ data class WidgetCourse(
     val current: Boolean = false,
     val color: Int? = null,
     val end: Int = start,
-)
+    // Null denotes a lesson. An exam can have an unassigned (empty) seat.
+    val examSeat: String? = null,
+) {
+    val isExam get() = examSeat != null
+}
 
 data class DatedCourse(val date: LocalDate, val course: WidgetCourse, val at: Long)
 
@@ -56,11 +61,17 @@ data class ScheduleSnapshot(
     val next: DatedCourse? = null,
     // Local full render time, independent of the schedule's fetchedAt / updated.
     val rendered: String = "",
+    val examTimer: Boolean = false,
+    val zone: ZoneId? = null,
 ) {
     val showingTomorrow get() = tomorrow.isNotEmpty()
     val displayDate get() = if (showingTomorrow) date.plusDays(1) else date
     val rows get() = if (showingTomorrow) tomorrow else upcoming
     val inClass get() = upcoming.any { it.current }
+    val examCount get() = rows.count { it.isExam }
+
+    fun forDisplay(showTomorrow: Boolean) = if (showingTomorrow && !showTomorrow)
+        copy(tomorrow = emptyList(), countdownUntil = null, examTimer = false) else this
 }
 
 internal data class ElectricitySnapshot(
@@ -118,20 +129,35 @@ internal object WidgetSnapshot {
         )
     }
 
+    private val beijing = ZoneId.of("Asia/Shanghai")
+
     fun schedule(
-        raw: String?,
-        now: ZonedDateTime,
-        showTomorrow: Boolean = true,
-        failed: Boolean = false,
+        raw: String?, now: ZonedDateTime, showTomorrow: Boolean = true, failed: Boolean = false,
+    ) = ScheduleInput(raw, now, failed).snapshot().forDisplay(showTomorrow)
+
+    // Both daily and course-only widgets use the same parsed payload and instant.
+    class ScheduleInput(raw: String?, private val now: ZonedDateTime, failed: Boolean) {
+        private val data = raw.asJson()
+        private val failed = failed || (raw != null && data == null)
+        private val exams = data?.optJSONArray("exams")?.takeIf { it.length() > 0 }
+
+        fun snapshot(includeExams: Boolean = true) = buildSchedule(
+            data, now, failed, if (includeExams) exams else null,
+        )
+    }
+
+    private fun buildSchedule(
+        data: JSONObject?, instant: ZonedDateTime, failed: Boolean, exams: JSONArray?,
     ): ScheduleSnapshot {
+        val courses = data?.optJSONArray("courses")
+        // The date, course rows and exam boundaries must use one campus clock.
+        val now = if (exams == null) instant else instant.withZoneSameInstant(beijing)
         val today = now.toLocalDate()
         val midnight = today.plusDays(1).atStartOfDay(now.zone).toInstant().toEpochMilli()
-        val data = raw.asJson()
-        val courses = data?.optJSONArray("courses")
         if (data == null || data.text("state") != "synced" || courses == null) {
             return ScheduleSnapshot(
                 today, false, emptyList(), emptyList(), midnight,
-                failed = failed || (raw != null && data?.text("state") != "unsynced"),
+                failed = failed || (data != null && data.text("state") != "unsynced"),
             )
         }
         val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
@@ -181,10 +207,13 @@ internal object WidgetSnapshot {
             if (at > now.toInstant().toEpochMilli() && (next == null || at < next.at)) next = DatedCourse(date, course, at)
         }
         days.forEach { it.sortBy(WidgetCourse::start) }
-        val todays = days[today.dayOfWeek.value - 1]
+        // Merge only the daily list. Exams have dates, not teaching weeks or sections.
+        val todays = dailyRows(days[today.dayOfWeek.value - 1], exams, today, now.toLocalTime())
         val upcoming = todays.filter { it.endTime == null || now.toLocalTime() < it.endTime }
-        val tomorrow = if (!showTomorrow || upcoming.isNotEmpty()) emptyList()
-            else days.getOrNull(today.dayOfWeek.value) ?: nextMonday.sortedBy(WidgetCourse::start)
+        val tomorrow = if (upcoming.isNotEmpty()) emptyList() else dailyRows(
+            days.getOrNull(today.dayOfWeek.value) ?: nextMonday.sortedBy(WidgetCourse::start),
+            exams, today.plusDays(1), null,
+        )
         val slots = data.optJSONArray("slotStarts")?.let { values ->
             (0 until values.length()).map { values.optInt(it) }.filter { it > 0 }
         }.orEmpty()
@@ -192,14 +221,42 @@ internal object WidgetSnapshot {
         val ends = upcoming.mapNotNull { it.endTime }
         val nextRefresh = (starts + ends).map { boundary(today, it) }
             .filter { it > now.toInstant().toEpochMilli() && it < midnight }.minOrNull() ?: midnight
-        val currentEnd = upcoming.filter { it.current }.mapNotNull { it.endTime }.minOrNull()
-        val countdown = (currentEnd ?: starts.minOrNull())?.let { boundary(today, it) }
-            ?: tomorrow.mapNotNull { it.startTime }.minOrNull()?.let { boundary(today.plusDays(1), it) }
+        val active = upcoming.filter { it.current }.minByOrNull { requireNotNull(it.endTime) }
+        val target = active ?: (tomorrow.ifEmpty { upcoming })
+            .filter { it.startTime != null && (tomorrow.isNotEmpty() || it.startTime > now.toLocalTime()) }
+            .minByOrNull { requireNotNull(it.startTime) }
+        val countdown = (active?.endTime ?: target?.startTime)?.let {
+            boundary(if (tomorrow.isEmpty()) today else today.plusDays(1), it)
+        }
         return ScheduleSnapshot(
             today, true, todays, upcoming, nextRefresh, tomorrow,
-            countdown?.takeIf { it > now.toInstant().toEpochMilli() }, data.updated(now), failed,
+            countdown?.takeIf { it > now.toInstant().toEpochMilli() }, data.updated(instant), failed,
             week.takeIf { it in 1..maxWeek }, days, slots, next,
+            examTimer = target?.isExam == true, zone = if (exams == null) null else beijing,
         )
+    }
+
+    private fun dailyRows(
+        lessons: List<WidgetCourse>, exams: JSONArray?, date: LocalDate, time: LocalTime?,
+    ): List<WidgetCourse> {
+        if (exams == null) return lessons
+        val day = date.toString()
+        val rows = mutableListOf<WidgetCourse>()
+        for (index in 0 until exams.length()) {
+            val item = exams.optJSONObject(index) ?: continue
+            if (item.text("date") != day) continue
+            val start = item.text("start").asTime() ?: continue
+            val end = item.text("end").asTime()?.takeIf { it > start } ?: continue
+            rows.add(WidgetCourse(
+                name = item.text("name"), room = item.text("room"), examSeat = item.text("seat"),
+                start = 0, section = "", startTime = start, endTime = end,
+                current = time != null && time >= start && time < end,
+            ))
+        }
+        if (rows.isEmpty()) return lessons
+        // Stable sort puts an exam first on a tie and keeps untimed lessons in section order.
+        rows.addAll(lessons)
+        return rows.sortedBy { it.startTime ?: LocalTime.MAX }
     }
 
     private fun matchesWeek(weeks: JSONArray?, week: Int): Boolean =

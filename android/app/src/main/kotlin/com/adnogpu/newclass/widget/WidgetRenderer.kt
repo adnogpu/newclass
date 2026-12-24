@@ -19,6 +19,7 @@ import com.adnogpu.newclass.R
 import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetPlugin
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
@@ -131,7 +132,9 @@ object WidgetRenderer {
         return "$time · 约$distance"
     }
 
-    private data class MinuteTimer(val layout: Int, val target: Long, val ids: IntArray, var text: String?)
+    private data class MinuteTimer(
+        val layout: Int, val target: Long, val ids: IntArray, val zone: ZoneId, var text: String?,
+    )
     private var minuteTimers = emptyList<MinuteTimer>()
     private var lastRender: WidgetRefresh? = null
 
@@ -146,7 +149,8 @@ object WidgetRenderer {
         if (minuteTimers.isEmpty()) return
         val manager = AppWidgetManager.getInstance(context)
         for (timer in minuteTimers) {
-            val text = minuteClock(timer.target, now) ?: return updateAll(context)
+            val text = minuteClock(timer.target, now.withZoneSameInstant(timer.zone))
+                ?: return updateAll(context)
             if (timer.text == text) continue
             val views = RemoteViews(context.packageName, timer.layout)
             views.setTextViewText(R.id.widget_schedule_clock, text)
@@ -236,8 +240,16 @@ object WidgetRenderer {
             val (width, height) = sizes.getValue(id)
             WidgetSize.fromDp(width, height) == WidgetSize.LARGE
         }.map { WidgetStyle.from(data, it) }
-        val schedule = WidgetSnapshot.schedule(if (hasSchedule) data["today_schedule_json"] as? String else null,
-            now, failed = data["schedule_error"] == true).copy(rendered = WidgetRefresh.stamp(now))
+        val raw = if (hasSchedule) data["today_schedule_json"] as? String else null
+        val input = WidgetSnapshot.ScheduleInput(raw, now, failed = data["schedule_error"] == true)
+        val stamp = WidgetRefresh.stamp(now)
+        val schedule = input.snapshot(needsClock(schedules.size, combined.size)).copy(rendered = stamp)
+        val campusNow = now.withZoneSameInstant(schedule.zone ?: now.zone)
+        // Week and next-class cards already read lesson-only fields. Only recompute
+        // if their local day differs or the cat needs lesson-only daily boundaries.
+        val localCards = campusNow.offset != now.offset && (nextIds.isNotEmpty() || weeks.isNotEmpty())
+        val lessons = if (schedule.zone != null && (cat?.ready == true || localCards))
+            input.snapshot(includeExams = false).copy(rendered = stamp) else schedule
         val power = if (powers.isNotEmpty() || combined.isNotEmpty())
             WidgetSnapshot.electricity(data["electricity_json"] as? String, now, data["electricity_error"] == true)
             else ElectricitySnapshot()
@@ -248,14 +260,15 @@ object WidgetRenderer {
         val seconds = data["widget_countdown_seconds"] == true
         val elapsedOffset = elapsed - wall
         val boundary = listOfNotNull(schedule.nextRefresh.takeIf { hasSchedule || power.updated.isNotEmpty() || weather != null },
-            cat?.nextChange(now, schedule), plannerRefresh, weather?.refreshAt, tasks.firstOrNull { !it.late }?.at).minOrNull()
+            lessons.nextRefresh.takeIf { lessons !== schedule }, cat?.nextChange(now, lessons), plannerRefresh,
+            weather?.refreshAt, tasks.firstOrNull { !it.late }?.at).minOrNull()
         // After a clock jump or a missed boundary, avoid a stale launcher base
         // for this render. The next healthy refresh restores the chosen mode.
         val unsafe = previous?.unsafeCountdown(wall, elapsed) == true
         val switch = if (seconds && !unsafe) listOfNotNull(
             schedule.countdownUntil?.takeIf { needsClock(schedules.size, combined.size) &&
                 (!schedule.showingTomorrow || (schedules + combined).any { WidgetStyle.from(data, it).showTomorrow }) },
-            schedule.next?.at?.takeIf { nextIds.isNotEmpty() },
+            lessons.next?.at?.takeIf { nextIds.isNotEmpty() },
         ).map { it - CLOCK_WINDOW }.filter { it > wall }.minOrNull() else null
         val timers = mutableMapOf<Pair<Int, Long>, MutableList<Int>>()
         fun register(layout: Int, id: Int, target: Long?) {
@@ -263,29 +276,29 @@ object WidgetRenderer {
         }
         // Only the seconds display needs to know the alarm precision before rendering.
         val exact = seconds && TodayScheduleWidgetProvider.scheduleRefresh(context, boundary, switch)
-        fun clock(target: Long?) = if (seconds) fixedClock(target, now, exact, unsafe) else minuteClock(target, now)
+        fun clock(target: Long?, at: ZonedDateTime = now) =
+            if (seconds) fixedClock(target, at, exact, unsafe) else minuteClock(target, at)
         val themes = mutableMapOf<String?, WidgetTheme>()
         for (id in schedules + powers + combined + weeks + nextIds + skies + cats) {
             val theme = themes.getOrPut(data[WidgetStyle.key(id)] as? String) { themeFor(context, data, id) }
             val (width, height) = sizes[id] ?: size(manager, id, landscape)
             val views = when (id) {
-                in weeks -> WidgetCards.week(context, id, schedule, theme, width)
-                in cats -> requireNotNull(cat).render(context, theme, height, now, schedule, weather)
+                in weeks -> WidgetCards.week(context, id, lessons, theme, width)
+                in cats -> requireNotNull(cat).render(context, theme, height, now, lessons, weather)
                 in skies -> WidgetCards.weather(context, weather, theme, height)
-                in nextIds -> WidgetCards.next(context, schedule, theme, height).apply {
-                    val target = schedule.next?.at
+                in nextIds -> WidgetCards.next(context, lessons, theme, height).apply {
+                    val target = lessons.next?.at
                     register(R.layout.widget_focus, id, target)
                     renderTimer(context, this, target, false, theme, elapsedOffset, clock(target), true)
                 }
                 else -> {
-                    val snapshot = if (!theme.style.showTomorrow && schedule.showingTomorrow)
-                        schedule.copy(tomorrow = emptyList(), countdownUntil = null) else schedule
+                    val snapshot = schedule.forDisplay(theme.style.showTomorrow)
                     if (id in schedules || id in combined) {
                         register(if (id in combined) R.layout.widget_combined else R.layout.widget_today_schedule,
                             id, snapshot.countdownUntil)
                     }
                     renderPanels(context, id, id in schedules || id in combined, id in powers || id in combined,
-                        width, height, theme, snapshot, power, weather, tasks, elapsedOffset, clock(snapshot.countdownUntil))
+                        width, height, theme, snapshot, power, weather, tasks, elapsedOffset, clock(snapshot.countdownUntil, campusNow))
                 }
             }
             manager.updateAppWidget(id, views)
@@ -293,7 +306,8 @@ object WidgetRenderer {
         var nextCheck = boundary
         if (!seconds) {
             minuteTimers = timers.map { (key, ids) ->
-                MinuteTimer(key.first, key.second, ids.toIntArray(), minuteClock(key.second, now))
+                val at = if (key.first == R.layout.widget_focus) now else campusNow
+                MinuteTimer(key.first, key.second, ids.toIntArray(), at.zone, minuteClock(key.second, at))
             }
             val changes = minuteTimers.map { WidgetRefresh.hourlyChange(it.target, wall) }
             val watchMinutes = changes.any { it == null }
@@ -328,7 +342,7 @@ object WidgetRenderer {
         if (withSchedule) {
             val size = WidgetSize.fromDp(if (combined) (width - 5) * 11 / 20 else width, panelHeight)
             ScheduleWidgetService.bind(context, views, id, schedule, size, theme)
-            renderSchedule(context, views, schedule, theme, elapsedOffset, clock)
+            renderSchedule(context, views, schedule, theme, elapsedOffset, clock, panelHeight)
         }
         if (withPower) {
             val size = WidgetSize.fromDp(if (combined) (width - 5) * 9 / 20 else width, panelHeight)
@@ -339,26 +353,29 @@ object WidgetRenderer {
 
     private fun renderTimer(
         context: Context, views: RemoteViews, target: Long?, inClass: Boolean,
-        palette: WidgetTheme, elapsedOffset: Long, clock: String?, compact: Boolean = false,
+        palette: WidgetTheme, elapsedOffset: Long, clock: String?, compact: Boolean = false, exam: Boolean = false,
     ) = with(views) {
+        val color = if (exam) palette.error else palette.accent
         val timer = R.id.widget_schedule_countdown
         // Some launchers display a Chronometer format literally. Keep the label out of it.
         val label = R.id.widget_schedule_countdown_label
         show(R.id.widget_schedule_timer_row, target != null)
         setTextViewText(label, context.getString(when {
+            exam && clock != null -> if (inClass) R.string.widget_exam_end else R.string.widget_exam_start
+            exam -> if (inClass) R.string.widget_exam_until_end else R.string.widget_exam_until_start
             clock != null && inClass -> R.string.widget_schedule_end
             clock != null -> R.string.widget_schedule_start
             inClass -> R.string.widget_schedule_until_end
             else -> R.string.widget_schedule_until_start
         }))
-        setTextColor(label, palette.accent)
+        setTextColor(label, color)
         val fixed = R.id.widget_schedule_clock
         show(fixed, clock != null)
         setTextViewText(fixed, clock.orEmpty())
-        setTextColor(fixed, palette.accent)
+        setTextColor(fixed, color)
         val running = target != null && clock == null
         show(timer, running)
-        setTextColor(timer, palette.accent)
+        setTextColor(timer, color)
         if (running) {
             setChronometerCountDown(timer, true)
             // Round remaining fractional seconds up, so zero starts at the boundary.
@@ -383,7 +400,7 @@ object WidgetRenderer {
 
     private fun renderSchedule(
         context: Context, views: RemoteViews, snapshot: ScheduleSnapshot, palette: WidgetTheme,
-        elapsedOffset: Long, clock: String?,
+        elapsedOffset: Long, clock: String?, panelHeight: Int,
     ) = with(views) {
         card(R.id.widget_schedule_root, R.id.widget_schedule_content, R.id.widget_schedule_photo, palette)
         show(R.id.widget_schedule_refresh, !palette.style.textOnly)
@@ -401,10 +418,11 @@ object WidgetRenderer {
         val date = snapshot.displayDate.format(DateTimeFormatter.ofPattern(
             context.getString(R.string.widget_schedule_date), context.resources.configuration.locales[0],
         ))
-        // Keep TextClock as the delayed-alarm fallback only for today's date.
-        show(R.id.widget_schedule_date, !tomorrow)
-        show(R.id.widget_schedule_tomorrow_date, tomorrow)
-        val dateView = if (tomorrow) R.id.widget_schedule_tomorrow_date else R.id.widget_schedule_date
+        // A device-local TextClock could advance on a different day from the exam list.
+        val fixedDate = tomorrow || snapshot.zone != null
+        show(R.id.widget_schedule_date, !fixedDate)
+        show(R.id.widget_schedule_tomorrow_date, fixedDate)
+        val dateView = if (fixedDate) R.id.widget_schedule_tomorrow_date else R.id.widget_schedule_date
         setTextViewText(dateView, date)
         setContentDescription(dateView, date)
         setTextColor(dateView, palette.muted)
@@ -412,13 +430,20 @@ object WidgetRenderer {
             if (tomorrow) R.string.widget_schedule_tomorrow else R.string.widget_schedule_title,
         ))
         setTextColor(R.id.widget_schedule_title, palette.ink)
-        setTextViewText(R.id.widget_schedule_remaining, context.getString(
-            if (tomorrow) R.string.widget_schedule_total else R.string.widget_schedule_remaining, snapshot.rows.size,
-        ))
-        setTextColor(R.id.widget_schedule_remaining, palette.accent)
+        val exams = snapshot.examCount
+        val lessons = snapshot.rows.size - exams
+        setTextViewText(R.id.widget_schedule_remaining, when {
+            exams == 0 -> context.getString(
+                if (tomorrow) R.string.widget_schedule_total else R.string.widget_schedule_remaining, lessons,
+            )
+            lessons == 0 -> context.getString(R.string.widget_exam_count, exams)
+            else -> context.getString(R.string.widget_exam_and_lessons, lessons, exams)
+        })
+        setTextColor(R.id.widget_schedule_remaining, if (exams > 0) palette.error else palette.accent)
         show(R.id.widget_schedule_remaining, snapshot.synced)
 
-        renderTimer(context, views, snapshot.countdownUntil, snapshot.inClass, palette, elapsedOffset, clock)
+        renderTimer(context, views, snapshot.countdownUntil, snapshot.inClass, palette, elapsedOffset, clock,
+            exam = snapshot.examTimer)
 
         val empty = snapshot.rows.isEmpty()
         show(android.R.id.list, !empty)
@@ -427,6 +452,7 @@ object WidgetRenderer {
         setTextViewText(R.id.widget_schedule_empty_text, context.getString(when {
             !snapshot.synced -> R.string.widget_schedule_unsynced
             snapshot.todays.isEmpty() -> R.string.widget_schedule_empty
+            snapshot.todays.any { it.isExam } -> R.string.widget_schedule_all_ended
             else -> R.string.widget_schedule_ended
         }))
         val source = when {
@@ -436,7 +462,9 @@ object WidgetRenderer {
             else -> ""
         }
         val status = listOf(snapshot.rendered, source).filter { it.isNotEmpty() }.joinToString(" · ")
-        show(R.id.widget_schedule_updated, status.isNotEmpty())
+        // Leave room for the stacked seat on 2×2 widgets. Keep sync errors visible.
+        val shortExamPanel = exams > 0 && panelHeight in 1..149 && !snapshot.failed
+        show(R.id.widget_schedule_updated, status.isNotEmpty() && !shortExamPanel)
         setTextViewText(R.id.widget_schedule_updated, status)
         setTextColor(R.id.widget_schedule_updated, if (snapshot.failed) palette.error else palette.muted)
 

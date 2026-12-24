@@ -5,7 +5,6 @@ import 'package:provider/provider.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
 import '../../core/ui/campus_drawing.dart';
-import '../../core/widgets/widget_data.dart';
 import '../backup/backup.dart';
 
 class SetupScreen extends StatefulWidget {
@@ -72,7 +71,6 @@ class _SetupScreenState extends State<SetupScreen> {
     if (!_valid || _saving) return;
     setState(() => _saving = true);
     final store = context.read<SettingsStore>();
-    final widgets = context.read<WidgetPublisher>();
     final messenger = ScaffoldMessenger.of(context);
     final restore = _restore;
     try {
@@ -101,11 +99,7 @@ class _SetupScreenState extends State<SetupScreen> {
           messenger.showSnackBar(SnackBar(content: Text(message)));
         }
       }
-      await widgets.publishSchedule(
-        schedule: store.schedule,
-        semesterStart: store.semesterStart,
-      );
-      await widgets.publishElectricity(store.balance);
+      await store.reloadCaches(publish: true);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)
