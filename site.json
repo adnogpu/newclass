@@ -58,14 +58,14 @@
   },
   "android": {
     "versionName": "1.10.1",
-    "versionCode": 41,
-    "publishedAt": "2026-12-24T11:09:22Z",
-    "notes": "### Android 教务查询\n\n- 查询考试安排或学期课表需要重新登录时，先用课表同步已有的本地模型识别验证码。识别失败或答案被拒绝时再提示手动输入。验证码图片只在本机处理。\n- 识别期间切换学期或账号会丢弃旧结果。取消手动输入后仍可查看上次成功查询的安排。",
+    "versionCode": 42,
+    "publishedAt": "2026-12-24T12:33:19Z",
+    "notes": "### Android 教务查询\n\n- 查询考试安排或学期课表需要重新登录时，先用课表同步已有的本地模型识别验证码。识别失败或答案被拒绝时再提示手动输入。验证码图片只在本机处理。\n- 识别期间切换学期或账号会丢弃旧结果。取消手动输入后仍可查看上次成功查询的安排。\n\n### Windows 本地验证码识别\n\n- Windows 版 1.10.1 接入与 Android 相同的 ddddocr 模型和 ONNX Runtime，登录失效时在本机识别算术验证码，识别失败或答案被拒绝后再提示手动输入。",
     "assets": [
       {
         "name": "newclass.apk",
-        "size": 53561087,
-        "sha256": "4a30f6b5e0551066394f9a5270e09c5fac7bd97dd7ad05a39b4417c26878a1ce"
+        "size": 53569279,
+        "sha256": "a1fe29ba67c0dde758a6a5d4a8f4fa64bf7caed6ad65d45dff35500b5f9621e7"
       }
     ]
   },
@@ -89,8 +89,8 @@
   },
   "downloads": {
     "android": {
-      "total": 1950,
-      "current": 2
+      "total": 1993,
+      "current": 0
     },
     "ios": {
       "total": 177,
