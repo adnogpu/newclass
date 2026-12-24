@@ -143,6 +143,15 @@ class WebsiteTests(unittest.TestCase):
         page = (ROOT / 'website' / 'index.html').read_text(encoding='utf-8')
         self.assertIn('href="https://v4.gh-proxy.org/https://raw.githubusercontent.com/adnogpu/newclass/main/CHANGELOG.md"', page)
 
+    def test_windows_downloads_use_v4_mirror_with_direct_fallback(self):
+        page = (ROOT / 'website' / 'index.html').read_text(encoding='utf-8')
+        section = page.split('<section id="windows-download"', 1)[1].split('</section>', 1)[0]
+        base = 'https://github.com/adnogpu/newclass/releases/download/windows-stable/'
+        mirror = 'https://v4.gh-proxy.org/' + base
+        for name in ('NewClass-Setup-x64.exe', 'NewClass-Windows-x64.zip'):
+            self.assertIn(f'href="{mirror}{name}"', section)
+            self.assertIn(f'href="{base}{name}"', section)
+
     def test_edge_and_page_with_mocked_fetch(self):
         self.snapshot()
         subprocess.run(['node', '--input-type=module', '-e', NODE_TEST, str(self.output)],
