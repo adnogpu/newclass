@@ -10,6 +10,8 @@ const request = new Request('https://newclass.afsmc.cn/api/windows?ignored=1');
 const call = () => onRequest({ request });
 const setup = 'NewClass-Setup-x64.exe';
 const zip = 'NewClass-Windows-x64.zip';
+const windowsBase = 'https://github.com/adnogpu/newclass/releases/download/windows-stable/';
+const windowsMirror = `https://v4.gh-proxy.org/${windowsBase}`;
 const metadata = { zipSha256: 'b'.repeat(64), totalBefore: 12000, versionCode: 40,
   setupSha256: 'a'.repeat(64), versionName: '1.9.0' };
 const marker = fields => `<!-- newclass-windows ${JSON.stringify(fields)} -->`;
@@ -163,7 +165,7 @@ test('Windows links, version and counts render independently of the original sit
   assert.match(section, /Windows 10\/11 x64/);
   assert.match(section, /未签名/);
   assert.deepEqual([...section.matchAll(/href="([^"]+)"/g)].map(match => match[1]),
-    [setup, zip].map(name => `https://github.com/adnogpu/newclass/releases/download/windows-stable/${name}`));
+    [setup, zip].map(name => `${windowsMirror}${name}`).concat([setup, zip].map(name => `${windowsBase}${name}`)));
   const { find, calls } = await render(() => Response.json(expected), { main: null });
   assert.deepEqual(calls.sort(), ['/api/site', '/api/windows']);
   assert.equal(find('#windows-download').hidden, false);
@@ -175,9 +177,8 @@ test('Windows links, version and counts render independently of the original sit
 test('official PC downloads coexist with mobile downloads, new features and sponsors', async t => {
   const state = mockEdge(t);
   const data = release();
-  const links = [...html.matchAll(/href="([^"]+\/windows-stable\/[^"]+)"/g)].map(match => match[1]);
-  data.assets[0].browser_download_url = links[0];
-  data.assets[1].browser_download_url = links[1];
+  data.assets[0].browser_download_url = `${windowsBase}${setup}`;
+  data.assets[1].browser_download_url = `${windowsBase}${zip}`;
   state.respond = () => Response.json(data);
   const { find } = await render(call);
   assert.equal(find('#windows-download').hidden, false);
