@@ -10,6 +10,7 @@ import '../../core/schedule/sync_window.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
 import '../../data/academic_service.dart';
+import '../../data/captcha_ocr.dart';
 import '../../data/schedule_api.dart';
 import '../schedule/captcha_sheet.dart';
 
@@ -157,6 +158,14 @@ class _QueryTabState extends State<_QueryTab>
     var cancelled = false;
     Future<int?> ask(CaptchaChallenge challenge, String? notice) async {
       if (!active() || cancelled) return null;
+      // Use the existing on-device reader only for a user-initiated login.
+      // A rejected answer goes directly to manual entry on the next image.
+      if (notice == null && CaptchaOcr.isSupported) {
+        final recognized = await CaptchaOcr.solve(challenge.imageBytes);
+        if (!active()) return null;
+        if (recognized != null) return recognized;
+      }
+      if (!mounted) return null;
       final answer = await showCaptchaSheet(
         context,
         challenge,

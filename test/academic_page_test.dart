@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:newclass/core/models/academic_term.dart';
@@ -263,20 +264,101 @@ void main() {
     expect(service.checks.length, 3);
   });
 
+  const native = MethodChannel('newclass/native');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final challenge = CaptchaChallenge(
+    uid: 'sample',
+    imageBytes: base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    ),
+  );
+
+  testWidgets('Android 主动查询考试和学期课表使用已有本机识别，静默检查不弹窗', (tester) async {
+    var reads = 0;
+    messenger.setMockMethodCallHandler(native, (call) async {
+      expect(call.method, 'ocrCaptcha');
+      expect(call.arguments['bytes'], challenge.imageBytes);
+      reads++;
+      return ['3+5='];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+    await open(tester);
+    await tester.pumpAndSettle();
+    expect(reads, 0);
+    service.onExam = (semester, ask) async {
+      expect(await ask!(challenge, null), 8);
+      return _data(semester, '自动识别后查询');
+    };
+    await _tap(tester, find.text('查询考试'));
+    expect(find.text('自动识别后查询'), findsOneWidget);
+    expect(find.text('验证码'), findsNothing);
+    await _tap(tester, find.text('学期课表'));
+    service.onSchedule = (semester, _, ask) async {
+      expect(await ask(challenge, null), 8);
+      return _schedule(semester, const []);
+    };
+    await _tap(tester, find.text('查询课表'));
+    expect(reads, 2);
+    expect(find.text('验证码'), findsNothing);
+  }, variant: const TargetPlatformVariant({TargetPlatform.android}));
+
+  testWidgets('本机未识别时原图交给用户，可取消并保留缓存', (tester) async {
+    var reads = 0;
+    messenger.setMockMethodCallHandler(native, (call) async {
+      reads++;
+      return [''];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+    service.cache[current] = _data(current, '保留的安排');
+    await open(tester);
+    await tester.pumpAndSettle();
+    service.onExam = (_, ask) async {
+      expect(await ask!(challenge, null), isNull);
+      return null;
+    };
+    await tester.tap(find.text('手动刷新'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(reads, 1);
+    expect(find.text('验证码'), findsOneWidget);
+    await _tap(tester, find.byType(CloseButton));
+    expect(find.text('保留的安排'), findsOneWidget);
+  }, variant: const TargetPlatformVariant({TargetPlatform.android}));
+
+  testWidgets('Android 识别期间切换学期，丢弃旧结果且不弹出旧验证码', (tester) async {
+    final pending = Completer<List<String>>();
+    var started = false;
+    messenger.setMockMethodCallHandler(native, (call) async {
+      started = true;
+      return pending.future;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+    await open(tester);
+    await tester.pumpAndSettle();
+    final returned = Completer<int?>();
+    service.onExam = (_, ask) async {
+      returned.complete(await ask!(challenge, null));
+      return null;
+    };
+    await tester.tap(find.text('查询考试'));
+    await tester.pump();
+    expect(started, isTrue);
+    await tester.tap(shortcut('上学期'));
+    await tester.pump();
+    pending.complete(['3+5=']);
+    await tester.pumpAndSettle();
+    expect(returned.isCompleted, isTrue);
+    expect(await returned.future, isNull);
+    expect(find.text('验证码'), findsNothing);
+  }, variant: const TargetPlatformVariant({TargetPlatform.android}));
+
   testWidgets('主动查询显示验证码，取消不清空原结果或泄露提示', (tester) async {
     service.cache[current] = _data(current, '原考试');
     await open(tester);
     await tester.pumpAndSettle();
     service.onExam = (semester, captcha) async {
-      final answer = await captcha!(
-        CaptchaChallenge(
-          uid: 'test',
-          imageBytes: base64Decode(
-            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-          ),
-        ),
-        'test-owner',
-      );
+      final answer = await captcha!(challenge, 'test-owner');
       expect(answer, isNull);
       throw const LoginException('test-owner');
     };
