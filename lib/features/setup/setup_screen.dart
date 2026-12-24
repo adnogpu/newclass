@@ -5,7 +5,6 @@ import 'package:provider/provider.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
 import '../../core/ui/campus_drawing.dart';
-import '../../core/widgets/widget_data.dart';
 import '../../desktop/desktop_controller.dart';
 import '../../desktop/welcome.dart';
 import '../backup/backup.dart';
@@ -75,7 +74,6 @@ class _SetupScreenState extends State<SetupScreen> {
     setState(() => _saving = true);
     final store = context.read<SettingsStore>();
     final desktop = DesktopController.maybeOf(context) != null;
-    final widgets = desktop ? null : context.read<WidgetPublisher>();
     final messenger = ScaffoldMessenger.of(context);
     final restore = desktop ? null : _restore;
     try {
@@ -104,12 +102,7 @@ class _SetupScreenState extends State<SetupScreen> {
           messenger.showSnackBar(SnackBar(content: Text(message)));
         }
       }
-      if (widgets == null) return;
-      await widgets.publishSchedule(
-        schedule: store.schedule,
-        semesterStart: store.semesterStart,
-      );
-      await widgets.publishElectricity(store.balance);
+      if (!desktop) await store.reloadCaches(publish: true);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)

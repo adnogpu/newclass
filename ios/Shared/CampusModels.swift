@@ -45,6 +45,11 @@ enum CampusClock {
         return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 
+    static func dayKey(_ date: Date) -> String {
+        let day = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", day.year ?? 0, day.month ?? 0, day.day ?? 0)
+    }
+
     static func at(_ time: String, on date: Date) -> Date? {
         let parts = time.split(separator: ":")
         guard parts.count >= 2, let h = Int(parts[0]), let m = Int(parts[1]),
@@ -81,6 +86,7 @@ struct CampusLesson {
     let section: String
     let start: Date?
     let end: Date?
+    var exam: CampusSchedule.Exam?
 
     var period: String {
         guard let start, let end else { return section }
@@ -92,7 +98,8 @@ struct CampusLesson {
     func countdown(at entry: Date, renderedAt now: Date) -> (label: String, interval: ClosedRange<Date>?)? {
         guard let start, let end, start < end else { return nil }
         let target = entry < start ? start : end
-        let label = CampusClock.time(target) + (entry < start ? " 上课" : " 下课")
+        let action = exam == nil ? (entry < start ? "上课" : "下课") : (entry < start ? "开考" : "结束")
+        let label = CampusClock.time(target) + " " + action
         let from = max(entry, now)
         return (label, from < target ? from...target : nil)
     }
@@ -113,10 +120,25 @@ struct CampusSchedule: Decodable {
         }
     }
 
+    struct Exam: Decodable {
+        let date, start, end, name: String
+        let room, seat: String?
+
+        func lesson(on day: Date) -> CampusLesson {
+            let from = CampusClock.at(start, on: day)
+            let to = CampusClock.at(end, on: day)
+            let validEnd = (from ?? .distantPast) < (to ?? .distantFuture) ? to : nil
+            let fallback = from.map { CampusClock.time($0) + " 开考" } ?? "时间待定"
+            return CampusLesson(name: name, room: room ?? "", section: fallback,
+                                start: from, end: validEnd, exam: self)
+        }
+    }
+
     let semesterStart: String
     let maxWeek: Int
     let courses: [Course]
     var fetchedAt: Double?
+    var exams: [Exam] = []
 
     var dataDate: Date? {
         guard let fetchedAt, fetchedAt > 0, fetchedAt.isFinite else { return nil }
@@ -138,6 +160,31 @@ struct CampusSchedule: Decodable {
             .sorted { $0.start < $1.start }.map { $0.lesson(on: date) }
     }
 
+    func exams(on date: Date) -> [CampusLesson] {
+        let key = CampusClock.dayKey(date)
+        return exams.filter { $0.date == key }.map { $0.lesson(on: date) }
+            .sorted { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
+    }
+
+    func daily(at now: Date, limit: Int, includeExams: Bool) -> (items: [CampusLesson], tomorrow: Bool, extraExams: Int) {
+        var classes = lessons(on: now).filter { ($0.end ?? .distantFuture) > now }
+        var dayExams = includeExams ? exams(on: now).filter { ($0.end ?? .distantFuture) > now } : []
+        let tomorrow = classes.isEmpty && dayExams.isEmpty
+        if tomorrow {
+            let day = CampusClock.adding(1, to: now)
+            classes = lessons(on: day)
+            if includeExams { dayExams = exams(on: day) }
+        }
+        // Reserve space for exams before truncation, then show the visible rows in time order.
+        var items = Array(dayExams.prefix(limit))
+        let extra = dayExams.count - items.count
+        items.append(contentsOf: classes.prefix(limit - items.count))
+        if !dayExams.isEmpty {
+            items.sort { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
+        }
+        return (items, tomorrow, extra)
+    }
+
     func next(after now: Date) -> CampusLesson? {
         let number = week(on: now)
         guard number <= maxWeek else { return nil }
@@ -155,5 +202,24 @@ struct CampusSchedule: Decodable {
             if let at = lesson.start, at > now, at < (result?.start ?? .distantFuture) { result = lesson }
         }
         return result
+    }
+}
+
+extension CampusSchedule {
+    private enum CodingKeys: String, CodingKey { case semesterStart, maxWeek, courses, fetchedAt, exams }
+
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        semesterStart = try data.decode(String.self, forKey: .semesterStart)
+        maxWeek = try data.decode(Int.self, forKey: .maxWeek)
+        courses = try data.decode([Course].self, forKey: .courses)
+        fetchedAt = try data.decodeIfPresent(Double.self, forKey: .fetchedAt)
+        // Old projections omit exams. A malformed entry should not hide other exams or courses.
+        if var entries = try? data.nestedUnkeyedContainer(forKey: .exams) {
+            while !entries.isAtEnd {
+                let entry = try entries.superDecoder()
+                if let exam = try? Exam(from: entry), !exam.name.isEmpty { exams.append(exam) }
+            }
+        }
     }
 }

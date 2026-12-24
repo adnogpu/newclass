@@ -55,7 +55,7 @@ void main() {
         WeatherService.cacheKey,
         'electricity_error',
       ]);
-      expect(payloads['today_schedule_json'], {'state': 'unsynced'});
+      expect(payloads['today_schedule_json'], {'state': 'unsynced', 'exams': []});
       expect((payloads['electricity_json'] as Map)['state'], 'none');
       expect(payloads['planner_tasks'], [
         {'title': '报告', 'due': 42},

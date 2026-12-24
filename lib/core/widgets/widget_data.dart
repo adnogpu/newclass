@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'package:home_widget/home_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/academic_term.dart';
 import '../models/course.dart';
 import '../models/electricity_balance.dart';
 import '../models/electricity_history.dart';
+import '../models/exam_data.dart';
 import '../models/schedule_data.dart';
 import 'ios_widgets.dart';
 import 'widget_bridge.dart';
@@ -16,26 +18,33 @@ class ScheduleWidgetData {
   static Map<String, dynamic> build({
     required ScheduleData? schedule,
     required DateTime? semesterStart,
+    ExamData? exams,
     required DateTime now,
   }) {
-    if (schedule == null) {
-      return {'state': 'unsynced'};
+    final semester = schedule?.semester ?? AcademicTerm.current(now);
+    final rows = <Map<String, String>>[
+      if (exams != null && exams.semester == semester)
+        for (final exam in exams.exams) ?_examRow(exam),
+    ];
+    if (schedule == null && rows.isEmpty) {
+      return {'state': 'unsynced', 'exams': rows};
     }
-    final start =
-        semesterStart ?? SemesterCalendar.defaultStart(schedule.semester);
+    final start = semesterStart ?? SemesterCalendar.defaultStart(semester);
     final week = SemesterCalendar.weekForDate(now, start);
     return {
       'state': 'synced',
-      'semester': schedule.semester,
+      'semester': semester,
       'semesterStart': _isoDate(start),
       'week': week,
-      'maxWeek': schedule.maxWeek,
-      'fetchedAt': schedule.fetchedAt.millisecondsSinceEpoch,
+      'maxWeek': schedule?.maxWeek ?? 20,
+      'fetchedAt':
+          (schedule?.fetchedAt ?? exams!.queriedAt).millisecondsSinceEpoch,
+      'exams': rows,
       'slotStarts': [
-        for (final slot in schedule.slots)
+        for (final slot in schedule?.slots ?? const <ScheduleSlot>[])
           if (slot.sections.isNotEmpty) slot.sections.first,
       ],
-      'courses': schedule.courses
+      'courses': (schedule?.courses ?? const <Course>[])
           .map(
             (course) => {
               'name': course.name,
@@ -55,6 +64,29 @@ class ScheduleWidgetData {
             },
           )
           .toList(),
+    };
+  }
+
+  // Native widgets select the Beijing day, including dates after the last class.
+  static Map<String, String>? _examRow(Exam exam) {
+    const offset = Duration(hours: 8);
+    final start = exam.start?.toUtc().add(offset);
+    final end = exam.end?.toUtc().add(offset);
+    if (start == null ||
+        end == null ||
+        !end.isAfter(start) ||
+        _isoDate(start) != _isoDate(end)) {
+      return null;
+    }
+    String time(DateTime value) =>
+        "${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}";
+    return {
+      'date': _isoDate(start),
+      'start': time(start),
+      'end': time(end),
+      'name': exam.courseName,
+      'room': exam.room,
+      'seat': exam.seat,
     };
   }
 
@@ -139,12 +171,14 @@ class WidgetPublisher {
   Future<void> publishSchedule({
     required ScheduleData? schedule,
     required DateTime? semesterStart,
+    ExamData? exams,
     DateTime? now,
   }) => _publish(
     scheduleKey,
     ScheduleWidgetData.build(
       schedule: schedule,
       semesterStart: semesterStart,
+      exams: exams,
       now: now ?? DateTime.now(),
     ),
     scheduleProvider,
@@ -173,12 +207,14 @@ class WidgetPublisher {
   Future<void> publishAll({
     required ScheduleData? schedule,
     required DateTime? semesterStart,
+    ExamData? exams,
     ElectricityBalance? balance,
     DateTime? now,
   }) async {
     await publishSchedule(
       schedule: schedule,
       semesterStart: semesterStart,
+      exams: exams,
       now: now,
     );
     await publishElectricity(balance);

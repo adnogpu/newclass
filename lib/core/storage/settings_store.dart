@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/academic_term.dart';
 import '../models/electricity_balance.dart';
 import '../models/electricity_history.dart';
 import '../models/exam_data.dart';
@@ -427,10 +428,20 @@ class SettingsStore extends ChangeNotifier {
     }
   }
 
-  Future<void> _publishSchedule() async {
-    await widgets?.publishSchedule(
+  Future<void> _publishSchedule({
+    WidgetPublisher? publisher,
+    DateTime? now,
+    String? changedExamTerm,
+  }) async {
+    if (!_current) return;
+    final instant = now ?? DateTime.now();
+    final semester = schedule?.semester ?? AcademicTerm.current(instant);
+    if (changedExamTerm != null && changedExamTerm != semester) return;
+    await (publisher ?? widgets)?.publishSchedule(
       schedule: schedule,
       semesterStart: semesterStart,
+      exams: examCache(semester).data,
+      now: instant,
     );
   }
 
@@ -730,10 +741,7 @@ class SettingsStore extends ChangeNotifier {
     await _persistTerm();
     final target = publisher ?? widgets;
     await target?.setError(schedule: true, failed: false);
-    await target?.publishSchedule(
-      schedule: schedule,
-      semesterStart: semesterStart,
-    );
+    await _publishSchedule(publisher: target);
     notifyListeners();
   });
 
@@ -782,6 +790,8 @@ class SettingsStore extends ChangeNotifier {
     if (switched) {
       _loadPreferences();
       _loadArchives();
+      // Only read the incoming account's exam cache when replacing the widget.
+      await _publishSchedule();
     }
     this.password = password;
     if (this.roomNo != trimmedRoom) {
@@ -956,13 +966,19 @@ class SettingsStore extends ChangeNotifier {
       row.removeWhere((key, _) => !fields.contains(key));
     }
     final key = _examKey(exams.semester);
-    return _prefs.setString(key, jsonEncode({
+    final saved = await _prefs.setString(key, jsonEncode({
       'attemptedAt': _object(key)['attemptedAt'],
       // The local lease ID distinguishes even responses with equal timestamps.
       'id': lease.token,
       'succeededAt': completedAt.toUtc().toIso8601String(),
       'data': data,
     }));
+    if (saved && widgets?.enabled == true) {
+      // Another engine may have edited the timetable during the exam request.
+      _reloadSchedule();
+      await _publishSchedule(now: completedAt, changedExamTerm: exams.semester);
+    }
+    return saved;
   });
 
   Future<void> _clearRoomCache({bool keepLease = false}) async {
@@ -990,7 +1006,6 @@ class SettingsStore extends ChangeNotifier {
     await _prefs.remove(semesterStartKey);
     await _prefs.remove(semesterStartForKey);
     await widgets?.setError(schedule: true, failed: false);
-    await _publishSchedule();
     await _prefs.remove(scheduleKey);
     await _prefs.remove(scheduleAutoSyncAttemptKey);
   }

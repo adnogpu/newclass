@@ -98,11 +98,6 @@ struct CampusCatProjection: Decodable {
     let labels, festivals, art: [String: String]?
     let vacations: [[String]]?
 
-    private func dayKey(_ date: Date) -> String {
-        let day = CampusClock.calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", day.year ?? 0, day.month ?? 0, day.day ?? 0)
-    }
-
     func scene(at now: Date, schedule: CampusSchedule?) -> String {
         var activeEnd: Date?
         var next: Date?
@@ -115,7 +110,7 @@ struct CampusCatProjection: Decodable {
         if let next, next.timeIntervalSince(now) <= 3600 { return "bag" }
         let hour = CampusClock.calendar.component(.hour, from: now)
         if hour >= 21 || hour < 6 { return "night" }
-        let today = dayKey(now)
+        let today = CampusClock.dayKey(now)
         if next == nil, vacations?.contains(where: { $0.count == 2 && $0[0] <= today && today <= $0[1] }) == true {
             return "vacation"
         }
@@ -128,7 +123,7 @@ struct CampusCatProjection: Decodable {
     }
 
     func decorations(at now: Date, weather: CampusWeather?) -> String {
-        let day = dayKey(now)
+        let day = CampusClock.dayKey(now)
         let fallback = ["01-01": "新年小灯笼", "09-10": "教师节小花", "05-01": "节日蝴蝶结", "10-01": "节日蝴蝶结"]
         let holiday = festivals?[day] ?? fallback[String(day.suffix(5))] ?? ""
         guard let weather, let until = weather.freshUntil, now < until, weather.summary(at: now) != nil else { return holiday }
@@ -187,9 +182,7 @@ struct CampusSnapshot {
 
     init(previewAt now: Date) {
         preview = true
-        let calendar = CampusClock.calendar
-        let day = calendar.dateComponents([.year, .month, .day], from: now)
-        let today = String(format: "%04d-%02d-%02d", day.year ?? 2026, day.month ?? 1, day.day ?? 1)
+        let today = CampusClock.dayKey(now)
         let examples = ["高等数学", "大学英语", "电路基础", "实验课", "程序设计"]
         schedule = CampusSchedule(semesterStart: today, maxWeek: 18, courses: examples.enumerated().map { i, title in
             CampusSchedule.Course(name: title, room: "教学楼 30\(i + 1)", section: "1–2 节", startTime: "08:00",
@@ -239,6 +232,12 @@ struct CampusProvider: TimelineProvider {
             }
             include(course.start)
             include(course.end)
+        }
+        if kind == .schedule {
+            for exam in snapshot.schedule?.exams(on: now) ?? [] {
+                include(exam.start)
+                include(exam.end)
+            }
         }
         for task in snapshot.tasks.prefix(8) { include(task.date) }
         include(snapshot.weather?.freshUntil)

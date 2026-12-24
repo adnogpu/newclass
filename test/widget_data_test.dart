@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:newclass/core/models/course.dart';
+import 'package:newclass/core/models/exam_data.dart';
 import 'package:newclass/core/models/schedule_data.dart';
 import 'package:newclass/core/models/electricity_balance.dart';
 import 'package:newclass/core/models/room_ref.dart';
@@ -60,13 +61,69 @@ void main() {
     expect(first['weeks'], [12]);
   });
 
+  test(
+    'exam rows use Beijing time beyond teaching weeks and only public fields',
+    () {
+      final schedule = _schedule();
+      final data = ScheduleWidgetData.build(
+        schedule: schedule,
+        semesterStart: DateTime(2026, 9, 7),
+        now: DateTime.utc(2027, 1, 8),
+        exams: ExamData(
+          semester: schedule.semester,
+          queriedAt: DateTime.utc(2027, 1, 7),
+          exams: [
+            const Exam(
+              courseName: '高等数学',
+              examTime: '2027-1-8 9:00-11:00',
+              room: 'A301',
+              seat: '037',
+              teacher: '示例老师',
+              admissionNo: 'private',
+              note: 'private',
+            ),
+            Exam.fromJson({
+              'courseName': '次日考试',
+              'start': '2027-01-08T16:05:00Z',
+              'end': '2027-01-08T18:15:00Z',
+            }),
+            const Exam(examTime: '待定'),
+            const Exam(examTime: '2027-01-08 18:00-17:00'),
+          ],
+        ),
+      );
+      expect(data['exams'], [
+        {
+          'date': '2027-01-08',
+          'start': '09:00',
+          'end': '11:00',
+          'name': '高等数学',
+          'room': 'A301',
+          'seat': '037',
+        },
+        {
+          'date': '2027-01-09',
+          'start': '00:05',
+          'end': '02:15',
+          'name': '次日考试',
+          'room': '',
+          'seat': '',
+        },
+      ]);
+      expect(data['week'], greaterThan(schedule.maxWeek));
+      expect(data['maxWeek'], schedule.maxWeek);
+      expect(data['fetchedAt'], schedule.fetchedAt.millisecondsSinceEpoch);
+      expect(data['courses'], hasLength(2));
+    },
+  );
+
   test('unsynced schedule widget has an explicit state', () {
     final data = ScheduleWidgetData.build(
       schedule: null,
       semesterStart: null,
       now: DateTime(2026, 11, 25),
     );
-    expect(data, {'state': 'unsynced'});
+    expect(data, {'state': 'unsynced', 'exams': []});
   });
 
   test('electricity widget formats degree, room and time', () {
