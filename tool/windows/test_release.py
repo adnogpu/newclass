@@ -82,6 +82,8 @@ class RollingReleaseTest(unittest.TestCase):
         else:
             self.assertEqual(path, '/1')
             if method == 'PATCH':
+                if self.record['draft']:
+                    self.assertEqual(fields.get('tag_name'), 'windows-stable')
                 if fields.get('draft', self.record['draft']):
                     self.assertNotIn('make_latest', fields)
                 else:

@@ -167,7 +167,7 @@ def promote(release):
     version(info)
     require(number(total), 'Invalid total')
     body = plan['notes'] + '\n\n' + MARKER + json.dumps(info, separators=(',', ':')) + ' -->'
-    result = api(path, 'PATCH', body=body, draft=False, prerelease=False, make_latest='false',
+    result = api(path, 'PATCH', tag_name=TAG, body=body, draft=False, prerelease=False, make_latest='false',
                  name=f"NewClass Windows {info['versionName']} ({info['versionCode']})")
     require(previous(result)[0] == info, 'Could not confirm publication')
     return result
@@ -209,7 +209,8 @@ def publish(folder, sha):
                 info=dict(versionName=data['versionName'], versionCode=data['versionCode'],
                           setupSha256=hashes[SETUP], zipSha256=hashes[ZIP]))
     journal = PENDING + json.dumps(plan, ensure_ascii=False) + ' -->'
-    options = {'target_commitish': sha} if staged['draft'] else {'make_latest': 'false'}
+    # GitHub may replace a draft's tag with untagged-* when PATCH omits tag_name.
+    options = {'tag_name': TAG, 'target_commitish': sha, 'draft': True} if staged['draft'] else {'make_latest': 'false'}
     published = promote(api(path, 'PATCH', body=journal, **options))
     for name, identifier in plan['old'].items():
         require(assets(published)['old-' + name]['id'] == identifier, 'Archive changed')
