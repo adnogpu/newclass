@@ -22,6 +22,21 @@ if (@($versionString.Split('.') | Where-Object { [int]$_ -gt 65534 }).Count -gt 
     throw 'Version components must be in the range 0..65534.'
 }
 
+# Windows PowerShell started by a PowerShell 7 runner may lack Get-FileHash.
+function Get-NewClassSha256([string]$FilePath) {
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($FilePath)
+        try {
+            return [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '')
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $algorithm.Dispose()
+    }
+}
+
 $folder = [IO.Path]::GetDirectoryName($exe)
 [void][IO.Directory]::CreateDirectory($folder)
 $work = Join-Path $folder ('.newclass-build-' + [Guid]::NewGuid().ToString('N'))
@@ -30,7 +45,7 @@ try {
     $info = Join-Path $work 'BuildInfo.cs'
     $remove = Join-Path $work 'Uninstall.exe'
     $setup = Join-Path $work 'Setup.exe'
-    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
+    $hash = Get-NewClassSha256 $zip
     $metadata = @"
 using System.Reflection;
 [assembly: AssemblyTitle("NewClass")]
@@ -51,14 +66,14 @@ internal static class BuildInfo {
     # csc embeds its default asInvoker manifest. The small uninstaller needs no payload.
     & $csc @common '/define:UNINSTALLER' "/out:$remove" $source $info
     if ($LASTEXITCODE -ne 0) { throw 'Uninstaller compilation failed.' }
-    $helperHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $remove).Hash
+    $helperHash = Get-NewClassSha256 $remove
     $metadata.Replace('__HELPER_HASH__', $helperHash) | Set-Content -LiteralPath $info -Encoding UTF8
     & $csc @common "/out:$setup" "/resource:$zip,NewClass.Payload" "/resource:$remove,NewClass.Uninstaller" $source $info
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
     $check = Start-Process -FilePath $setup -ArgumentList '--verify' -Wait -PassThru
     if ($check.ExitCode -ne 0) { throw "Embedded payload verification failed ($($check.ExitCode))." }
     [IO.File]::Copy($setup, $exe, $true)
-    Write-Output $exe
+    $exe
 } finally {
     foreach ($item in @('BuildInfo.cs', 'Uninstall.exe', 'Setup.exe')) {
         [IO.File]::Delete((Join-Path $work $item))
