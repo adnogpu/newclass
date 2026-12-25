@@ -102,7 +102,7 @@
     "934504244": {
       "assetId": 934504244,
       "createdAt": "2026-12-24T12:52:05Z",
-      "downloadCount": 187,
+      "downloadCount": 243,
       "name": "newclass.apk",
       "tag": "latest",
       "versionCode": 43,
@@ -111,7 +111,7 @@
     "934562604": {
       "assetId": 934562604,
       "createdAt": "2026-12-24T13:03:16Z",
-      "downloadCount": 4,
+      "downloadCount": 6,
       "name": "newclass-extended-unsigned.ipa",
       "tag": "ios-unsigned",
       "versionCode": 15,
